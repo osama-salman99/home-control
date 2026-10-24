@@ -1,0 +1,4986 @@
+// iOS only applies :active when the page listens for touches.
+document.addEventListener('touchstart', function () {}, { passive: true });
+
+(function () {
+  'use strict';
+
+  var house = null;
+  // What the person signed in may do here, from the login service (/osmosis/me): null until it has said. A guest
+  // sees and switches the lights; only someone who may see the whole house gets the sensor, the speaker, the energy,
+  // the settings and the phone's notifications.
+  var access = null;
+  var scenes = [];
+  var csrf = null;
+  var built = '';
+  var cards = [];
+  var sheet = null;
+  var es = null;
+  var hiddenAt = 0;
+  // The lights' estimated use, fetched now and then; it changes slowly, so it is not on the live stream.
+  var energy = null;
+  var energyCard = null;
+  var energySoon = null;
+  var energyAskedAt = 0, streamFresh = false;
+  // The air over the last hour, day or week, drawn from the sensor's recordings while its sheet is open.
+  // The most light the sensor held for a whole minute this week (lux), or null while unknown.
+  var brightest = null;
+  // The lamps' plan, picked on the Light sheet: by day the share of the brightest the living room is kept at; in the
+  // evening and at night a share of full; the evening starts at sunset or at eveningFrom if later (0: at sunset), the
+  // night at bedtime (minutes after midnight). part is the part of the day it is now.
+  var plan = { day: 75, evening: 50, night: 5, eveningFrom: 1020, bedtime: 0, part: 'DAY' };
+  var AIM_CHOICES = [25, 50, 60, 70, 75, 80, 90, 100];
+  var EVENING_CHOICES = [20, 30, 40, 50, 60, 70, 80, 100];
+  var NIGHT_CHOICES = [1, 2, 3, 5, 8, 10, 15, 20];
+  var EVENING_FROM_CHOICES = [0, 960, 1020, 1080, 1140, 1200];
+  var BEDTIME_CHOICES = [1260, 1320, 1380, 0, 60, 120];
+  var TARGET = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/></svg>';
+  var airRange = '1d';
+  var airSeries = null;
+  // The range the drawn lines are for: the old ones stay up, faded, while a newly picked range loads.
+  var airSeriesRange = null;
+  var airTimer = null;
+  // The speaker, once the Pi has reported one; what the page has just asked of it, until it answers.
+  var speaker = null;
+  var speakerCard = null;
+  var speakerSwitch = null;
+  var SPEAKER_TINT = '#6b96d6';
+  // The washer and the dryer, as the Pi last reported them; a tile each once one has spoken.
+  var laundry = null;
+  var laundryCards = {};
+  var LAUNDRY = {
+    washer: { name: 'Washer', tint: '#6fd3e6', phases: ['weighing', 'wash', 'rinse', 'spin'] },
+    dryer: { name: 'Dryer', tint: '#f2b36b', phases: ['dry', 'cool'] }
+  };
+  // The radar sensor's summary, once it has said anything: who is there, and the air. Its 3D view loads on open.
+  var sensor = null;
+  var sensorCard = null;
+  var planEl = null;
+  // The Whole home card of the list of cards (a guest's page), which carries the switch for the lights following the
+  // sensor. The two screens have no such card: the whole home's sheet opens from the middle of the ring round
+  // the round power button, and carries that switch itself.
+  var homeCard = null;
+  // The area of the floor plan each person it follows is in ("LIVING_ROOM", "BEDROOM", ...), from the rule.
+  var where = [];
+  // The flat's floor plan (/flat.js), shared with the 3D view; the card's map is drawn once it has loaded.
+  var flat = null;
+  // The lights rule: which rooms follow the sensor and what it takes the room to be; what the page has just asked
+  // of it for one room, until the stream confirms; and what the user last told the sensor, shown for a moment.
+  var reflex = null;
+  var followSwitch = null;
+  var FOLLOW_MS = 6000;
+  // The rooms that can follow, and the name of each one's switch in the rule's state.
+  var REFLEX_ROOMS = { 'Living room': 'follow', 'Kitchen': 'kitchen' };
+  // The one switch on the Sensor card that sets every room at once.
+  var ALL_ROOMS = 'All';
+  var saying = null;
+  var noted = null;
+  // Where the sensor stands (/api/sensor/placement): its placing state and every time it placed itself again.
+  var placement = null;
+  var placeAll = false;
+  // The lights' history (every change and what made it, the last day), fetched while a room's sheet is open; logAll
+  // unfolds the whole day instead of the newest few.
+  var lightLog = null;
+  var logSoon = null;
+  var logAll = false;
+  // A room's history starts folded to its heading each time the sheet opens: the newest change is already said at the top,
+  // so the rest only takes room when asked for.
+  var logOpen = false;
+  var LOG_SHOWN = 6;
+  // A screen big enough to hold the page at its own height (app.css, "A big screen") shows the whole home's history in
+  // the room left over, kept fresh like an open sheet's: under the rooms when they are two to a row, else under the tiles.
+  var ROOMY = matchMedia('(min-width: 720px) and (min-height: 760px)');
+  var WIDE = matchMedia('(min-width: 1180px)');
+  var feedEl = null, sideEl = null, roomsEl = null;
+  // Beside the plan (the two screens side by side, from 720px wide) the history has a card of its own whatever
+  // the height: the page scrolls there.
+  function feedShown() { return !!feedEl && (pagerEl ? !NARROW.matches : ROOMY.matches); }
+  function placeFeed() {
+    if (!feedEl) { return; }
+    if (pagerEl) { if (feedEl.parentNode !== pagerEl) { pagerEl.appendChild(feedEl); } return; }
+    var into = WIDE.matches || !sideEl ? roomsEl : sideEl;
+    if (feedEl.parentNode !== into) { into.appendChild(feedEl); }
+  }
+  var onRoomy = function () { placeFeed(); if (feedShown()) { if (lightLog) { paintFeed(); } loadLog(); } };
+  [ROOMY, WIDE].forEach(function (q) {
+    if (q.addEventListener) { q.addEventListener('change', onRoomy); } else if (q.addListener) { q.addListener(onRoomy); }
+  });
+
+  // ── The two screens ──
+  // For someone who sees the whole house the page is two screens: the flat's plan standing upright with a round icon
+  // in each room, then the house's things (the washer and the dryer, the speaker, the readings, the whole home).
+  // Under 720px wide (a phone) they are swiped sideways, with two dots at the bottom. From 720px (a tablet, a
+  // computer) both stand side by side, the plan on the left, with the whole home's history under the things,
+  // so every size of screen gets the same page. A guest keeps the list of room cards. Laid out by
+  // width, never by which way the screen is held; the page is rebuilt when the width crosses.
+  var NARROW = matchMedia('(max-width: 719.98px)');
+  // The plan is drawn from the floor plan's file; without it (it could not be fetched) the phone falls back to the list.
+  var flatFailed = false;
+  var pagerEl = null;
+  // Which screen is showing (0 the plan, 1 the things), kept for this visit like the scroll: when iOS drops the app in
+  // the background and loads it again, it opens on the screen it was on.
+  var SCREEN_KEY = 'page-screen', screenAt = 0;
+  try { screenAt = sessionStorage.getItem(SCREEN_KEY) === '1' ? 1 : 0; } catch (e) {}
+  function paged() { return wholeHouse() && !flatFailed; }
+  // Swiped sideways (a phone), not side by side.
+  function swiped() { return NARROW.matches; }
+  // The page's styles for the two screens hang on this class; index.html sets it before the first frame for someone
+  // who saw the whole house last time, so the placeholders already stand as two screens.
+  function setPaged(on) { document.documentElement.classList.toggle('paged', !!on); }
+
+  // The dots follow the finger: the lit one moves with the pager on every scroll, not only once it has landed,
+  // as tabs should. The screen more than half in view is the one that is remembered.
+  var restSoon = 0;
+  function onPagerScroll() {
+    var w = pagerEl && swiped() && pagerEl.clientWidth;
+    if (!w) { return; }
+    var p = Math.max(0, Math.min(1, pagerEl.scrollLeft / w));
+    $('dots').style.setProperty('--p', p.toFixed(3));
+    markScreen(p >= 0.5 ? 1 : 0);
+    // Where the browser does not say when a scroll has ended, it has once no scroll came for a moment.
+    if (!('onscrollend' in window)) { clearTimeout(restSoon); restSoon = setTimeout(restPager, 220); }
+  }
+  function markScreen(at, force) {
+    if (at === screenAt && !force) { return; }
+    screenAt = at;
+    try { sessionStorage.setItem(SCREEN_KEY, String(at)); } catch (e) {}
+    Array.prototype.forEach.call($('dots').querySelectorAll('[data-screen]'), function (b) {
+      b.setAttribute('aria-selected', String(+b.getAttribute('data-screen') === at));
+    });
+  }
+  // The screen out of view takes no taps and no keyboard or screen-reader focus. Set only once the pager has come to
+  // rest, never under a moving finger: the screen being dragged away must stay what the finger holds.
+  function restPager() {
+    if (!pagerEl) { return; }
+    // Side by side, both screens are in view and both take taps.
+    Array.prototype.forEach.call(pagerEl.children, function (s, i) { s.inert = swiped() && i !== screenAt; });
+  }
+  // Puts the pager on the remembered screen at once, with no slide: after a rebuild, a reload, or a turn of the phone.
+  function placePager() {
+    var p = pagerEl || $('rooms').querySelector('.pager');
+    if (!p) { return; }
+    if (!swiped()) { p.scrollLeft = 0; restPager(); return; }
+    p.scrollLeft = screenAt * p.clientWidth;
+    $('dots').style.setProperty('--p', String(screenAt));
+    markScreen(screenAt, true);
+    restPager();
+  }
+  // A tap on a dot, or on the laundry square on the plan: the pager slides there by itself (its own snap scroll). With
+  // reduced motion nothing slides: the screens cross over with a short fade.
+  function goTo(at) {
+    var p = pagerEl;
+    if (!p) { return; }
+    var calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Side by side there is nothing to slide to: the page brings that screen into view if it is scrolled away, and the
+    // card the tap was about (the washer and the dryer) lights up for a moment.
+    if (!swiped()) {
+      var to = at === 1 && washCard ? washCard : p.children[at];
+      if (to) {
+        to.scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+        to.classList.remove('nod');
+        void to.offsetWidth;
+        to.classList.add('nod');
+        setTimeout(function () { to.classList.remove('nod'); }, 900);
+      }
+      return;
+    }
+    var left = at * p.clientWidth;
+    if (!calm) { p.scrollTo({ left: left, behavior: 'smooth' }); return; }
+    p.classList.add('hop');
+    setTimeout(function () { p.scrollLeft = left; p.classList.remove('hop'); onPagerScroll(); restPager(); }, 140);
+  }
+  var onNarrow = function () {
+    // Before the login service has said who this is, only the placeholders follow the width.
+    if (!access) { setPaged(remembersWhole()); placePager(); return; }
+    built = '';
+    render();
+  };
+  if (NARROW.addEventListener) { NARROW.addEventListener('change', onNarrow); } else if (NARROW.addListener) { NARROW.addListener(onNarrow); }
+  window.addEventListener('resize', function () { if (pagerEl) { placePager(); } });
+  var recalibrating = false;
+  var NOTED_MS = 4000;
+  // Switching on wakes the speaker over the air and waits for it to join the phone, which takes a few seconds.
+  var SWITCH_MS = 25000;
+  // What the page has just asked for, shown at once and kept for a moment after the finger lifts, so a
+  // slider doesn't jump back while the bulbs are still catching up. Then the bulbs' own report wins.
+  var asked = [];
+  // The scene just tapped in each room, shown as picked until the bulbs say which one they are showing.
+  var picked = {};
+  var HOLD_MS = 1500;
+  var SEND_EVERY_MS = 150;
+
+  // The few scenes each room shows up front; every scene is one tap further, in the room's panel.
+  var FAVOURITES = ['relax', 'concentrate', 'blossom', 'tropical'];
+  var COLOURS = ['#ff3b30', '#ff6a2b', '#ff9f1a', '#ffd23f', '#b6f24a', '#3ee07a',
+    '#2ee8c9', '#3fb6ff', '#3d5bff', '#8a4dff', '#d24dff', '#ff4fa8'];
+  // What a swatch asks the bulbs for: its hue at full strength. The swatch itself is drawn a little softer, as a
+  // screen shows it best; a bulb given that softer colour mixes in white, and its red comes out pink.
+  function pure(hex) {
+    var c = rgb(hex), lo = Math.min(c[0], c[1], c[2]), hi = Math.max(c[0], c[1], c[2]) - lo || 1;
+    return '#' + c.map(function (v) { return ('0' + Math.round((v - lo) / hi * 255).toString(16)).slice(-2); }).join('');
+  }
+
+  var POWER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.3 7.2a8 8 0 1 0 11.4 0"/></svg>';
+  var SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+  var MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5z"/></svg>';
+  var SUNSET = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 16a5 5 0 0 1 10 0M2 16h20M5 20h14M12 4v3M4.9 8.9l1.4 1.4M19.1 8.9l-1.4 1.4"/></svg>';
+  var WORK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3 13h18"/></svg>';
+  var CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  var GRID = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="12" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>';
+  var CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  var PERSON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="3.6"/><path d="M4.6 20.4c0-4.2 3.3-7 7.4-7s7.4 2.8 7.4 7z"/></svg>';
+  // What made a change to the lights: the sensor (a person), the page (a phone), the daylight rule (the sun), a switch or
+  // remote at home, a bulb's power cut or back at the wall.
+  var PHONE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.2h2"/></svg>';
+  var SWITCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="3" width="13" height="18" rx="3"/><rect x="9.5" y="7" width="5" height="10" rx="1.6"/><path d="M12 7.5v4"/></svg>';
+  var PLUG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2.5v4.5M15 2.5v4.5M6 7h12v3.5a6 6 0 0 1-12 0zM12 16.5v5"/></svg>';
+  var CLOCK = '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5"/><path d="M6 3.5V6l1.8 1.2"/></svg>';
+  var CHECK = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.4l2.3 2.3 4.7-5"/></svg>';
+  // The four answers to "Where are you?", each the thing one is near in that room; the last is out of the door.
+  var SOFA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/><path d="M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M6 18v2M18 18v2"/></svg>';
+  var POT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M2 10h2M20 10h2M9.5 6.5c0-1.2 1-1.6 1-2.8M13.5 6.5c0-1.2 1-1.6 1-2.8"/></svg>';
+  var BED = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6M3 15h18v4M21 15v-2.5a3 3 0 0 0-3-3h-7V15"/><circle cx="7" cy="12" r="1.9"/></svg>';
+  var OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4H6.5a1.5 1.5 0 0 0-1.5 1.5v13A1.5 1.5 0 0 0 6.5 20H13"/><path d="M15.5 8l4 4-4 4M19.5 12H10"/></svg>';
+  // Fresh air: three breezes. And a drop for the gauges' warning.
+  var BOLT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
+  var SPEAKER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a8 8 0 0 1 0 11"/></svg>';
+  // The washer: its door with water in it; the dryer: its door with warm air.
+  var WASHER = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M4 7.5h16"/><circle cx="12" cy="14.2" r="4.2"/><path d="M8.6 14.6q1.7-1.3 3.4 0t3.4 0"/></svg>';
+  var DRYER = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M4 7.5h16"/><circle cx="12" cy="14.2" r="4.2"/><path d="M10 12.4q1 .9 0 1.8t0 1.8M13.4 12.4q1 .9 0 1.8t0 1.8"/></svg>';
+  // The sensor: a point sending waves out both ways, which says "radar" better than a box would.
+  var RADAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>' +
+    '<path d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.3 5.3a9.5 9.5 0 0 0 0 13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4"/></svg>';
+  var AIR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h10a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7"/></svg>';
+  // The app's own mark, a house with a power sign, for the phone's whole-home power button (the same mark as All off).
+  var HOUSE = '<svg class="mark" viewBox="6 8 88 84" aria-hidden="true"><mask id="homemark" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">' +
+    '<rect width="100" height="100" fill="#fff"/><path d="M41.5 56.5A13 13 0 1 0 58.5 56.5" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/>' +
+    '<path d="M50 50V65" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/></mask>' +
+    '<path mask="url(#homemark)" d="M50 12L90 46H81V82Q81 88 75 88H25Q19 88 19 82V46H10Z" fill="currentColor" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/></svg>';
+  // Each room's round icon on the phone's plan: the thing one is near in that room.
+  var ROOM_ICONS = { LIVING_ROOM: SOFA, BEDROOM: BED, KITCHEN: POT };
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function problem(text) {
+    if (text === SIGNED_OUT) { forgetKept(); }
+    var p = $('problem');
+    p.hidden = !text;
+    p.textContent = text || '';
+    // A home-screen app has no reload button: the way back to the sign-in page is right here.
+    p.classList.toggle('act', text === SIGNED_OUT);
+    if (text === SIGNED_OUT) {
+      var again = document.createElement('button');
+      again.type = 'button';
+      again.className = 'btn signin';
+      again.textContent = 'Sign in';
+      again.addEventListener('click', function () { location.reload(); });
+      p.appendChild(again);
+    }
+    if (text === UNREACHABLE || text === NO_CONNECTION) { watchBack(); }
+  }
+
+  // ── Colours: the white a bulb gives off at a colour temperature, and mixing several bulbs ──
+
+  function miredHex(mired) {
+    var t = 1000000 / Math.max(100, mired) / 100;
+    var r = t <= 66 ? 255 : 329.698727446 * Math.pow(t - 60, -0.1332047592);
+    var g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);
+    var b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+    return full([r, g, b].map(function (v) { return Math.max(0, Math.min(255, v)); }));
+  }
+
+  function rgb(hex) {
+    var v = parseInt(hex.slice(1), 16);
+    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  }
+
+  function full(c) {
+    var top = Math.max(c[0], c[1], c[2]) || 1;
+    return '#' + c.map(function (v) { return ('0' + Math.round(v / top * 255).toString(16)).slice(-2); }).join('');
+  }
+
+  // Up to five of the colours a room is giving off, for its background and its brightness bar.
+  function shades(lights) {
+    var seen = [];
+    lights.forEach(function (l) {
+      if (!l.on || !l.shade) { return; }
+      var c = rgb(l.shade);
+      var near = seen.some(function (s) {
+        var d = rgb(s);
+        return Math.abs(d[0] - c[0]) + Math.abs(d[1] - c[1]) + Math.abs(d[2] - c[2]) < 40;
+      });
+      if (!near) { seen.push(l.shade); }
+    });
+    return seen.slice(0, 5);
+  }
+
+  // The colour a bulb gives off, in words: a white by how warm it is, a colour by its hue.
+  var HUES = [[12, 'Red'], [38, 'Orange'], [52, 'Amber'], [68, 'Yellow'], [100, 'Lime'], [155, 'Green'], [190, 'Turquoise'],
+    [215, 'Sky blue'], [250, 'Blue'], [280, 'Violet'], [315, 'Purple'], [345, 'Pink'], [361, 'Red']];
+  function whiteName(mired) {
+    var k = 1000000 / Math.max(100, mired || 370);
+    return k < 2500 ? 'Candlelight' : k < 3300 ? 'Warm white' : k < 4600 ? 'Neutral white' : 'Daylight';
+  }
+  function colourName(l) {
+    if (l.mode !== 'xy' || !l.shade) { return whiteName(l.warmth); }
+    var c = rgb(l.shade).map(function (v) { return v / 255; });
+    var hi = Math.max(c[0], c[1], c[2]), lo = Math.min(c[0], c[1], c[2]), d = hi - lo;
+    if (d / (hi || 1) < 0.22) { return 'White'; }
+    var h = hi === c[0] ? ((c[1] - c[2]) / d + 6) % 6 : hi === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4;
+    h *= 60;
+    return HUES.filter(function (x) { return h < x[0]; })[0][1];
+  }
+  function bulbShade(l) { return l.shade || miredHex(l.warmth || 370); }
+
+  // What a lit room is showing, as one chip: a dot per lit bulb in the colour it is giving off, then the scene's name,
+  // or else the colour's own ("Warm white", "Pink"). Off, it is the plain state chip.
+  function colourChip(s, sceneName) {
+    var lit = s.lights.filter(function (l) { return l.on && l.online !== false; });
+    var names = [];
+    lit.forEach(function (l) { var n = colourName(l); if (names.indexOf(n) < 0) { names.push(n); } });
+    var text = sceneName || (names.length === 1 ? names[0] : names.length === 2 ? names[0] + ' and ' + names[1].toLowerCase() : 'Mixed colours');
+    var dots = lit.slice(0, 4).map(function (l) { return '<i style="--d:' + bulbShade(l) + '"></i>'; }).join('');
+    return '<span class="tag hue"><span class="dots" aria-hidden="true">' + dots + '</span>' + esc(text) + '</span>';
+  }
+
+  // ── Scenes ──
+
+  function scene(id) { return scenes.filter(function (s) { return s.id === id; })[0]; }
+
+  // Colours as soft pools of light, the way a scene's tile and a lit room's background look.
+  function pools(cs, strength, base) {
+    if (cs.every(function (c) { return c === cs[0]; })) {
+      return 'radial-gradient(95% 95% at 50% 35%, color-mix(in srgb, ' + cs[0] + ' ' + strength + '%, transparent), transparent 85%)' + (base ? ', ' + base : '');
+    }
+    var at = ['22% 24%', '80% 22%', '28% 82%', '82% 78%', '52% 50%'];
+    return cs.slice(0, 5).map(function (c, i) {
+      return 'radial-gradient(60% 60% at ' + at[i % at.length] + ', color-mix(in srgb, ' + c + ' ' + strength + '%, transparent), transparent 72%)';
+    }).join(', ') + (base ? ', ' + base : '');
+  }
+
+  // A single colour fills all five places evenly rather than sitting in one corner.
+  // The same spread as the server's: a room with as many bulbs as colours runs through them; a smaller one
+  // takes them evenly from end to end, so it shows the whole palette.
+  function colourFor(cs, i, count) {
+    var n = cs.length;
+    if (count >= n) { return cs[i % n]; }
+    return cs[count === 1 ? Math.floor(n / 2) : Math.round(i * (n - 1) / (count - 1))];
+  }
+
+  function spread(cs) {
+    return cs.length > 1 ? cs.concat(cs).slice(0, 5) : [cs[0], cs[0], cs[0], cs[0], cs[0]];
+  }
+
+  // A scene's look as a tile, dimmer for a dimmer scene.
+  function sceneLook(s) {
+    var cs = s.colours.length ? s.colours : [miredHex(s.warmth)];
+    return pools(spread(cs), Math.round(45 + 55 * Math.sqrt(s.brightness / 254)), '#201412');
+  }
+
+  // On a card the tile is the picture alone; the panel names it underneath.
+  // The picture spans the border too: drawn inside it, the browser repeats it into the border, and a white's bright top
+  // showed as a line along the bottom of the tile.
+  function tileHtml(s, bare) {
+    return '<button class="tile" type="button" data-scene="' + esc(s.id) + '"' + (bare ? ' aria-label="' + esc(s.name) + '"' : '') + '>' +
+      '<span class="tile-art" style="background:' + sceneLook(s) + '; background-origin: border-box"></span>' +
+      (bare ? '' : '<span class="tile-name">' + esc(s.name) + '</span>') + '</button>';
+  }
+
+  function showing(t) {
+    var p = picked[t.name];
+    if (p && p.until > Date.now()) { return p.id; }
+    if (t.kind === 'all') {
+      var ids = house.rooms.map(function (r) { return showing({ kind: 'room', name: r.name }); });
+      return ids.length && ids.every(function (id) { return id && id === ids[0]; }) ? ids[0] : null;
+    }
+    return (house.showing || {})[t.name] || null;
+  }
+
+  // The rooms a change goes to: the whole home is every room, each picked in its own right.
+  function roomsOf(target) {
+    return target.kind === 'all' ? house.rooms.map(function (r) { return r.name; }) : [target.name];
+  }
+
+  // ── What each bulb is doing, with what the page has just asked for laid over it ──
+
+  // A bulb's signal as phone-style bars; the word joins them only when the signal is fair or weak, the one time it says
+  // something worth reading. The bulb it gets through by, when not straight to the hub, is read out and shown on a long
+  // press, as it doesn't fit beside the name.
+  var SIGNAL_WORDS = ['', 'Weak', 'Fair', 'Good', 'Strong'];
+  function signalHtml(bars, via) {
+    var svg = '<svg viewBox="0 0 14 10" aria-hidden="true">' + [3, 5, 7.5, 10].map(function (h, i) {
+      return '<rect' + (i < bars ? ' class="lit"' : '') + ' x="' + i * 4 + '" y="' + (10 - h) + '" width="2.4" height="' + h + '" rx=".7"/>';
+    }).join('') + '</svg>';
+    var said = 'Signal ' + SIGNAL_WORDS[bars].toLowerCase() + (via ? ', through ' + via : ', straight to the hub');
+    return '<small class="sig s' + bars + '" role="img" aria-label="' + esc(said) + '" title="' + esc(said) + '">' + svg +
+      (bars <= 2 ? SIGNAL_WORDS[bars] : '') + '</small>';
+  }
+
+  function shortName(light, room) {
+    var rest = room && light.indexOf(room + ' ') === 0 ? light.slice(room.length + 1) : light;
+    return /^\d+$/.test(rest) ? 'Light ' + rest : rest;
+  }
+
+  function effective(light) {
+    var l = Object.assign({}, light);
+    var now = Date.now();
+    asked.forEach(function (a) {
+      if (a.until < now || a.names.indexOf(l.name) < 0) { return; }
+      var c = a.change;
+      if (c.on != null) { l.on = c.on; }
+      if (c.brightness != null) { l.brightness = c.brightness; l.on = true; }
+      if (c.warmth != null) {
+        var w = Math.max(l.warmthMin, Math.min(l.warmthMax, c.warmth));
+        l.warmth = w; l.shade = miredHex(w); l.mode = 'color_temp';
+      }
+      if (c.colour != null && l.canColour) { l.shade = c.colour; l.mode = 'xy'; }
+    });
+    return l;
+  }
+
+  // Lights that can be set right now: home is reached and at least one bulb in them still answers. A room cut at the
+  // wall, or a home out of reach, has nothing to set, so its sheet does not open.
+  function settable(t) {
+    if (!house || house.link !== 'CONNECTED') { return false; }
+    var s = summary(t.members);
+    return !(s.total > 0 && s.silent === s.total);
+  }
+
+  function summary(members) {
+    var lights = members.map(function (n) { return house.lights.filter(function (l) { return l.name === n; })[0]; })
+      .filter(Boolean).map(effective);
+    // A bulb cut at the wall still carries the last state it reported; it is off now, whatever it said.
+    var on = lights.filter(function (l) { return l.on && l.online !== false; });
+    var pick = on.length ? on : lights;
+    var bris = pick.map(function (l) { return l.brightness; }).filter(function (b) { return b != null; });
+    // Bulbs the hub can't hear. A whole room of them going quiet together is its wall switch, and one that was off is dark
+    // either way. But a bulb that goes quiet while lit, alone in its room or while the rest of its room still answers, may
+    // only have lost the hub's signal: a bulb that reaches the hub through other rooms' bulbs drops out when they are
+    // cut at the wall, and stays lit.
+    var quiet = lights.filter(function (l) { return l.online === false; });
+    var all = lights.length > 0 && quiet.length === lights.length;
+    var cut = all && (lights.length > 1 || !quiet.some(function (l) { return l.on; }));
+    var warms = pick.map(function (l) { return l.warmth; }).filter(function (w) { return w != null; });
+    return {
+      lights: lights,
+      on: on.length,
+      total: lights.length,
+      brightness: bris.length ? Math.round(bris.reduce(function (a, b) { return a + b; }, 0) / bris.length) : 254,
+      warmth: warms.length ? Math.round(warms.reduce(function (a, b) { return a + b; }, 0) / warms.length) : 370,
+      shades: shades(lights),
+      silent: quiet.length,
+      quiet: all,
+      cut: cut,
+      lost: cut ? 0 : quiet.filter(function (l) { return l.on; }).length,
+      warmMin: Math.min.apply(null, lights.map(function (l) { return l.warmthMin; }).concat([500])),
+      warmMax: Math.max.apply(null, lights.map(function (l) { return l.warmthMax; }).concat([153]))
+    };
+  }
+
+  // ── Talking to the app ──
+
+  var SIGNED_OUT = 'Signed out. Sign in again to keep going.';
+  var UNREACHABLE = 'Can\u2019t reach Home Control right now. Trying again\u2026';
+  var NO_ACCESS = 'No access. Ask the owner.';
+  // A change that never left the phone: nothing retries it, so the words don't promise that.
+  var NO_CONNECTION = 'No connection. Nothing was changed.';
+
+  // While the page says it can't reach the app, it keeps asking (3 s, then up to every 15 s, and at once when the
+  // phone is back online) and clears the words the moment the app answers.
+  var backTimer = null;
+  var backMs = 3000;
+  function lostTouch() { var t = $('problem').textContent; return t === UNREACHABLE || t === NO_CONNECTION; }
+  function watchBack(now) {
+    if (backTimer && !now) { return; }
+    clearTimeout(backTimer);
+    backTimer = setTimeout(function () {
+      backTimer = null;
+      if (!lostTouch()) { backMs = 3000; return; }
+      csrfToken(true).then(function () {
+        backMs = 3000;
+        if (lostTouch()) { problem(null); }
+      }).catch(function (e) {
+        if (e.message === SIGNED_OUT) { problem(SIGNED_OUT); return; }
+        if (e.message === NO_ACCESS) { shut(NO_ACCESS); return; }
+        backMs = Math.min(backMs * 2, 15000);
+        watchBack();
+      });
+    }, now ? 300 : backMs);
+  }
+  window.addEventListener('online', function () { if (lostTouch()) { watchBack(true); } });
+
+  // Only the login wall's redirect means signed out; a refused or failed request (say, while a new
+  // version starts) just means try again.
+  function unreachable() { return new Error(UNREACHABLE); }
+
+  function signedOut(r) { return r.type === 'opaqueredirect' || r.status === 401; }
+
+  function csrfToken(force) {
+    if (csrf && !force) { return Promise.resolve(csrf); }
+    return fetch('/api/csrf', { credentials: 'same-origin', redirect: 'manual' })
+      .catch(function () { throw unreachable(); })
+      .then(function (r) {
+        if (signedOut(r)) { throw new Error(SIGNED_OUT); }
+        if (r.status === 403) { throw new Error(NO_ACCESS); }
+        if (!r.ok) { throw unreachable(); }
+        return r.json();
+      })
+      .then(function (token) { csrf = token; return token; });
+  }
+
+  function wholeHouse() { return !!access && access.whole; }
+
+  // Asked once at the start: the login wall answers who this is and what they hold here.
+  var accessRetryMs = 2000;
+  // The first answer comes from the request the page's head already sent (window.__boot), the same request made earlier.
+  function early(name) {
+    var boot = window.__boot, p = boot && boot[name];
+    if (boot) { boot[name] = null; }
+    return p || null;
+  }
+
+  function loadAccess() {
+    (early('me') || fetch('/osmosis/me', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' }))
+      .catch(function () { throw unreachable(); })
+      .then(function (r) {
+        if (signedOut(r)) { throw new Error(SIGNED_OUT); }
+        if (r.status === 403) { throw new Error(NO_ACCESS); }
+        if (!r.ok) { throw unreachable(); }
+        return r.json();
+      })
+      .then(function (me) {
+        var held = me.privileges || [];
+        var whole = me.owner === true || held.indexOf('*') >= 0 || held.indexOf('home-control:view') >= 0;
+        if ($('problem').textContent === UNREACHABLE) { problem(null); }
+        keepAs('me', JSON.stringify({ whole: whole }));
+        if (access && access.kept) {
+          // The page was drawn from the kept picture for the same kind of visitor: nothing to redo, only to let fresh news in.
+          if (access.whole === whole) { access = { whole: whole }; meReady = true; letFreshIn(); return; }
+          // Someone else on this phone now: start over from nothing kept.
+          if (snap) { snap.forget(); }
+          location.reload();
+          return;
+        }
+        access = { whole: whole };
+        if (whole) {
+          startWholeHouse();
+        } else {
+          // The faint cards for what a guest never gets go before anyone sees the rooms.
+          Array.prototype.forEach.call($('rooms').querySelectorAll('[data-whole]'), function (g) { g.remove(); });
+          setPaged(false);
+          rememberWhole(false);
+          $('pushask').hidden = true;
+          ghosts = $('rooms').innerHTML;
+        }
+        built = '';
+        render();
+      })
+      .catch(function (e) {
+        if (e.message === NO_ACCESS) { shut(NO_ACCESS); return; }
+        problem(e.message);
+        if (e.message === SIGNED_OUT) { return; }
+        setTimeout(loadAccess, accessRetryMs);
+        accessRetryMs = Math.min(accessRetryMs * 2, 30000);
+      });
+  }
+
+  // Nothing here is theirs any more: the lights go from the page and it stops asking.
+  var shutFor = null;
+  function shut(text) {
+    forgetKept();
+    shutFor = text;
+    if (es) { es.close(); }
+    house = null;
+    closeSheet();
+    cards = [];
+    built = '';
+    $('rooms').innerHTML = '';
+    pagerEl = null;
+    setPaged(false);
+    $('alloff').hidden = true;
+    $('phase').hidden = true;
+    problem(text);
+  }
+
+  // With the token already known the request leaves right here, before the caller redraws the page, not a turn later.
+  function post(path, body, retry) {
+    function send(token) {
+      var headers = { 'Content-Type': 'application/json' };
+      headers[token.headerName] = token.token;
+      return fetch(path, { method: 'POST', credentials: 'same-origin', redirect: 'manual', headers: headers, body: JSON.stringify(body) })
+        .catch(function () { throw new Error(NO_CONNECTION); });
+    }
+    var sent = csrf && !retry ? send(csrf) : csrfToken(retry).catch(function (e) {
+      throw e.message === UNREACHABLE ? new Error(NO_CONNECTION) : e;
+    }).then(send);
+    return sent.then(function (r) {
+      if (signedOut(r)) { throw new Error(SIGNED_OUT); }
+      if (r.status === 403 && !retry) { return post(path, body, true); }
+      if (r.status >= 500) { throw new Error('That did not reach the lights. Try again in a moment.'); }
+      if (!r.ok) {
+        return r.json().catch(function () { return {}; }).then(function (e) {
+          throw new Error(e.error || e.message || 'That did not reach the lights (' + r.status + ').');
+        });
+      }
+      problem(null);
+      return r.json();
+    });
+  }
+
+  // Shows the change at once, then sends it. If it is refused, the page goes back to what the bulbs say.
+  function change(target, change, hold) {
+    var entry = { names: target.members, change: change, until: hold ? Infinity : Date.now() + HOLD_MS };
+    asked = asked.filter(function (a) { return a.until >= Date.now(); });
+    asked.push(entry);
+    if (change.warmth != null || change.colour != null) {
+      [target.name].concat(roomsOf(target)).forEach(function (n) { delete picked[n]; });
+    }
+    var body = Object.assign({ target: target.name, kind: target.kind }, change);
+    post('/api/set', body).catch(function (e) {
+      asked = asked.filter(function (a) { return a !== entry; });
+      problem(e.message);
+      render();
+    });
+    render();
+    return entry;
+  }
+
+  // A scene, shown at once bulb by bulb the way the app will spread it.
+  function setScene(target, id) {
+    var s = scene(id);
+    if (!s) { return; }
+    var until = Date.now() + HOLD_MS * 2;
+    // The palette starts again in each room, the way the app spreads it.
+    var sets = target.kind !== 'all' ? [target.members]
+      : house.rooms.map(function (r) { return r.lights; }).concat(target.members
+        .filter(function (n) { return !house.rooms.some(function (r) { return r.lights.indexOf(n) >= 0; }); })
+        .map(function (n) { return [n]; }));
+    var entries = [];
+    // Only the bulbs still answering share the palette, the way the app spreads it.
+    sets = sets.map(function (names) {
+      var here = names.filter(function (n) { var l = house.lights.filter(function (x) { return x.name === n; })[0]; return !l || l.online !== false; });
+      return here.length ? here : names;
+    });
+    sets.forEach(function (names) {
+      names.forEach(function (n, i) {
+        var c = s.colours.length ? { colour: colourFor(s.colours, i, names.length) } : { warmth: s.warmth };
+        entries.push({ names: [n], change: Object.assign({ on: true, brightness: s.brightness }, c), until: until });
+      });
+    });
+    asked = asked.filter(function (a) { return a.until >= Date.now(); }).concat(entries);
+    var rooms = [target.name].concat(target.kind === 'all' ? roomsOf(target) : []);
+    rooms.forEach(function (n) { picked[n] = { id: id, until: until }; });
+    // Once the app has taken it, it has counted it too: the rings' five most used scenes are asked for again.
+    post('/api/scene', { target: target.name, kind: target.kind, scene: id }).then(function () { loadUsed(); }, function (e) {
+      asked = asked.filter(function (a) { return entries.indexOf(a) < 0; });
+      rooms.forEach(function (n) { delete picked[n]; });
+      problem(e.message);
+      render();
+    });
+    render();
+    setTimeout(render, HOLD_MS * 2 + 50);
+  }
+
+  function release(entry) {
+    if (entry) { entry.until = Date.now() + HOLD_MS; }
+    setTimeout(render, HOLD_MS + 50);
+  }
+
+  // What each event of the live stream carries, and who takes it. A guest's page hears only the house and whether each
+  // room follows the sensor ('follow').
+  var HEARD = {
+    house: function (d) { take(d); },
+    speaker: function (d) { takeSpeaker(d); },
+    laundry: function (d) { takeLaundry(d); },
+    sensor: function (d) { takeSensor(d); },
+    reflex: function (d) { takeReflex(d); },
+    follow: function (d) { takeReflex(d); },
+    air: function (d) { takeLevels(d); },
+    daylight: function (d) { takePlan(d); },
+    brightest: function (d) { takeBrightest(d); },
+    lefton: function (d) { takeLeftOn(d); },
+    where: function (d) { takeWhere(d); }
+  };
+  function hear(name, e) {
+    if (holding) { holdNews(name, e); return; }
+    try { HEARD[name](JSON.parse(e.data)); lastSaid[name] = e.data; keepLater(); } catch (err) { /* a half-read message: the next one is whole */ }
+    // A stream opens with everything at once; the page is drawn once that has all arrived (the whole house's ends with the
+    // daylight plan, a guest's with the follow switches), not once per part, so the floor plan never drops in above
+    // rooms already on screen.
+    if (opening && (name === 'daylight' || name === 'follow')) { opened(); }
+    if (opening && name === 'house' && !openingTimer) { openingTimer = setTimeout(opened, 400); }
+  }
+  var opening = true, openingTimer = 0;
+  function opened() {
+    if (!opening) { return; }
+    opening = false;
+    clearTimeout(openingTimer);
+    render();
+    // The first tap after opening would otherwise wait a whole round trip for the form token first.
+    csrfToken().catch(function () { /* the first tap asks again */ });
+  }
+
+  var retryMs = 2000;
+  var checkedAt = 0;
+
+  function connect() {
+    if (shutFor) { return; }
+    if (es) { es.close(); }
+    streamFresh = true;
+    // The first stream is the one the page's head opened before this script arrived, if it is still open: what it has
+    // said so far is read now, in order, and it carries on as the page's own.
+    var boot = window.__boot, ready = boot && boot.es, said = [];
+    if (boot) { boot.es = null; }
+    if (ready && ready.readyState !== 2 && !boot.failed) {
+      es = ready;
+      said = boot.q || [];
+      boot.q = null;
+    } else {
+      if (ready) { ready.close(); }
+      es = new EventSource('/api/events');
+    }
+    Object.keys(HEARD).forEach(function (name) {
+      es.addEventListener(name, function (e) { hear(name, e); });
+    });
+    said.forEach(function (e) { hear(e.type, e); });
+    es.addEventListener('open', function () {
+      retryMs = 2000;
+      if (lostTouch()) { problem(null); }
+    });
+    es.onerror = function () {
+      if (es.readyState !== 2) {
+        // The browser is retrying by itself. That never ends if the login wall is what stops it, so ask now
+        // and then whether we are still signed in.
+        if (Date.now() - checkedAt < 10000) { return; }
+        checkedAt = Date.now();
+        csrfToken(true).catch(function (e) {
+          if (e.message === SIGNED_OUT) { es.close(); problem(SIGNED_OUT); }
+          if (e.message === NO_ACCESS) { shut(NO_ACCESS); }
+          // The app itself is away: say so (unless something more pressing is showing), rather than sit silent.
+          if (e.message === UNREACHABLE && $('problem').hidden) { problem(UNREACHABLE); }
+        });
+        return;
+      }
+      // Closed for good: either signed out (the login wall turns the stream into a redirect) or the app is
+      // briefly away. Ask which, and keep trying until it is back.
+      csrf = null;
+      csrfToken(true).then(function () { setTimeout(connect, 1000); })
+        .catch(function (e) {
+          if (e.message === NO_ACCESS) { shut(NO_ACCESS); return; }
+          problem(e.message);
+          if (e.message === SIGNED_OUT) { return; }
+          setTimeout(connect, retryMs);
+          retryMs = Math.min(retryMs * 2, 30000);
+        });
+    };
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { hiddenAt = Date.now(); keepNow(); return; }
+    // A phone freezes a page in the background; a fresh stream starts with the whole house again.
+    if (!es || es.readyState === 2 || Date.now() - hiddenAt > 20000) { connect(); loadPlacement(); }
+  });
+
+  function take(next) {
+    house = next;
+    // Once the bulbs say which scene they are showing, that is the answer.
+    Object.keys(picked).forEach(function (room) {
+      if ((house.showing || {})[room] === picked[room].id) { delete picked[room]; }
+    });
+    var whole = picked[home().name];
+    if (whole && house.rooms.every(function (r) { return (house.showing || {})[r.name] === whole.id; })) { delete picked[home().name]; }
+    render();
+    if (replaying) { return; }
+    logLater();
+    // A stream's first house is not a change: the draw is only asked for if no one asked lately (a page coming
+    // back after a while). A change moves the draw now; it is asked for a moment later, once the bulbs have settled.
+    if (streamFresh) {
+      streamFresh = false;
+      if (Date.now() - energyAskedAt > 30000) { loadEnergy(); }
+      return;
+    }
+    clearTimeout(energySoon);
+    energySoon = setTimeout(loadEnergy, 1500);
+  }
+
+  // ── Energy ──
+
+  // What a sheet says when its figures could not be read; it asks again by itself.
+  var READ_FAIL = 'Couldn\u2019t be fetched just now. Trying again\u2026';
+  var energyFailed = false;
+
+  function loadEnergy() {
+    if (document.hidden || !wholeHouse()) { return; }
+    energyAskedAt = Date.now();
+    fetch('/api/energy', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; })
+      .then(function (e) {
+        energyFailed = !e;
+        if (e) {
+          energy = e;
+          keepAs('energy', JSON.stringify(e));
+          if (!holding) { paintEnergyCard(); }
+        }
+        if (!sheet || sheet.target.kind !== 'energy') { return; }
+        paintEnergy();
+        // An open sheet with nothing to show asks again soon, not at the next minute's poll.
+        if (!energy) { var open = sheet; setTimeout(function () { if (sheet === open) { loadEnergy(); } }, 5000); }
+      });
+  }
+
+  function watts(w) { return (w < 10 ? w.toFixed(1) : Math.round(w)) + ' W'; }
+
+  function kwh(wh) { return (wh < 10000 ? (wh / 1000).toFixed(2) : (wh / 1000).toFixed(1)) + ' kWh'; }
+
+  function euro(wh) {
+    var e = wh / 1000 * energy.pricePerKwh;
+    return e > 0 && e < 0.005 ? 'under €0.01' : '€' + e.toFixed(2);
+  }
+
+  // A day of the energy history ("YYYY-MM-DD") as a date. Its own name: the sensor's dayName(ms) further down would
+  // replace a function of the same name defined earlier, and the energy readout would say "today" for every day.
+  function dateName(date, long) {
+    return new Date(date + 'T12:00:00').toLocaleDateString([], long ? { weekday: 'short', day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short' });
+  }
+
+  // The use over the last n days, today included.
+  function lastDays(n) {
+    return energy.days.slice(-n).reduce(function (a, d) { return a + d.wh; }, 0);
+  }
+
+  // The Energy tile: today's use big, and the last week as small bars under it, today's in gold.
+  var DAYS_ON_CARD = 7;
+
+  function energyCardHtml() {
+    return '<button class="gauge use" type="button" data-open aria-label="Energy: each day and each room">' +
+      '<span class="gname">' + BOLT + 'Energy</span><span class="gval"><b>\u2013</b><small>kWh today</small></span>' +
+      '<span class="days" aria-hidden="true"></span></button>';
+  }
+
+  function paintEnergyCard() {
+    if (!energyCard) { return; }
+    var use = energyCard.querySelector('.use');
+    if (!energy) { return; }
+    var today = lastDays(1);
+    use.querySelector('.gval b').textContent = (today / 1000).toFixed(today < 10000 ? 2 : 1);
+    var days = energy.days.slice(-DAYS_ON_CARD);
+    var top = Math.max.apply(null, days.map(function (d) { return d.wh; }).concat([1]));
+    // Until there is a week to show, empty days pad the left, so today sits at the right-hand end and bars keep their width.
+    var pad = '';
+    for (var i = days.length; i < 7; i++) { pad += '<i class="none"></i>'; }
+    use.querySelector('.days').innerHTML = pad + days.map(function (d, n) {
+      return '<i' + (n === days.length - 1 ? ' class="now"' : '') + ' title="' + esc(dateName(d.date, true) + ': ' + kwh(d.wh)) + '"' +
+        ' style="--h:' + (d.wh > 0 ? Math.max(6, d.wh / top * 100) : 0).toFixed(1) + '%"></i>';
+    }).join('');
+    use.title = 'Today ' + kwh(today) + ' (' + euro(today) + '), ' + watts(energy.watts) + ' now';
+  }
+
+  function openEnergy() {
+    var panel = $('panel');
+    plainPanel(panel);
+    panel.innerHTML =
+      '<div class="grab" aria-hidden="true"></div>' +
+      '<div class="head"><div class="names"><h2 id="panel-title">Energy</h2><p class="sub"></p></div>' +
+        '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
+      '<div class="panel-body energy-body"></div>';
+    panel.querySelector('[data-close]').addEventListener('click', closeSheet);
+    swipeToClose(panel);
+    sheet = { el: panel, target: { kind: 'energy' }, pick: null };
+    $('sheet').hidden = false;
+    startLow(panel, false, true);
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
+    paintEnergy();
+    loadEnergy();
+  }
+
+  function paintEnergy() {
+    var body = sheet.el.querySelector('.energy-body');
+    if (!energy) { body.innerHTML = '<p class="note">' + (energyFailed ? READ_FAIL : 'Adding up\u2026') + '</p>'; return; }
+    sheet.el.querySelector('.sub').innerHTML = '<span class="enow"><i aria-hidden="true"></i><span><b>' + watts(energy.watts) + '</b> now</span></span>';
+    var total = function (label, n) {
+      var wh = lastDays(n);
+      return '<div class="total"><span>' + label + '</span><b>' + kwh(wh) + '</b><small>' + euro(wh) + '</small></div>';
+    };
+    var days = energy.days.slice(-14);
+    var top = Math.max.apply(null, days.map(function (d) { return d.wh; }).concat([1]));
+    var pick = days.filter(function (d) { return d.date === sheet.pick; })[0] || days[days.length - 1];
+    // The usual day: the whole days shown (today is still going, so it is left out).
+    var whole = days.slice(0, -1);
+    var usual = whole.length ? whole.reduce(function (a, d) { return a + d.wh; }, 0) / whole.length : 0;
+    var used = energy.rooms.reduce(function (a, r) { return a + r.wh; }, 0);
+    var most = Math.max.apply(null, energy.rooms.map(function (r) { return r.wh; }).concat([1]));
+    var span = energy.days.length;
+    var icon = { 'Living room': SOFA, 'Kitchen': POT, 'Bedroom': BED };
+    body.innerHTML =
+      '<div class="totals">' + total('Today', 1) + total('Last 7 days', 7) + total('Last 30 days', 30) + '</div>' +
+      '<div class="ehead"><h3>Each day</h3>' + (usual > 0 ? '<span class="eusual"><i aria-hidden="true"></i>Usual ' + kwh(usual) + '</span>' : '') + '</div>' +
+      '<p class="readout"></p>' +
+      // One control for the whole chart, not a button per day (each was a 24 pt sliver): tap or slide along it to pick a day,
+      // or step through the days with the arrow keys.
+      '<div class="chart"><div class="ebars" role="slider" tabindex="0" aria-label="Day" aria-valuemin="0" aria-valuemax="' + (days.length - 1) + '">' +
+        (usual > 0 ? '<span class="eline" style="--u:' + (usual / top * 100).toFixed(1) + '%" aria-hidden="true"></span>' : '') +
+        days.map(function (d, n) {
+          return '<span class="eday' + (n === days.length - 1 ? ' now' : '') + '" data-day="' + esc(d.date) + '">' +
+            '<i style="--h:' + (d.wh > 0 ? Math.max(3, d.wh / top * 100) : 0).toFixed(1) + '%"></i></span>';
+        }).join('') + '</div><div class="axis"><span>' + esc(dateName(days[0].date)) + '</span><span>' + (days.length > 1 ? 'Today' : '') + '</span></div></div>' +
+      '<h3>By room ' + (span >= 30 ? 'over the last 30 days' : 'since ' + esc(dateName(energy.days[0].date))) + '</h3>' +
+      '<div class="shares">' + energy.rooms.map(function (r) {
+        var share = used > 0 ? Math.round(r.wh / used * 100) : 0;
+        return '<div class="share"><span class="sname">' + (icon[r.name] || BOLT) + esc(r.name) + '</span>' +
+          '<span class="sval"><b>' + kwh(r.wh) + '</b></span>' +
+          '<span class="meter"><i style="--w:' + (r.wh / most * 100).toFixed(1) + '%"></i></span>' +
+          '<span class="sfoot"><span>' + share + '% of the total</span><span>' + euro(r.wh) + '</span>' +
+            '<span class="' + (r.watts > 0 ? 'on' : '') + '">' + watts(r.watts) + ' now</span></span></div>';
+      }).join('') + '</div>';
+    var choose = function (date) {
+      if (!sheet) { return; } // closed while its chart was still settling
+      var d = days.filter(function (x) { return x.date === date; })[0];
+      if (!d) { return; }
+      sheet.pick = date;
+      body.querySelector('.readout').innerHTML = '<b>' + esc(dateName(d.date, true)) + '</b><span>' + kwh(d.wh) + '</span><span>' + euro(d.wh) + '</span>' +
+        (usual > 0 && d !== days[days.length - 1] ? '<span class="vs">' + (d.wh >= usual ? '+' : '\u2212') + Math.round(Math.abs(d.wh / usual - 1) * 100) + '% on usual</span>' : '');
+      var at = days.indexOf(d);
+      bars.setAttribute('aria-valuenow', String(at));
+      bars.setAttribute('aria-valuetext', dateName(d.date, true) + ': ' + kwh(d.wh));
+      body.querySelectorAll('.eday').forEach(function (b) { b.classList.toggle('sel', b.getAttribute('data-day') === date); });
+    };
+    // A finger (or the mouse) slid along the chart picks the day under it.
+    var bars = body.querySelector('.ebars'), sliding = null;
+    var under = function (e) {
+      var r = bars.getBoundingClientRect();
+      var i = Math.floor((e.clientX - r.left) / r.width * days.length);
+      choose(days[Math.max(0, Math.min(days.length - 1, i))].date);
+    };
+    bars.addEventListener('pointerdown', function (e) { sliding = e.pointerId; under(e); });
+    bars.addEventListener('pointermove', function (e) { if (sliding === e.pointerId || e.pointerType === 'mouse') { under(e); } });
+    bars.addEventListener('keydown', function (e) {
+      var i = days.indexOf(days.filter(function (x) { return x.date === sheet.pick; })[0]);
+      var to = { ArrowLeft: i - 1, ArrowDown: i - 1, ArrowRight: i + 1, ArrowUp: i + 1, Home: 0, End: days.length - 1 }[e.key];
+      if (to == null) { return; }
+      e.preventDefault();
+      choose(days[Math.max(0, Math.min(days.length - 1, to))].date);
+    });
+    ['pointerup', 'pointercancel'].forEach(function (n) { bars.addEventListener(n, function () { sliding = null; }); });
+    choose(pick.date);
+  }
+
+  // ── Air and light ──
+
+  // Above this the room is stuffy: time to open a window. The phone is told once the air stays above notifyAt (from 7 am if that happens at night).
+  // Both are picked on the Air sheet and kept by the server, which sends them as they change.
+  var STUFFY = 1000;
+  var levels = { notifyAt: 800, stuffyAt: 1000 };
+  var RANGES = [['1h', '1 hour'], ['1d', '1 day'], ['7d', '7 days']];
+  // Fresh air outside.
+  var OUTSIDE = 420;
+  // The charts on the sheet, one per thing the sensor measures; the axis is kept at least this tall.
+  // Dashed lines mark what a value means instead of a sentence; a line marked "fit" stretches the axis to show it.
+  var MEASURES = [
+    { what: 'co2', label: 'CO₂ level', fmt: co2, least: 200,
+      lines: function () { return [{ at: OUTSIDE, name: 'Outside', fit: true }, { at: levels.notifyAt, name: 'Notify' }, { at: STUFFY, name: 'Stuffy' }]; } },
+    // Light flickers: a lamp's blink or a passing car would stretch the axis far above the light itself, so it is fitted to
+    // its line alone and shown without the band.
+    { what: 'light', label: 'Light', fmt: lux, least: 1, spread: false,
+      // The brightest by day, marked with a sun, and by day where the lamps aim to keep the room: the picked share of it.
+      // Evening and night keep a fixed level, so no aim is drawn then.
+      lines: function () {
+        if (brightest == null) { return []; }
+        var day = plan.part === 'DAY';
+        var out = [{ at: brightest, icon: SUN, name: 'Brightest by day', now: day, fit: true }];
+        if (day) { out.push({ at: brightest * plan.day / 100, icon: TARGET, name: 'Lamps aim for', now: true, aim: true, fit: true }); }
+        return out;
+      } }
+  ];
+
+  function co2(v) { return Math.round(v) + ' ppm'; }
+
+  // Night is a few lux, a sunny window thousands: tenths only while it is dim.
+  function lux(v) { return (v < 10 ? (Math.round(v * 10) / 10) : Math.round(v)) + ' lux'; }
+
+  // Where a CO₂ level sits: fresh up to the notify level, getting close from there, stuffy from the stuffy level.
+  function co2Level(v) { return v >= STUFFY ? 'bad' : v >= levels.notifyAt ? 'near' : 'good'; }
+
+  function takeLevels(next) {
+    levels = next;
+    STUFFY = next.stuffyAt;
+    paintAirCard();
+    paintAirLevels();
+    if (sheet && sheet.target.kind === 'air' && airSeries) { paintAir(); }
+  }
+
+  // ── Small chips that set a number: the chip shows it, and a tap opens the phone's own picker ──
+  var BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/></svg>';
+  var DOWN = '<svg class="dd" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg>';
+  var OFF_CHOICES = [10, 30, 60, 120, 300, 600, 1800];
+  var NOTIFY_CHOICES = [600, 700, 800, 900, 1000, 1200, 1500];
+  var STUFFY_CHOICES = [800, 900, 1000, 1200, 1400, 2000];
+  // How long the home stays empty with a light or the speaker on before the phone is told; 0 is never.
+  var LEFT_ON_CHOICES = [15, 30, 60, 120, 240, 0];
+  var leftOn = { afterMinutes: 60 };
+
+  function setterHtml(key, icon, spoken, cls) {
+    return '<label class="set' + (cls ? ' ' + cls : '') + '" data-set="' + key + '">' + icon + '<span class="sv"></span>' + DOWN +
+      '<select aria-label="' + esc(spoken) + '"></select></label>';
+  }
+
+  // The chip shows the value short; the picker lists each choice in full. A value set some other way joins the list.
+  function paintSetter(el, choices, value, short, long) {
+    if (!el) { return; }
+    var list = choices.indexOf(value) < 0 ? choices.concat([value]).sort(function (a, b) { return a - b; }) : choices;
+    var sel = el.querySelector('select');
+    if (sel.getAttribute('data-list') !== list.join(',')) {
+      sel.innerHTML = list.map(function (o) { return '<option value="' + o + '">' + esc(long(o)) + '</option>'; }).join('');
+      sel.setAttribute('data-list', list.join(','));
+    }
+    el.short = short;
+    if (document.activeElement !== sel) { sel.value = String(value); }
+    el.querySelector('.sv').textContent = short(value);
+  }
+
+  // Shows the picked value at once; the server's next word confirms it, or the old value comes back with the reason.
+  function wireSetter(el, send) {
+    var sel = el.querySelector('select');
+    sel.addEventListener('change', function () {
+      var v = Number(sel.value);
+      if (el.short) { el.querySelector('.sv').textContent = el.short(v); }
+      send(v).catch(function (e) { problem(e.message); paintFollowAll(); paintAirLevels(); paintLeftOn(); });
+    });
+  }
+
+  function secondsShort(v) { return v % 60 ? v + ' s' : (v / 60) + ' min'; }
+  function secondsLong(v) { return v % 60 ? v + ' seconds' : v === 60 ? '1 minute' : (v / 60) + ' minutes'; }
+  function ppm(v) { return v + ' ppm'; }
+
+  function minutesShort(v) { return v === 0 ? 'Never' : v % 60 ? v + ' min' : (v / 60) + ' h'; }
+
+  function takeLeftOn(next) {
+    leftOn = next;
+    paintLeftOn();
+  }
+
+  function paintLeftOn() {
+    var el = sheet && sheet.target.kind === 'all' && sheet.el.querySelector('[data-set="lefton"]');
+    paintSetter(el, LEFT_ON_CHOICES, leftOn.afterMinutes, minutesShort, function (v) {
+      return v === 0 ? 'Never tell me' : 'Tell me after ' + (v % 60 ? v + ' minutes' : v === 60 ? '1 hour' : (v / 60) + ' hours');
+    });
+  }
+
+  function hhmm(m) { return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+
+  function takePlan(next) {
+    plan = next;
+    paintAirLevels();
+    paintNowAim();
+    if (sheet && sheet.target.kind === 'air' && airSeries) { paintAir(); }
+  }
+
+  function paintAirLevels() {
+    var box = sheet && sheet.target.kind === 'air' && sheet.el.querySelector('.levels');
+    if (!box) { return; }
+    function pct(v) { return v + '%'; }
+    paintSetter(box.querySelector('[data-set="day"]'), AIM_CHOICES, plan.day, pct,
+      function (v) { return 'By day, keep the room at ' + v + '% of the brightest'; });
+    paintSetter(box.querySelector('[data-set="eveningFrom"]'), EVENING_FROM_CHOICES, plan.eveningFrom,
+      function (v) { return v ? hhmm(v) : 'Sunset'; },
+      function (v) { return v ? 'Evening from ' + hhmm(v) + ', or sunset if later' : 'Evening from sunset'; });
+    paintSetter(box.querySelector('[data-set="evening"]'), EVENING_CHOICES, plan.evening, pct,
+      function (v) { return 'In the evening, lamps at ' + v + '%'; });
+    paintSetter(box.querySelector('[data-set="bedtime"]'), BEDTIME_CHOICES, plan.bedtime, hhmm,
+      function (v) { return 'Night from ' + hhmm(v) + ' until sunrise'; });
+    paintSetter(box.querySelector('[data-set="night"]'), NIGHT_CHOICES, plan.night, pct,
+      function (v) { return 'At night, lamps at ' + v + '%'; });
+    // The part of the day it is now is lit.
+    [['day', 'DAY'], ['evening', 'EVENING'], ['night', 'NIGHT']].forEach(function (p) {
+      var el = box.querySelector('[data-set="' + p[0] + '"]');
+      if (el) { el.classList.toggle('now', plan.part === p[1]); el.style.setProperty('--lvl', (plan[p[0]] || 0) + '%'); }
+    });
+    paintSetter(box.querySelector('[data-set="notify"]'), NOTIFY_CHOICES, levels.notifyAt, ppm,
+      function (v) { return 'Notify above ' + v + ' ppm'; });
+    paintSetter(box.querySelector('[data-set="stuffy"]'), STUFFY_CHOICES, levels.stuffyAt,
+      function (v) { return 'Stuffy ' + v + ' ppm'; }, function (v) { return 'Stuffy from ' + v + ' ppm'; });
+  }
+
+  // The two gauges on the Sensor card: a big number, and a bar for where it sits. CO₂ runs from fresh outside air
+  // to well past stuffy, with a tick where stuffy starts; light, which spans a thousandfold, is read against the
+  // most the room held this week, on a log scale so dusk and noon both show.
+  function paintAirCard() {
+    if (!sensorCard || !sensor) { return; }
+    var c = sensor.online ? sensor.co2 : null, l = sensor.online ? sensor.light : null;
+    var g = sensorCard.querySelector('[data-air="co2"]');
+    var level = c == null ? null : co2Level(c);
+    g.querySelector('b').textContent = c == null ? '\u2013' : Math.round(c);
+    g.style.setProperty('--w', c == null ? '0%' : (Math.max(0.03, Math.min(1, (c - OUTSIDE) / (1400 - OUTSIDE))) * 100) + '%');
+    g.classList.toggle('near', level === 'near');
+    g.classList.toggle('bad', level === 'bad');
+    g.querySelector('.level em').style.left = Math.min(100, (STUFFY - OUTSIDE) / (1400 - OUTSIDE) * 100) + '%';
+    g.title = c == null ? 'Waiting for the sensor' : level === 'bad' ? 'Stuffy: open a window' : 'Stuffy from ' + STUFFY + ' ppm';
+    var t = sensorCard.querySelector('[data-air="light"]');
+    var top = Math.max(brightest || 0, l || 0, 50);
+    t.querySelector('b').textContent = l == null ? '\u2013' : lux(l).replace(' lux', '');
+    t.style.setProperty('--w', l == null ? '0%' : (Math.max(0.03, Math.log10(1 + l) / Math.log10(1 + top)) * 100) + '%');
+    t.title = brightest == null ? 'How bright it is where the sensor stands'
+      : 'The bar ends at ' + lux(brightest) + ', the brightest by day this week';
+    paintSensorCard();
+    paintNowAim();
+  }
+
+  // The bottom of the Light sheet: the light now, and what the lamps do now. By day that is their aim (the picked share
+  // of the brightest), and the reading turns gold once it is within 8% of it, as near as the lamps go; in the evening
+  // and at night it is the fixed level, with the part's icon.
+  function paintNowAim() {
+    var box = sheet && sheet.target.kind === 'air' && sheet.el.querySelector('.now-aim');
+    if (!box) { return; }
+    var l = sensor && sensor.online ? sensor.light : null;
+    var day = plan.part === 'DAY';
+    var aim = day && brightest != null ? brightest * plan.day / 100 : null;
+    var now = box.querySelector('.now'), at = box.querySelector('.aim');
+    now.querySelector('b').textContent = l == null ? '\u2013' : lux(l);
+    now.title = 'The sensor now';
+    var icon = day ? TARGET : plan.part === 'NIGHT' ? MOON : SUNSET;
+    if (at.getAttribute('data-icon') !== plan.part) {
+      at.innerHTML = icon + '<b></b>';
+      at.setAttribute('data-icon', plan.part);
+    }
+    at.hidden = day && aim == null;
+    if (day && aim != null) {
+      at.querySelector('b').textContent = lux(aim);
+      at.title = 'Lamps aim for ' + plan.day + '% of the brightest by day (' + lux(brightest) + ')';
+    } else if (!day) {
+      var p = plan.part === 'NIGHT' ? plan.night : plan.evening;
+      at.querySelector('b').textContent = p + '%';
+      at.title = plan.part === 'NIGHT' ? 'Lamps come on at ' + p + '% until sunrise' : 'Lamps come on at ' + p + '% until ' + hhmm(plan.bedtime);
+    }
+    now.classList.toggle('there', l != null && aim != null && Math.abs(l - aim) <= Math.max(aim * 0.08, 0.2));
+  }
+
+  // The brightest daytime minute comes on the live stream, before the daylight plan that ends its opening, so the light
+  // tile's bar is drawn against it from the first frame; it is sent again whenever a brighter minute comes along.
+  function takeBrightest(b) {
+    brightest = b.day;
+    paintAirCard();
+    if (sheet && sheet.target.kind === 'air' && airSeries) { paintAir(); }
+  }
+
+  // The measure an open air sheet shows.
+  function shownMeasures() { return MEASURES.filter(function (m) { return sheet && m.what === sheet.target.what; }); }
+
+  function openAir(what) {
+    var measure = MEASURES.filter(function (m) { return m.what === what; })[0];
+    var panel = $('panel');
+    plainPanel(panel);
+    panel.innerHTML =
+      '<div class="grab" aria-hidden="true"></div>' +
+      '<div class="head"><div class="names"><h2 id="panel-title">' + (what === 'co2' ? 'Air' : 'Light') + '</h2><p class="sub"></p></div>' +
+        '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
+      '<div class="panel-body air-body">' +
+      (what === 'co2' ? '<div class="levels">' + setterHtml('notify', BELL, 'When the phone is told; at night it waits until 7 am') +
+        setterHtml('stuffy', AIR, 'Where stuffy starts') + '</div>'
+        // The day as it runs, drawn as one strip: the day's level, when the evening starts, its level, bedtime,
+        // the night's level. Each part fills to its level; the part it is now is outlined.
+        : '<div class="levels timeline" role="group" aria-label="The lamps through the day">' +
+          setterHtml('day', SUN, 'How bright the lamps keep the living room by day', 'seg') +
+          setterHtml('eveningFrom', WORK, 'When the evening starts at the earliest', 'joint') +
+          setterHtml('evening', SUNSET, 'How bright the lamps come on in the evening', 'seg') +
+          setterHtml('bedtime', BED, 'When the night starts', 'joint') +
+          setterHtml('night', MOON, 'How bright the lamps come on at night', 'seg') + '</div>') + [measure].map(function (m) {
+        return '<section class="chart" data-what="' + m.what + '"><p class="readout"></p><div class="plot"></div></section>';
+      }).join('') +
+      '<div class="ranges" role="group" aria-label="How far back">' +
+        RANGES.map(function (r) { return '<button type="button" data-range="' + r[0] + '" aria-pressed="false">' + r[1] + '</button>'; }).join('') +
+      '</div>' +
+      // What the sensor reads now beside what the lamps aim for, kept live.
+      (what === 'light' ? '<div class="now-aim"><span class="fact now">' + SUN + '<b></b></span><span class="fact aim">' + TARGET + '<b></b></span></div>' : '') +
+      '</div>';
+    panel.querySelector('[data-close]').addEventListener('click', closeSheet);
+    ['day', 'eveningFrom', 'evening', 'bedtime', 'night'].forEach(function (key) {
+      var el = panel.querySelector('.levels [data-set="' + key + '"]');
+      if (el) { wireSetter(el, function (v) { var body = {}; body[key] = v; return post('/api/daylight/plan', body); }); }
+    });
+    panel.querySelectorAll('.levels [data-set="notify"], .levels [data-set="stuffy"]').forEach(function (el) {
+      var key = el.getAttribute('data-set') === 'notify' ? 'notifyAt' : 'stuffyAt';
+      wireSetter(el, function (v) { var body = {}; body[key] = v; return post('/api/air/levels', body); });
+    });
+    panel.querySelectorAll('[data-range]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (airRange === b.getAttribute('data-range')) { return; }
+        airRange = b.getAttribute('data-range');
+        sheet.pick = null;
+        paintRanges();
+        sheet.el.querySelector('.air-body').classList.toggle('loading', !!airSeries);
+        loadAir();
+      });
+    });
+    swipeToClose(panel);
+    sheet = { el: panel, target: { kind: 'air', what: what }, pick: null };
+    paintAirLevels();
+    paintNowAim();
+    $('sheet').hidden = false;
+    startLow(panel, false, true);
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
+    airSeries = null;
+    paintAir();
+    loadAir();
+    clearInterval(airTimer);
+    // The newest point keeps moving: fresh lines every 15 seconds while the sheet is open.
+    airTimer = setInterval(function () {
+      if (!sheet || sheet.target.kind !== 'air') { clearInterval(airTimer); airTimer = null; return; }
+      loadAir();
+    }, 15000);
+  }
+
+  function loadAir() {
+    if (document.hidden) { return; }
+    var range = airRange;
+    var measures = shownMeasures();
+    Promise.all(measures.map(function (m) {
+      return fetch('/api/sensor/air?what=' + m.what + '&range=' + range, { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; });
+    })).then(function (all) {
+      if (range !== airRange || !sheet || sheet.target.kind !== 'air') { return; }
+      if (all.indexOf(null) >= 0) {
+        // Nothing drawn yet: say so, rather than "Reading the recordings…" for good. The 15-second look asks again.
+        if (!airSeries) { sheet.el.querySelectorAll('.air-body .plot').forEach(function (p) { p.innerHTML = '<p class="note">' + READ_FAIL + '</p>'; }); }
+        return;
+      }
+      if (shownMeasures()[0] !== measures[0]) { return; }
+      airSeries = {};
+      airSeriesRange = range;
+      measures.forEach(function (m, i) { airSeries[m.what] = all[i]; });
+      sheet.el.querySelector('.air-body').classList.remove('loading');
+      paintAir();
+    });
+  }
+
+  // A moment on the chart: the time, with the day too over a week; under the axis, a week's needs only the day.
+  function airTime(at, range, short) {
+    var d = new Date(at);
+    var time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (range !== '7d') { return time; }
+    var day = d.toLocaleDateString([], { weekday: 'short' });
+    return short ? day : day + ' ' + time;
+  }
+
+  // Round gridlines around the values, as tight as they go: a step of 1, 2, 2.5 or 5 times a power of ten, two to
+  // four steps tall, and never less than the least height (so a quiet night isn't blown up into a mountain range).
+  function airAxis(lo, hi, least) {
+    var mag = Math.pow(10, Math.floor(Math.log10(Math.max(hi - lo, least) / 4)));
+    for (var m = mag; ; m *= 10) {
+      for (var f = 0, fs = [1, 2, 2.5, 5]; f < fs.length; f++) {
+        var step = fs[f] * m, y0 = Math.floor(lo / step) * step, y1 = Math.max(Math.ceil(hi / step) * step, y0 + 2 * step);
+        if ((y1 - y0) / step <= 4 && y1 - y0 >= least) {
+          var ticks = [];
+          for (var v = y0; v <= y1 + step / 2; v += step) { ticks.push(v); }
+          return ticks;
+        }
+      }
+    }
+  }
+
+  function paintRanges() {
+    sheet.el.querySelectorAll('.air-body [data-range]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-range') === airRange));
+    });
+  }
+
+  function paintAir() {
+    var body = sheet.el.querySelector('.air-body');
+    paintRanges();
+    var measures = shownMeasures();
+    var charts = measures.map(function (m) { return paintChart(body.querySelector('[data-what="' + m.what + '"]'), m); });
+    var choose = function (k) { charts.forEach(function (ch) { if (ch) { ch(k); } }); };
+    charts.forEach(function (ch, i) {
+      if (!ch) { return; }
+      var svg = body.querySelector('[data-what="' + measures[i].what + '"] svg');
+      var at = function (e) {
+        var r = svg.getBoundingClientRect(), n = airSeries[measures[i].what].mean.length;
+        var px = (e.clientX - r.left) / r.width * 340;
+        return Math.max(0, Math.min(n - 1, Math.round((px - 38) / (340 - 38 - 6) * (n - 1))));
+      };
+      svg.addEventListener('pointermove', function (e) { choose(at(e)); });
+      svg.addEventListener('pointerdown', function (e) { choose(at(e)); });
+      svg.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') { choose(null); } });
+    });
+    choose(sheet.pick);
+  }
+
+  // One measure's chart: its band and line, and a function that puts the crosshair on a point (null for the latest).
+  function paintChart(el, m) {
+    var plot = el.querySelector('.plot');
+    var readout = el.querySelector('.readout');
+    var s = airSeries && airSeries[m.what];
+    if (!s) { readout.innerHTML = ''; plot.innerHTML = '<p class="note">Reading the recordings…</p>'; return null; }
+    var n = s.mean.length;
+    if (!s.mean.some(function (v) { return v != null; })) { readout.innerHTML = ''; plot.innerHTML = '<p class="note">Nothing recorded in this time yet.</p>'; return null; }
+    var spread = m.spread !== false;
+    var lo = Math.min.apply(null, (spread ? s.low : s.mean).filter(function (v) { return v != null; }));
+    var hi = Math.max.apply(null, (spread ? s.high : s.mean).filter(function (v) { return v != null; }));
+    var marks = m.lines();
+    marks.forEach(function (r) { if (r.fit) { lo = Math.min(lo, r.at); hi = Math.max(hi, r.at); } });
+    var ticks = airAxis(lo, hi, m.least), y0 = ticks[0], y1 = ticks[ticks.length - 1];
+    var W = 340, H = 160, L = 38, R = 6, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
+    var x = function (i) { return L + (n > 1 ? i / (n - 1) : 0) * pw; };
+    var y = function (v) { return T + (1 - (v - y0) / (y1 - y0)) * ph; };
+    var line = '', band = '', run = [];
+    var flush = function () {
+      if (!run.length) { return; }
+      if (spread) { band += '<path class="band" d="M' + run.map(function (i) { return x(i).toFixed(1) + ' ' + y(s.high[i]).toFixed(1); }).join('L') +
+        'L' + run.slice().reverse().map(function (i) { return x(i).toFixed(1) + ' ' + y(s.low[i]).toFixed(1); }).join('L') + 'Z"/>'; }
+      line += 'M' + run.map(function (i) { return x(i).toFixed(1) + ' ' + y(s.mean[i]).toFixed(1); }).join('L');
+      run = [];
+    };
+    for (var i = 0; i < n; i++) { if (s.mean[i] == null) { flush(); } else { run.push(i); } }
+    flush();
+    var grid = ticks.map(function (v) {
+      return '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '"/>' +
+        '<text x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end">' + (Math.round(v * 10) / 10) + '</text>';
+    }).join('');
+    var refs = marks.filter(function (r) { return r.at >= y0 && r.at <= y1; }).map(function (r, k) {
+      var ref = '<line class="ref' + (r.now ? ' now' : '') + (r.aim ? ' aim' : '') + '" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(r.at).toFixed(1) + '" y2="' + y(r.at).toFixed(1) + '"/>';
+      // An icon instead of a name, each a step further left so two lines close together don't stack their icons.
+      // Above its line, or just below it when the line runs along the top.
+      if (r.icon) {
+        var iy = y(r.at) - 18 < 0 ? y(r.at) + 4 : y(r.at) - 18;
+        return ref + '<g class="ref-icon' + (r.now ? ' now' : '') + (r.aim ? ' aim' : '') + '"><title>' + esc(r.name + ': ' + m.fmt(r.at)) + '</title>' +
+          r.icon.replace('<svg ', '<svg x="' + (W - R - 16 - k * 20) + '" y="' + iy.toFixed(1) + '" width="14" height="14" ') + '</g>';
+      }
+      return ref + '<text class="ref-name" x="' + (W - R - 2) + '" y="' + (y(r.at) - 4).toFixed(1) + '" text-anchor="end">' + esc(r.name) + '</text>';
+    }).join('');
+    var axis = '<text x="' + L + '" y="' + (H - 4) + '">' + esc(airTime(s.from, airSeriesRange, true)) + '</text>' +
+      '<text x="' + (L + pw / 2) + '" y="' + (H - 4) + '" text-anchor="middle">' + esc(airTime(s.from + s.step * n / 2, airSeriesRange, true)) + '</text>' +
+      '<text x="' + (W - R) + '" y="' + (H - 4) + '" text-anchor="end">Now</text>';
+    plot.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(m.label + ', ' + m.fmt(lo) + ' to ' + m.fmt(hi)) + '">' +
+      grid + refs + band + '<path class="line" d="' + line + '"/>' + axis +
+      '<line class="cross" y1="' + T + '" y2="' + (T + ph) + '" hidden/><circle class="dot" r="4" hidden/>' +
+      '<rect class="hit" x="' + L + '" y="0" width="' + pw + '" height="' + H + '"/></svg>';
+    var svg = plot.querySelector('svg'), cross = svg.querySelector('.cross'), dot = svg.querySelector('.dot');
+    var latest = n - 1;
+    while (latest > 0 && s.mean[latest] == null) { latest--; }
+    // The nearest point with something recorded, either side of where the finger is.
+    return function (k) {
+      if (!sheet) { return; } // closed while its chart was still settling
+      if (k == null || k >= n) { k = latest; }
+      for (var d = 0; d < n; d++) {
+        if (k - d >= 0 && s.mean[k - d] != null) { k -= d; break; }
+        if (k + d < n && s.mean[k + d] != null) { k += d; break; }
+      }
+      if (s.mean[k] == null) { return; }
+      sheet.pick = k === latest ? null : k;
+      // One number: the faint band around the line already shows how far it swung.
+      readout.innerHTML = '<b>' + (k === latest ? 'Now' : esc(airTime(s.from + s.step * k, airSeriesRange))) + '</b><span>' + m.fmt(s.mean[k]) + '</span>';
+      cross.setAttribute('x1', x(k).toFixed(1)); cross.setAttribute('x2', x(k).toFixed(1)); cross.removeAttribute('hidden');
+      dot.setAttribute('cx', x(k).toFixed(1)); dot.setAttribute('cy', y(s.mean[k]).toFixed(1)); dot.removeAttribute('hidden');
+    };
+  }
+
+  // ── The speaker ──
+
+  function takeSpeaker(next) {
+    speaker = next;
+    // It has done what was asked, or said why it couldn't.
+    if (speakerSwitch && (!speaker.available || speaker.on === speakerSwitch.on || speaker.error)) { speakerSwitch = null; }
+    render();
+  }
+
+  // ── The washer and the dryer ──
+  function takeLaundry(next) {
+    laundry = (next || []).filter(function (m) { return LAUNDRY[m.id]; });
+    unsayMachine(false);
+    render();
+  }
+
+  // A tile says how the machine is doing: the time left while it runs, its stage and when it ends below; lit in its
+  // colour while it runs or holds clean laundry. Off or out of reach is normal for a machine: calm, never red.
+  // The whole tile is one button that opens the machine's sheet.
+  function laundryCardHtml(id) {
+    var m = LAUNDRY[id];
+    return '<button class="gauge wash" type="button" data-open>' +
+      '<span class="gname">' + (id === 'washer' ? WASHER : DRYER) + m.name + '</span>' +
+      '<span class="gval"><b>\u2013</b><small></small></span>' +
+      '<span class="sub"></span></button>';
+  }
+
+  // What the machine's own fault code means, in a word or two (the full list is in its manual).
+  var FAULTS = { DC: 'Door', DE: 'Door', DS: 'Door', DL: 'Door', UB: 'Uneven load', UE: 'Uneven load',
+    '4C': 'No water', '4E': 'No water', '5C': 'Not draining', '5E': 'Not draining', OE: 'Too much water',
+    OF: 'Too much water', HE: 'Heater', HC: 'Heater', TE: 'Heat sensor', LE: 'Water leak', LC: 'Water leak' };
+
+  // How a machine is doing, worked out once for its tile, its drawing and the plan's laundry square: off or out of
+  // reach, running, paused or holding finished laundry; how far along (0 to 1: the machine's own figure during a cycle,
+  // else the place of its stage among its stages); when it ends; and its fault in a word or two.
+  function machineNow(m) {
+    var info = LAUNDRY[m.id], reach = !!m.available;
+    var running = reach && m.state === 'running', paused = reach && m.state === 'paused';
+    var done = reach && m.state === 'finished';
+    var busy = running || paused;
+    var at = info.phases.indexOf(m.phase);
+    var own = busy && m.detail && m.detail.progress != null ? m.detail.progress / 100 : null;
+    var progress = done ? 1 : !busy ? 0 : own != null ? own : at < 0 ? 0 : (at + 0.5) / info.phases.length;
+    return {
+      reach: reach, off: !reach || m.state === 'off', running: running, paused: paused, done: done, busy: busy, at: at,
+      progress: Math.max(0, Math.min(1, progress)),
+      ends: busy && m.finishAt ? new Date(m.finishAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+      fault: reach && m.error ? (FAULTS[String(m.error).toUpperCase()] || 'Error ' + m.error) : ''
+    };
+  }
+
+  // A machine as a few thin lines, drawn after the real one so it is known at a glance. The washer (a
+  // front loader): the detergent drawer top left with its grip, the dial, the display with its row of keys, the big
+  // door with its dark ring, the drain filter's cover bottom right. The dryer (a heat pump): the
+  // water tank's drawer top left, the dial, the display, the door, the heat exchanger's flap bottom left. The ring
+  // round the door fills as the cycle runs (the --p its holder carries, see paintMachineArt); a tick fills the door
+  // once the laundry is done. Lines only, in the colour of the text around it: the holder's state colours it.
+  // Shared with the machine's own sheet: 'washer' or 'dryer' in, the drawing out.
+  function machineArt(id) {
+    var washer = id === 'washer';
+    return '<svg class="mart mart-' + id + '" viewBox="0 0 120 168" aria-hidden="true">' +
+      '<rect x="3" y="3" width="114" height="162" rx="9"/><path d="M3 38h114"/>' +
+      '<rect x="11" y="11" width="34" height="19" rx="3"/>' +
+      (washer ? '<path d="M19 24.5h18"/>'
+        : '<path d="M28 15.5c-2.3 2.7-3.4 4.5-3.4 5.9a3.4 3.4 0 0 0 6.8 0c0-1.4-1.1-3.2-3.4-5.9z"/>') +
+      '<circle cx="62" cy="20.5" r="9.5"/><path d="M62 14.5v4.5"/>' +
+      '<rect x="80" y="11" width="29" height="12" rx="2.5"/>' +
+      '<path class="m-keys" d="' + (washer ? 'M82.5 30h.01M90 30h.01M97.5 30h.01M105 30h.01' : 'M86 30h.01M94.5 30h.01M103 30h.01') + '"/>' +
+      '<circle cx="60" cy="100" r="44"/><circle class="m-track" cx="60" cy="100" r="37.5"/>' +
+      '<path class="m-ring" pathLength="100" d="M60 62.5a37.5 37.5 0 1 1-.01 0"/>' +
+      '<circle class="m-door" cx="60" cy="100" r="31"/><path class="m-check" d="M47 101l9 9 17-19"/>' +
+      (washer ? '<rect x="93" y="151" width="15" height="7" rx="2"/>'
+        : '<rect x="11" y="148" width="30" height="10" rx="2"/><path d="M16 153h9"/>') +
+      '</svg>';
+  }
+
+  // Sets a machine's state on whatever holds its drawing: is-off (off or out of reach: greyed), is-running, is-paused,
+  // is-done, is-fault, the machine's colour (--c) and how far along it is (--p, 0 to 1), which the ring is drawn from.
+  function paintMachineArt(el, m) {
+    var n = machineNow(m);
+    el.classList.toggle('is-off', n.off);
+    el.classList.toggle('is-running', n.running);
+    el.classList.toggle('is-paused', n.paused);
+    el.classList.toggle('is-done', n.done);
+    el.classList.toggle('is-fault', !!n.fault);
+    el.style.setProperty('--c', LAUNDRY[m.id].tint);
+    el.style.setProperty('--p', n.progress.toFixed(3));
+  }
+
+  // The phone's laundry card: the dryer above the washer, as the two are often stacked. Each is its drawing with the minutes
+  // left in the door, and under it its name and how it is doing (when it ends, Paused, Done, a fault). A tap opens the
+  // machine's own sheet (openMachine): a sheet, never another page, so the way back is a swipe.
+  var washCard = null;
+  function machHtml(id) {
+    return '<button type="button" class="mach" data-machine="' + id + '" aria-label="' + LAUNDRY[id].name + '">' +
+      '<span class="mdraw"><span class="mfig">' + machineArt(id) + '<span class="mleft" hidden><b></b><small>min</small></span></span></span>' +
+      '<span class="minfo"><span class="mname">' + LAUNDRY[id].name + '</span><span class="mnow"></span></span></button>';
+  }
+
+  function paintWash() {
+    var tints = [], done = true;
+    (laundry || []).forEach(function (m) {
+      var el = laundryCards[m.id];
+      if (!el) { return; }
+      var n = machineNow(m), left = n.busy && m.minutesLeft != null;
+      paintMachineArt(el.querySelector('.mfig'), m);
+      el.querySelector('.mleft b').textContent = left ? String(m.minutesLeft) : '';
+      el.querySelector('.mleft').hidden = !left;
+      setHtml(el.querySelector('.mnow'), n.fault ? tag(n.fault, true)
+        : n.paused ? tag('Paused')
+        : n.running ? (n.ends ? '<span class="ends">' + CLOCK + esc(n.ends) + '</span>' : state('Running', true))
+        : n.done ? state('Done', true) : state(n.off ? 'Off' : 'Ready'));
+      el.classList.toggle('faulty', !!n.fault);
+      el.style.setProperty('--c', LAUNDRY[m.id].tint);
+      if (n.running || n.done) { tints.push(LAUNDRY[m.id].tint); done = done && n.done; }
+    });
+    var lit = tints.length > 0;
+    washCard.style.setProperty('--c', lit ? tints[0] : 'var(--soft)');
+    washCard.style.setProperty('--glow', lit ? '0.45' : '0');
+    var theme = lit ? pools(spread(tints), done ? 40 : 55) : 'none';
+    if (washCard.themeKey !== theme) { washCard.themeKey = theme; washCard.style.setProperty('--theme', theme); }
+    washCard.classList.toggle('lit', lit);
+  }
+
+  // The laundry square on the plan, where the machines stand: lit in their colour while one runs or holds finished
+  // laundry, grey glass otherwise.
+  function paintWashSpot() {
+    var b = planEl && planEl.querySelector('.pwash');
+    if (!b) { return; }
+    var tints = (laundry || []).filter(function (m) { if (!LAUNDRY[m.id]) { return false; } var n = machineNow(m); return n.running || n.done; })
+      .map(function (m) { return LAUNDRY[m.id].tint; });
+    b.classList.toggle('lit', tints.length > 0);
+    if (tints.length) { litLook(b, tints, 160); }
+  }
+
+  function paintLaundry() {
+    paintWashSpot();
+    if (washCard) { paintWash(); return; }
+    (laundry || []).forEach(function (m) {
+      var el = laundryCards[m.id];
+      if (!el) { return; }
+      var info = LAUNDRY[m.id], n = machineNow(m);
+      var word = n.off ? 'Off' : n.busy ? (m.minutesLeft != null ? String(m.minutesLeft) : '\u2013')
+        : n.done ? 'Done' : 'Ready';
+      el.querySelector('.gval b').textContent = word;
+      el.querySelector('.gval small').textContent = n.busy && m.minutesLeft != null ? 'min' : '';
+      // The stages as a strip, the one it is in lit: a glance says how far along it is.
+      var steps = '<span class="steps" aria-hidden="true">' + info.phases.map(function (p, i) {
+        return '<i' + (i < n.at ? ' class="past"' : i === n.at ? ' class="now"' : '') + '></i>';
+      }).join('') + '</span>';
+      var sub = n.fault ? tag(n.fault, true)
+        : n.paused ? steps + tag('Paused')
+        : n.running ? steps + (n.ends ? '<span class="ends">' + CLOCK + esc(n.ends) + '</span>' : '') : '';
+      setHtml(el.querySelector('.sub'), sub);
+      var lit = n.running || n.done;
+      el.style.setProperty('--c', lit ? info.tint : 'var(--soft)');
+      el.style.setProperty('--glow', lit ? '0.45' : '0');
+      var theme = lit ? pools(spread([info.tint]), n.done ? 40 : 55) : 'none';
+      if (el.themeKey !== theme) { el.themeKey = theme; el.style.setProperty('--theme', theme); }
+      el.classList.toggle('lit', lit);
+      el.classList.toggle('away', n.off);
+      el.querySelector('.gauge').classList.toggle('bad', !!n.fault);
+    });
+  }
+
+  // ── The washer's and the dryer's sheet ──
+  // A tap on a machine's tile opens everything about it: how it is doing now, start and stop, the settings of the
+  // program on its dial, the programs it can be put on with a tap, and what the cycle used. It is built once when it
+  // opens; every report from the machine after that (one a minute while it runs) only changes what is already there, so
+  // a finger on a button is never cut off and nothing that is moving starts again.
+
+  // The machine with this id as it last reported, or null once it has gone from the list.
+  function machine(id) { return (laundry || []).filter(function (m) { return m.id === id; })[0] || null; }
+
+  var PLAY = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.6v8.8L10.4 6z"/></svg>';
+  var PAUSE = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.2" y="1.8" width="2.8" height="8.4" rx=".9"/><rect x="7" y="1.8" width="2.8" height="8.4" rx=".9"/></svg>';
+  var STOP = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.6"/></svg>';
+  var THERMO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a2.2 2.2 0 0 0-2.2 2.2v8.3a4.2 4.2 0 1 0 4.4 0V5.2A2.2 2.2 0 0 0 12 3z"/><path d="M12 9.5v6.2"/></svg>';
+  var SPIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20.2 3.8v4.6h-4.6"/></svg>';
+  var WAVES = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.2q3-2.8 6 0t6 0 6 0M3 15.6q3-2.8 6 0t6 0 6 0"/></svg>';
+  var DROP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4c3.2 3.8 5.4 6.6 5.4 9.6a5.4 5.4 0 0 1-10.8 0c0-3 2.2-5.8 5.4-9.6z"/></svg>';
+  var HOURS = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.4V12l3 2"/></svg>';
+  var SHIRT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 3.6 3.8 6.4l1.9 3.5L8 8.8V20h8V8.8l2.3 1.1 1.9-3.5-4.8-2.8a3.4 3.4 0 0 1-6.8 0z"/></svg>';
+  // On a preset's tile: a drop for the detergent and a flower for the softener (each crossed out where none goes in),
+  // and a weight for the most it takes.
+  var PETALS = '<path d="M12 11C9.4 9.4 9.4 5 12 3.4c2.6 1.6 2.6 6 0 7.6z"/><path d="M13 12c1.6-2.6 6-2.6 7.6 0-1.6 2.6-6 2.6-7.6 0z"/>' +
+    '<path d="M12 13c2.6 1.6 2.6 6 0 7.6-2.6-1.6-2.6-6 0-7.6z"/><path d="M11 12c-1.6 2.6-6 2.6-7.6 0 1.6-2.6 6-2.6 7.6 0z"/>';
+  var FLOWER = '<svg viewBox="0 0 24 24" aria-hidden="true">' + PETALS + '</svg>';
+  var NO_DROP = '<svg viewBox="0 0 24 24" aria-hidden="true"><g opacity=".45"><path d="M12 3.4c3.2 3.8 5.4 6.6 5.4 9.6a5.4 5.4 0 0 1-10.8 0c0-3 2.2-5.8 5.4-9.6z"/></g><path d="M4.6 19.4 19.4 4.6"/></svg>';
+  var NO_FLOWER = '<svg viewBox="0 0 24 24" aria-hidden="true"><g opacity=".45">' + PETALS + '</g><path d="M4.6 19.4 19.4 4.6"/></svg>';
+  var WEIGHT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.6 9.4h8.8l2.8 10.2H4.8z"/><path d="M9.5 9.4a2.5 2.5 0 1 1 5 0"/></svg>';
+  var SPIRAL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13.5a2 2 0 0 1 4 0a4.5 4.5 0 0 1-9 0a7 7 0 0 1 14 0"/></svg>';
+  // The "More" fold's own small arrow, pointing down. It has its own name: as a second CHEVRON it replaced the arrow
+  // beside every card's and sheet's heading with this one.
+  var MORE_DOWN = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.8 4.4 6 7.6l3.2-3.2"/></svg>';
+  // How dry a dryer preset dries, as one, two or three bars rather than a word.
+  function levelBars(n) {
+    var bar = function (i, x, y, h) { return '<rect' + (i > n ? ' class="o"' : '') + ' x="' + x + '" y="' + y + '" width="5" height="' + h + '" rx="1.2"/>'; };
+    return '<svg class="bars" viewBox="0 0 24 24" aria-hidden="true">' + bar(1, 2.5, 13, 7) + bar(2, 9.5, 8.5, 11.5) + bar(3, 16.5, 4, 16) + '</svg>';
+  }
+  // A preset's picture, by the name the server gives it: line drawings in a 48-unit box, drawn 44 points large. "t" is
+  // a tinted fill (a coloured shirt is told from a white one by its filled body, not by a colour), "f" a solid one.
+  var TEE = 'M17 8 6 14.5l4 7.5 4-2V40h20V20l4 2 4-7.5L31 8a7 7 0 0 1-14 0z';
+  var BOLT_MARK = '<path class="f" d="M43 1l-6.5 8.5H41L39 16l7-9h-4.5z"/>';
+  var picture = function (inner) { return '<svg viewBox="0 0 48 48" aria-hidden="true">' + inner + '</svg>'; };
+  var PRESET_ICONS = {
+    towel: picture('<path d="M40 13H14a5.5 5.5 0 0 0 0 11h26M14 24a5.5 5.5 0 0 0 0 11h26V13"/><path d="M30 13v22M35 13v22"/>'),
+    tee: picture('<path d="' + TEE + '"/>'),
+    'tee-quick': picture('<g transform="translate(-3 5)"><path d="' + TEE + '"/></g>' + BOLT_MARK),
+    'tee-colour': picture('<path class="t" d="' + TEE + '"/><path d="' + TEE + '"/>'),
+    'tee-colour-quick': picture('<g transform="translate(-3 5)"><path class="t" d="' + TEE + '"/><path d="' + TEE + '"/></g>' + BOLT_MARK),
+    underwear: picture('<path d="M8 13h32v9c-7.5 1-11.5 6-12.5 14h-7C19.5 28 15.5 23 8 22z"/><path d="M8 18h32"/>'),
+    rinse: picture('<path d="M22 31a3.25 3.25 0 0 1 6.5 0a6.5 6.5 0 0 1-13 0a9.75 9.75 0 0 1 19.5 0a12 12 0 0 1-24 0"/>' +
+      '<path d="M15 5c2.2 2.7 3.6 4.7 3.6 6.6a3.6 3.6 0 0 1-7.2 0c0-1.9 1.4-3.9 3.6-6.6z"/><path d="M32 4c2.2 2.7 3.6 4.7 3.6 6.6a3.6 3.6 0 0 1-7.2 0c0-1.9 1.4-3.9 3.6-6.6z"/>'),
+    bed: picture('<path d="M6 11v27M6 31h36v7M42 31v-5a4 4 0 0 0-4-4H21v9"/><rect x="10" y="23.5" width="8" height="5" rx="2"/>'),
+    jersey: picture('<path d="M15 6c0 6.5 2.5 9 9 9s9-2.5 9-9h5c0 5 1.2 8.2 4 10v24H6V16c2.8-1.8 4-5 4-10z"/><path d="M20.5 24h7L23 35"/>'),
+    mat: picture('<rect x="9" y="15" width="30" height="18" rx="2"/><rect x="14" y="20" width="20" height="8" rx="1"/><path d="M9 18H5M9 24H5M9 30H5M39 18h4M39 24h4M39 30h4"/>'),
+    shoe: picture('<path d="M6 15h8.5l3 5.5 11 5c7.5 1.2 12.5 3.3 13.5 6.5v4H6z"/><path d="M6 31.5h35.5M19.5 21.5 17 25M24 23.5 21.5 27"/>'),
+    // "The same again", for a program that is none of the presets: a circular arrow.
+    again: picture('<path d="M40 24a16 16 0 1 1-5-11.6"/><path d="M40.4 7.6v9.2h-9.2"/>')
+  };
+  // Small marks inside a chip: a clock for "since when", a padlock for the child lock.
+  var SINCE = '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4"/>' +
+    '<path d="M6 3.6V6l1.7 1.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+  var PADLOCK = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.4" y="5.2" width="7.2" height="5.4" rx="1.3"/>' +
+    '<path d="M3.9 5.2V3.9a2.1 2.1 0 0 1 4.2 0v1.3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+
+  // "45 min", "1 h", "1 h 30", "2 h 05".
+  function hoursMinutes(min) {
+    return min < 60 ? min + ' min' : Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + ('0' + min % 60).slice(-2) : '');
+  }
+  // A moment as the clock time; with the day in front once it is not today ("Sat 14:32"), or the date after a week.
+  function whenShort(ms) {
+    var d = new Date(ms), now = new Date();
+    var time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === now.toDateString()) { return time; }
+    if (now - d < 6 * 864e5) { return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + time; }
+    return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  }
+  // The machines word their choices as one run of letters ("RinseHold"): spaced and in lower case for a person.
+  function plainWord(v) {
+    var s = String(v).replace(/([a-z])([A-Z])/g, '$1 $2');
+    return s.charAt(0) + s.slice(1).toLowerCase();
+  }
+  // What a cycle used: watt-hours while it is still little, then kWh with one decimal.
+  function cycleEnergy(wh) { return wh < 100 ? Math.round(wh) + ' Wh' : (wh / 1000).toFixed(1) + ' kWh'; }
+
+  // Each setting of a program: its name, a small picture, and its choices worded for a person.
+  var MACHINE_SETTINGS = {
+    temperature: { name: 'Temperature', icon: THERMO, word: function (v) { return /^\d+$/.test(v) ? v + '°' : plainWord(v); } },
+    spin: { name: 'Spin', unit: 'rpm', icon: SPIRAL, word: plainWord },
+    rinses: { name: 'Rinses', icon: WAVES, word: plainWord },
+    dryLevel: { name: 'Dryness', icon: DROP, word: plainWord },
+    // "00:00:00" is the machine's way of saying the program decides how long.
+    dryTime: { name: 'Time', icon: HOURS, word: function (v) {
+      var p = /^(\d+):(\d+):(\d+)$/.exec(v);
+      if (!p) { return plainWord(v); }
+      var min = +p[1] * 60 + +p[2];
+      return min ? hoursMinutes(min) : 'Auto';
+    } },
+    wrinklePrevent: { name: 'Anti-crease', icon: SHIRT, word: plainWord }
+  };
+  // The machine's own settings, which stay whatever program is on; shown in this order, and only the ones known here.
+  var MACHINE_OPTIONS = {
+    stayConnect: { name: 'Stay connected', word: plainWord },
+    // Minutes after the end at which the machine reminds that the laundry is still inside; 0 is no reminder.
+    takeOut: { name: 'Take-out reminder', word: function (v) { return /^\d+$/.test(v) ? (+v ? hoursMinutes(+v) : 'Off') : plainWord(v); } },
+    sound: { name: 'Button sound', word: function (v) { return v === 'Med' ? 'Medium' : plainWord(v); } },
+    melody: { name: 'Finish melody', word: plainWord },
+    dampAlert: { name: 'Damp alert', word: plainWord },
+    drumLight: { name: 'Drum light', word: plainWord },
+    welcome: { name: 'Welcome lighting', word: plainWord },
+    bubbleSoak: { name: 'Bubble soak', word: plainWord },
+    preWash: { name: 'Pre-wash', word: plainWord },
+    intensive: { name: 'Intensive', word: plainWord }
+  };
+  var MACHINE_OPTION_ORDER = ['stayConnect', 'takeOut', 'sound', 'melody', 'dampAlert', 'drumLight', 'welcome', 'bubbleSoak', 'preWash', 'intensive'];
+  // A cycle's stages by name, and what the machine is doing in each.
+  var STAGE_NAMES = { weighing: 'Weigh', wash: 'Wash', rinse: 'Rinse', spin: 'Spin', dry: 'Dry', cool: 'Cool' };
+  var STAGE_DOING = { weighing: 'Weighing', wash: 'Washing', rinse: 'Rinsing', spin: 'Spinning', dry: 'Drying', cool: 'Cooling' };
+
+  // A preset is a program together with its settings, picked for one kind of load. It counts as the one on the machine
+  // while the machine's program is the preset's and every setting the preset fixes stands at the preset's value.
+  function presetOn(p, d) {
+    if (!d || !d.course || String(d.course).toUpperCase() !== String(p.code).toUpperCase()) { return false; }
+    return (p.uses || []).every(function (u) {
+      var s = (d.settings || []).filter(function (x) { return x.key === u.key; })[0];
+      return !!s && s.value === u.value;
+    });
+  }
+
+  // What the page has just asked of each machine and the machine has not yet shown in a report: an action, a preset,
+  // a program, a setting, the rinse switch, "cleaned", on or off. Shown with a waiting look, never as if it had already
+  // happened; each ask ends when the machine's report shows it, or after PENDING_MS. A preset is a program and then
+  // its settings, sent to the machine a few seconds apart, so the machine takes longer to show all of it.
+  var PENDING_MS = 8000, PRESET_MS = 15000;
+  var machineAsks = {};
+  function asks(id) {
+    return machineAsks[id] || (machineAsks[id] = { act: null, preset: null, program: null, set: {}, rinse: null, cleaned: null, power: null });
+  }
+
+  function settleAsks(m) {
+    var a = asks(m.id), now = Date.now(), d = m.detail;
+    var busy = m.available && (m.state === 'running' || m.state === 'paused');
+    if (a.act && (now > a.act.until || !m.available ||
+        (a.act.what === 'stop' ? !busy : a.act.what === 'pause' ? m.state !== 'running' : m.state === 'running'))) { a.act = null; }
+    if (a.program && (now > a.program.until || (d && d.course && d.course.toUpperCase() === a.program.code.toUpperCase()))) { a.program = null; }
+    if (a.preset) {
+      var asked = (m.presets || []).concat(m.again ? [m.again] : []).filter(function (p) { return p.id === a.preset.id; })[0];
+      if (now > a.preset.until || !asked || presetOn(asked, d)) { a.preset = null; }
+    }
+    if (a.power && (now > a.power.until || (m.available && m.state !== 'off') === a.power.value)) { a.power = null; }
+    var all = ((d && d.settings) || []).concat((d && d.options) || []);
+    Object.keys(a.set).forEach(function (k) {
+      var s = all.filter(function (x) { return x.key === k; })[0];
+      if (now > a.set[k].until || (s && s.value === a.set[k].value)) { delete a.set[k]; }
+    });
+    if (a.rinse && (now > a.rinse.until || m.rinseAfter === a.rinse.value)) { a.rinse = null; }
+    if (a.cleaned && (now > a.cleaned.until || !(m.care && m.care.due))) { a.cleaned = null; }
+    return a;
+  }
+
+  function repaintMachine() { if (sheet && sheet.target.kind === 'machine') { paintMachine(); } }
+
+  // The last refusal from a machine, while the banner still shows it.
+  var machineSaid = null, MACHINE_SAID_MS = 15000;
+  function machineKey(m) { return m ? [m.available, m.state, m.phase, m.program].join('|') : ''; }
+  function unsayMachine(now) {
+    if (!machineSaid) { return; }
+    var p = $('problem');
+    if (p.hidden || p.textContent !== machineSaid.text) { machineSaid = null; return; }
+    if (now || machineKey(machine(machineSaid.id)) !== machineSaid.was) {
+      machineSaid = null;
+      problem(null);
+    }
+  }
+
+  // Sends one thing to a machine: `put` notes it as waiting, `drop` takes that note back if the server refuses, and
+  // the reason is shown. The sheet is looked at again when the wait runs out, so a machine that never answers does
+  // not leave its button waiting for good.
+  // A refusal is about the machine as it was at the tap: it goes away once the machine's report moves on (it let go
+  // of its cycle, started, switched off) or after MACHINE_SAID_MS, never left standing over a machine that runs again.
+  function tellMachine(id, body, put, drop, wait) {
+    put();
+    post('/api/laundry/' + id, body).catch(function (e) {
+      drop();
+      var said = String(e.message).replace('the lights', 'the ' + id);
+      problem(said);
+      var note = machineSaid = { id: id, text: said, was: machineKey(machine(id)) };
+      setTimeout(function () { if (machineSaid === note) { unsayMachine(true); } }, MACHINE_SAID_MS);
+      repaintMachine();
+    });
+    setTimeout(repaintMachine, (wait || PENDING_MS) + 60);
+    repaintMachine();
+  }
+
+  // A tap on any button in the sheet's body.
+  function machineTap(id, b) {
+    var m = machine(id), a = asks(id), until = Date.now() + PENDING_MS, entry;
+    if (!m) { return; }
+    if (b.hasAttribute('data-more')) {
+      // Unfolds or folds the less used presets; nothing is sent.
+      sheet.more = !sheet.more;
+      repaintMachine();
+    } else if (b.hasAttribute('data-fold')) {
+      // Unfolds or folds the settings of the program on the dial; nothing is sent.
+      sheet.sets = !sheet.sets;
+      repaintMachine();
+    } else if (b.hasAttribute('data-play')) {
+      // The play button on the square the machine stands on. Without Smart Control on at the machine nothing can be
+      // started from here: the line that says so answers instead of a question.
+      if (!m.remoteStart) { nudgeHelp(); return; }
+      var stands = sheet.playing;
+      if (stands) { askStart(id, stands, b); }
+    } else if (b.hasAttribute('data-act') && b.getAttribute('data-act') !== 'stop' && m.state !== 'running' && m.state !== 'paused') {
+      // Start, under what is on the dial: the same question as the square's play button, for the preset the machine
+      // stands on, else for the program on the dial.
+      askStart(id, sheet.playing || dialAsPreset(m), b);
+    } else if (b.hasAttribute('data-act')) {
+      // Resume is the machine's "start" again.
+      var what = b.getAttribute('data-act') === 'stop' ? 'stop' : m.state === 'running' ? 'pause' : 'start';
+      entry = { what: what, until: until,
+        label: what === 'stop' ? 'Stopping…' : what === 'pause' ? 'Pausing…' : m.state === 'paused' ? 'Resuming…' : 'Starting…' };
+      tellMachine(id, { action: what }, function () { a.act = entry; }, function () { if (a.act === entry) { a.act = null; } });
+    } else if (b.hasAttribute('data-preset')) {
+      var pid = b.getAttribute('data-preset');
+      // The square tapped last is the one that gets the play button when two stand for the same thing.
+      sheet.tapped = pid;
+      // The preset already on the machine, or the one already being waited for: nothing to send.
+      if (a.preset ? a.preset.id === pid : b.getAttribute('aria-pressed') === 'true') { repaintMachine(); return; }
+      entry = { id: pid, until: Date.now() + PRESET_MS };
+      // "Same again" needs no name: the server knows what the machine last ran.
+      tellMachine(id, pid === 'again' ? { action: 'again' } : { action: 'preset', code: pid },
+        function () { a.preset = entry; }, function () { if (a.preset === entry) { a.preset = null; } }, PRESET_MS);
+    } else if (b.hasAttribute('data-code')) {
+      var code = b.getAttribute('data-code');
+      // The program already on the dial, or the one already being waited for: nothing to send.
+      if (a.program ? a.program.code === code : b.getAttribute('aria-pressed') === 'true') { return; }
+      entry = { code: code, until: until };
+      tellMachine(id, { action: 'program', code: code }, function () { a.program = entry; }, function () { if (a.program === entry) { a.program = null; } });
+    } else if (b.hasAttribute('data-value')) {
+      var key = b.parentNode.getAttribute('data-key'), value = b.getAttribute('data-value');
+      if (a.set[key] ? a.set[key].value === value : b.getAttribute('aria-pressed') === 'true') { return; }
+      entry = { value: value, until: until };
+      tellMachine(id, { action: 'set', setting: key, value: value }, function () { a.set[key] = entry; }, function () { if (a.set[key] === entry) { delete a.set[key]; } });
+    } else if (b.hasAttribute('data-cleaned')) {
+      if (a.cleaned) { return; }
+      entry = { until: until };
+      tellMachine(id, { action: 'cleaned' }, function () { a.cleaned = entry; }, function () { if (a.cleaned === entry) { a.cleaned = null; } });
+    } else if (b.hasAttribute('data-rinse')) {
+      // A switch shows where it was put at once, as the app's other switches do, and goes back if that is refused.
+      var to = !(a.rinse ? a.rinse.value : m.rinseAfter === true);
+      entry = { value: to, until: until };
+      tellMachine(id, { action: 'rinseAfter', value: to ? 'on' : 'off' }, function () { a.rinse = entry; }, function () { if (a.rinse === entry) { a.rinse = null; } });
+    }
+  }
+
+  // The power button in the sheet's head, on a machine that can be switched on and off from afar.
+  function machinePower(id) {
+    var m = machine(id), a = asks(id);
+    if (!m || a.power) { return; }
+    var entry = { value: !(m.available && m.state !== 'off'), until: Date.now() + PENDING_MS };
+    tellMachine(id, { action: 'power', value: entry.value ? 'on' : 'off' }, function () { a.power = entry; }, function () { if (a.power === entry) { a.power = null; } });
+  }
+
+  // What a preset sets on the machine, each as a small picture with its number on the button and in words for a
+  // screen reader. A setting not listed here is left off the button rather than guessed at.
+  var PRESET_SETS = {
+    temperature: function (v) { return /^\d+$/.test(v) ? [THERMO + v + '°', v + ' degrees'] : [THERMO + esc(plainWord(v)), plainWord(v).toLowerCase() + ' wash']; },
+    spin: function (v) { return [SPIRAL + esc(plainWord(v)), /^\d+$/.test(v) ? v + ' spin' : plainWord(v).toLowerCase()]; },
+    rinses: function (v) { return [WAVES + esc(v), v + (v === '1' ? ' rinse' : ' rinses')]; },
+    dryLevel: function (v) {
+      var n = { Less: 1, Normal: 2, More: 3 }[v];
+      return [n ? levelBars(n) : DROP + esc(plainWord(v)), 'dryness ' + plainWord(v).toLowerCase()];
+    },
+    // "01:30:00" as 1:30.
+    dryTime: function (v) {
+      var p = /^(\d+):(\d+):(\d+)$/.exec(v), min = p ? +p[1] * 60 + +p[2] : 0;
+      return min ? [HOURS + Math.floor(min / 60) + ':' + p[2], hoursMinutes(min).replace(' h', ' hours').replace('min', 'minutes')] : null;
+    },
+    wrinklePrevent: function (v) { return v === 'On' ? [SHIRT, 'anti-crease'] : null; }
+  };
+
+  // What a preset sets and what goes in, as small pictures with their numbers and no words: the settings on one row;
+  // with doses, the amounts on a second (the most it takes, the detergent, the softener; a struck picture where none
+  // goes in). `line` is all of it in one row, `say` the same in words for a screen reader.
+  function presetFacts(p) {
+    var sets = '', amounts = '', say = [];
+    var item = function (inner) { return '<span>' + inner + '</span>'; };
+    if (p.program && p.program !== p.name) { say.push(p.program); }
+    (p.uses || []).forEach(function (u) {
+      var made = PRESET_SETS[u.key] && u.value != null && u.value !== 'None' ? PRESET_SETS[u.key](String(u.value)) : null;
+      if (made) { sets += item(made[0]); say.push(made[1]); }
+    });
+    if (p.load) { amounts += item(WEIGHT + esc(p.load)); say.push('up to ' + p.load); }
+    var doses = p.detergent != null || p.softener != null;
+    if (p.detergent === 'None') { amounts += item(NO_DROP); say.push('no detergent'); }
+    else if (p.detergent) { amounts += item(DROP + esc(p.detergent)); say.push(p.detergent + ' detergent'); }
+    if (p.softener === 'None') { amounts += item(NO_FLOWER); say.push('no softener'); }
+    else if (p.softener) { amounts += item(FLOWER + esc(p.softener)); say.push(p.softener + ' softener'); }
+    // The note ("No heat") is said, not drawn: on the button the struck picture already says it.
+    if (p.note && say.join(' ').toLowerCase().indexOf(p.note.toLowerCase()) < 0) { say.push(p.note); }
+    return { rows: doses ? [sets, amounts] : [sets + amounts], line: sets + amounts, say: say };
+  }
+  // A preset's picture by its name; one the page does not know gets the machine's own.
+  function presetPicture(p, id) { return PRESET_ICONS[p.icon] || (id === 'washer' ? WASHER : DRYER); }
+
+  // A preset's square: a button over all of it (its picture, its name under it, its rows of settings at the bottom)
+  // that puts the preset on the machine, and over the picture a round play button that only shows once the machine
+  // stands on this preset. "Same again" (what the machine last ran) is built the same, with a small arrow in its corner.
+  function presetHtml(p, id, last) {
+    var f = presetFacts(p), again = p.id === 'again';
+    var label = (again || last ? 'Same again: ' : '') + p.name + (f.say.length ? ': ' + f.say.join(', ') : '');
+    return '<div class="m-preset">' +
+      '<button class="m-pbtn" type="button" data-preset="' + esc(p.id) + '" aria-pressed="false" aria-label="' + esc(label) + '">' +
+        '<span class="m-pic">' + presetPicture(p, id) + '</span><b>' + esc(p.name) + '</b>' +
+        '<span class="m-pfs">' + f.rows.map(function (r) { return r ? '<span class="m-pf">' + r + '</span>' : ''; }).join('') + '</span></button>' +
+      // (When its picture is the arrow itself, the corner needs none.)
+      (last || again && PRESET_ICONS[p.icon] && p.icon !== 'again' ? '<span class="m-again" aria-hidden="true">' + SPIN + '</span>' : '') +
+      '<button class="m-play" type="button" data-play disabled aria-label="Start ' + esc(p.name) + '">' + PLAY + '<span class="m-sc">' + PHONE + '</span></button></div>';
+  }
+
+  // ── Asking before a start ──
+  // A start is asked about first: a small card over the sheet with what is about to run, Start and Cancel. Cancel,
+  // Escape and a tap beside the card put it away; the keyboard stays inside it and goes back to where it came from.
+  // `p` is shaped like a preset (name, picture, settings); `from` is the button that asked.
+  function askStart(id, p, from) {
+    var panel = sheet.el, info = LAUNDRY[id];
+    if (sheet.ask) { return; }
+    var f = presetFacts(p);
+    var box = document.createElement('div');
+    box.className = 'm-ask';
+    box.innerHTML = '<div class="m-ask-card" role="dialog" aria-modal="true" aria-label="Start ' + esc(p.name) + ' on the ' + id + '?" style="--tint:' + info.tint + '">' +
+      '<span class="m-pic">' + presetPicture(p, id) + '</span><h3 class="m-ask-name">' + esc(p.name) + '</h3>' +
+      (f.line ? '<p class="m-pf">' + f.line + '</p>' : '') +
+      // When it is to be done: as soon as it can, unless a later time is picked; the machine then waits by itself.
+      '<label class="m-when"><span>Done at</span><input type="time" class="m-at" step="300" aria-label="Done at"></label>' +
+      '<div class="m-ask-btns"><button class="btn m-ask-no" type="button">Cancel</button>' +
+        '<button class="btn m-ask-yes" type="button">' + PLAY + '<span>Start</span></button></div></div>';
+    var rest = [].slice.call(panel.children);
+    panel.appendChild(box);
+    // Everything under the card is out of reach of a finger, Tab and a screen reader while it asks.
+    rest.forEach(function (el) { el.inert = true; });
+    var yes = box.querySelector('.m-ask-yes'), no = box.querySelector('.m-ask-no'), at = box.querySelector('.m-at');
+    var mm = machine(id), soonest = '';
+    if (mm && mm.minutesLeft != null) {
+      // The earliest it can be done, to the next five minutes.
+      var t = new Date(Math.ceil((Date.now() + mm.minutesLeft * 60000) / 300000) * 300000);
+      soonest = ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2);
+    }
+    at.value = soonest;
+    var close = function (send) {
+      if (!sheet || sheet.ask !== asking) { return; }
+      sheet.ask = null;
+      rest.forEach(function (el) { el.inert = false; });
+      box.classList.remove('up');
+      setTimeout(function () { if (box.parentNode) { box.parentNode.removeChild(box); } }, 200);
+      if (from && from.isConnected && !from.disabled) { from.focus({ preventScroll: true }); }
+      if (send) {
+        var a = asks(id), entry = { what: 'start', until: Date.now() + PENDING_MS, label: 'Starting…' };
+        // A time other than the earliest one: the machine is told to be done then.
+        var later = at.value && at.value !== soonest ? at.value : null;
+        tellMachine(id, later ? { action: 'start', value: later } : { action: 'start' },
+          function () { a.act = entry; }, function () { if (a.act === entry) { a.act = null; } });
+      }
+    };
+    var asking = { close: close };
+    sheet.ask = asking;
+    yes.addEventListener('click', function () { close(true); });
+    no.addEventListener('click', function () { close(false); });
+    box.addEventListener('click', function (e) { if (e.target === box) { close(false); } });
+    box.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        // Only the card goes, not the sheet under it.
+        e.stopPropagation();
+        close(false);
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        (document.activeElement === yes ? no : yes).focus();
+      }
+    });
+    requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.add('up'); }); });
+    yes.focus({ preventScroll: true });
+  }
+
+  // The line that says what to do at the machine, brought into view and lit for a moment: the answer to a tap on a
+  // play button that cannot start anything yet.
+  function nudgeHelp() {
+    var body = sheet.el.querySelector('.machine-body'), help = body.querySelector('.m-help');
+    if (help.getBoundingClientRect().top < body.getBoundingClientRect().top) {
+      body.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }
+    help.classList.remove('nudge');
+    // (Read once so the browser starts the light-up again on a second tap.)
+    void help.offsetWidth;
+    help.classList.add('nudge');
+  }
+
+  // What stands on the machine's dial, shaped like a preset, for a start that no preset's square stands for.
+  function dialAsPreset(m) {
+    var uses = ((m.detail && m.detail.settings) || []).map(function (s) { return { key: s.key, value: s.value }; });
+    return { id: 'dial', name: m.program || LAUNDRY[m.id].name, icon: null, uses: uses };
+  }
+
+  function openMachine(id) {
+    var m = machine(id), info = LAUNDRY[id];
+    if (!m || !info) { return; }
+    var washer = id === 'washer';
+    var slot = function (cls, inner) { return '<div class="m-slot ' + cls + '"><div class="m-in">' + inner + '</div></div>'; };
+    var fact = function (cls, icon) { return '<span class="m-fact ' + cls + '">' + icon + '<b></b></span>'; };
+    // Beside a heading while a cycle runs: why what is under it cannot be changed just now.
+    var lock = '<span class="tag m-lock" hidden>Machine is already running</span>';
+    var panel = $('panel');
+    plainPanel(panel);
+    panel.innerHTML =
+      '<div class="grab" aria-hidden="true"></div>' +
+      '<div class="head"><div class="names"><h2 id="panel-title">' + info.name + '</h2><p class="sub"></p></div>' +
+        // Only on a machine that can be switched on and off from afar; lit in the machine's colour while it is on.
+        '<button class="power m-power" type="button" hidden style="--c:' + info.tint + '" aria-label="' + info.name + ' on or off">' + POWER + '</button>' +
+        '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
+      '<div class="panel-body machine-body" data-mode="off" style="--tint:' + info.tint + '">' +
+        // Now: the machine's picture, and beside it one of three readouts laid over each other (a cycle under way,
+        // between cycles, switched off), so going from one to the other fades and the block keeps its size. Under them
+        // the cycle's stages by name.
+        '<section class="m-now" aria-label="Now">' +
+          '<div class="m-art">' + machineArt(id) + '</div>' +
+          '<div class="m-read">' +
+            '<div class="m-layer m-busy"><span class="m-cap"></span><span class="m-left"></span>' +
+              '<span class="m-bar" aria-hidden="true"><i></i></span>' +
+              '<span class="m-facts">' + fact('m-ends', CLOCK) + fact('m-pct', '') + '</span></div>' +
+            '<div class="m-layer m-idle"><span class="m-cap"></span><span class="m-name"></span>' +
+              '<span class="m-facts">' + fact('m-takes', CLOCK) + '</span></div>' +
+            '<div class="m-layer m-off"><span class="m-note"></span></div>' +
+          '</div>' +
+          '<ol class="m-stages" aria-label="Stages">' + info.phases.map(function (p) {
+            return '<li><i></i><span>' + STAGE_NAMES[p] + '</span></li>';
+          }).join('') + '</ol>' +
+        '</section>' +
+        // Pause and Stop, or Resume and Stop, while a cycle is under way; Start between cycles (the square of the preset
+        // the machine stands on carries a play button as well). Under them what to do at the machine while it won't listen.
+        slot('m-acts', '<div class="m-btns">' +
+            '<button class="btn m-btn m-go" type="button" data-act="go"><span class="m-ic"></span><span class="m-lb"></span></button>' +
+            '<button class="btn m-btn m-stop" type="button" data-act="stop"><span class="m-ic">' + STOP + '</span><span class="m-lb">Stop</span></button>' +
+          '</div>') +
+        slot('m-help', '<p>' + PHONE + 'Press Smart Control on the ' + id + '</p>') +
+        // Only while the machine needs its care: what is due, and the button that says it was done.
+        slot('m-care', '<div class="m-due"><span class="tag warn">' + (washer ? 'Drum clean due' : 'Clean the lint filter') + '</span>' +
+          '<button class="btn m-done" type="button" data-cleaned>Done</button></div>') +
+        // What gets tapped most comes first: the presets, each a program with its settings for one kind of load, as
+        // big square buttons two to a row; the less used ones unfold under "More". Then the settings of whatever is on
+        // the machine, and every program it has.
+        '<section class="m-presets" hidden><h3><span>Presets</span>' + lock + '</h3><div class="m-pgrid m-shown"></div>' +
+          '<button class="m-more" type="button" data-more hidden aria-expanded="false" aria-controls="m-extra"><span>More</span>' + MORE_DOWN + '</button>' +
+          '<div class="m-slot m-extra" id="m-extra"><div class="m-in"><div class="m-pgrid"></div></div></div>' +
+          // What the amounts on the washer's tiles are for.
+          (washer ? '<p class="m-pcap">Doses for a standard liquid, soft water</p>' : '') + '</section>' +
+        // The settings of whatever is on the dial stay folded behind their heading: a preset already carries its own,
+        // so they are for the rare time one of them is changed by hand.
+        '<section class="m-sets" hidden><h3><button class="m-fold" type="button" data-fold aria-expanded="false" aria-controls="m-sets-in">' +
+            '<span>Settings</span>' + lock + MORE_DOWN + '</button></h3>' +
+          '<div class="m-slot m-setsin" id="m-sets-in"><div class="m-in"><div class="m-rows"></div></div></div></section>' +
+        '<section class="m-progs" hidden><h3><span class="m-ptitle">Programs</span>' + lock + '</h3><div class="m-grid"></div></section>' +
+        (washer ? '<section class="m-drum" hidden><h3><span>Drum clean</span><span class="tag m-count"></span></h3>' +
+          '<div class="m-meter" aria-hidden="true"></div></section>' +
+          // The app's own rule, for the washer: after each wash it puts Rinse+Spin on and starts it, which the washer
+          // only takes while Smart Control is on at its panel; the line under the name says so while that is missing.
+          '<div class="m-rinse" hidden><span class="names"><span class="bname">Rinse+Spin after each wash</span>' +
+            '<small hidden>Needs Smart Control on</small></span>' +
+            '<button class="sw" type="button" role="switch" data-rinse aria-label="Rinse and spin after each wash"></button></div>' : '') +
+        '<section class="m-cycle" hidden><h3><span class="m-which"></span><span class="tag m-ended" hidden></span></h3><div class="m-stats"></div></section>' +
+        '<p class="m-life" hidden></p>' +
+        // The machine's own settings, last: rarely touched.
+        '<section class="m-machine" hidden><h3><span>Machine</span>' + lock + '</h3><div class="m-rows"></div></section>' +
+      '</div>';
+    panel.querySelector('[data-close]').addEventListener('click', closeSheet);
+    panel.querySelector('.m-power').addEventListener('click', function () {
+      if (sheet && sheet.target.kind === 'machine') { machinePower(sheet.target.id); }
+    });
+    // One listener for every button in the body, so chips and tiles drawn later need none of their own.
+    panel.querySelector('.machine-body').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('button') : null;
+      if (b && !b.disabled && sheet && sheet.target.kind === 'machine') { machineTap(sheet.target.id, b); }
+    });
+    swipeToClose(panel);
+    // `more`: whether the less used presets are unfolded, decided at the first report that carries presets. `tapped`:
+    // the square tapped last. `playing`: the preset whose square shows the play button. `ask`: the open question.
+    sheet = { el: panel, target: { kind: 'machine', id: id }, more: null, sets: false, tapped: null, playing: null, ask: null };
+    paintMachine();
+    $('sheet').hidden = false;
+    panel.querySelector('.panel-body').scrollTop = 0;
+    startLow(panel);
+    // The next frame, so it slides up rather than appearing.
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
+  }
+
+  // A button's picture, words and whether it can be pressed, written only when they change. `busy` is the look of a
+  // button whose action is on its way to the machine: it says what it is doing and cannot be pressed again.
+  function setMachineButton(b, icon, label, off, busy) {
+    setHtml(b.querySelector('.m-ic'), icon);
+    var lb = b.querySelector('.m-lb');
+    if (lb.textContent !== label) { lb.textContent = label; }
+    if (b.disabled !== off) { b.disabled = off; }
+    if (busy) { b.setAttribute('aria-busy', 'true'); } else { b.removeAttribute('aria-busy'); }
+  }
+
+  // One setting's row: its name, and its choices as chips in a sunk strip, the one in use raised. The chips are drawn
+  // again only when the choices themselves change (another program offers other temperatures).
+  function paintMachineSetting(row, s, can, asked) {
+    var meta = MACHINE_SETTINGS[s.key] || MACHINE_OPTIONS[s.key];
+    // "None" is the machine's word for a setting this program doesn't have: it stays in its place, greyed, and says so.
+    var none = s.value == null || s.value === 'None';
+    var list = (s.choices || []).filter(function (c) { return c !== 'None'; });
+    // A value set some other way (at the machine) joins the choices, so what is in use is always shown.
+    if (!none && list.indexOf(s.value) < 0) { list = list.concat([s.value]); }
+    var strip = row.querySelector('.m-strip'), key = list.join('|');
+    if (strip.__list !== key) {
+      strip.__list = key;
+      // Up to seven choices share one row; more are split over two rows of equal length.
+      strip.style.setProperty('--n', String(list.length > 7 ? Math.ceil(list.length / 2) : Math.max(1, list.length)));
+      strip.innerHTML = list.map(function (c) {
+        return '<button type="button" data-value="' + esc(c) + '" aria-pressed="false">' + esc(meta.word(c)) + '</button>';
+      }).join('');
+      strip.hidden = !list.length;
+    }
+    row.classList.toggle('na', none);
+    row.querySelector('.m-na').hidden = !none;
+    [].forEach.call(strip.children, function (b) {
+      var v = b.getAttribute('data-value'), off = !can || none;
+      b.setAttribute('aria-pressed', String(!none && v === s.value));
+      if (b.disabled !== off) { b.disabled = off; }
+      b.classList.toggle('m-wait', !!asked && asked.value === v);
+    });
+  }
+
+  // A list of settings as rows, each row built once and then only repainted.
+  function paintMachineRows(rows, list, can, ask) {
+    var keys = list.map(function (s) { return s.key; }).join();
+    if (rows.__keys !== keys) {
+      rows.__keys = keys;
+      rows.innerHTML = list.map(function (s) {
+        var meta = MACHINE_SETTINGS[s.key] || MACHINE_OPTIONS[s.key];
+        return '<div class="m-set" data-setting="' + s.key + '"><div class="m-set-name">' + (meta.icon || '') + '<span>' + meta.name + '</span>' +
+          (meta.unit ? '<small>' + meta.unit + '</small>' : '') + '<span class="m-na" hidden>Not on this program</span></div>' +
+          '<div class="m-strip" role="group" aria-label="' + meta.name + '" data-key="' + s.key + '"></div></div>';
+      }).join('');
+    }
+    list.forEach(function (s) { paintMachineSetting(rows.querySelector('[data-setting="' + s.key + '"]'), s, can, ask.set[s.key]); });
+  }
+
+  // Puts the machine's latest report into the open sheet, in place.
+  function paintMachine() {
+    var id = sheet.target.id, m = machine(id), el = sheet.el, info = LAUNDRY[id];
+    var body = el.querySelector('.machine-body');
+    if (!m || !body) { return; }
+    var q = function (s) { return body.querySelector(s); };
+    var d = m.detail || null, cyc = m.cycle || null, care = m.care || null;
+    // Switched off at its button and out of reach look the same from here: nothing can be sent to either.
+    var on = m.available && m.state !== 'off';
+    var running = on && m.state === 'running', paused = on && m.state === 'paused', done = on && m.state === 'finished';
+    var busy = running || paused, idle = on && !busy;
+    var ask = settleAsks(m);
+    var fault = on && m.error ? (FAULTS[String(m.error).toUpperCase()] || 'Error ' + m.error) : '';
+
+    // The head: the state as a chip, then one chip per thing worth knowing, each only while it applies.
+    var chips = !on ? state('Off') : running ? state(STAGE_DOING[m.phase] || 'Running', true) : paused ? state('Paused')
+      : done ? state('Done', true) : state('Ready');
+    if (on && m.remoteStart) { chips += tag('Smart Control on'); }
+    if (fault) { chips += tag(fault, true); }
+    if (on && d && d.kidsLock) { chips += '<span class="tag">' + PADLOCK + 'Child lock</span>'; }
+    setHtml(el.querySelector('.head .sub'), chips);
+    // The power button, where the machine can be switched from afar and is within reach.
+    var pw = el.querySelector('.m-power'), remote = m.available && m.power === true;
+    if (pw.hidden !== !remote) { pw.hidden = !remote; }
+    pw.classList.toggle('on', on);
+    pw.setAttribute('aria-pressed', String(on));
+    pw.classList.toggle('busy', !!ask.power);
+    if (pw.disabled !== !!ask.power) { pw.disabled = !!ask.power; }
+    // Programs and presets can be put on between cycles, and on a machine that is off if it can be switched on from here.
+    var pick = idle || (remote && !on);
+
+    // Lit in the machine's colour while it runs or holds clean laundry, as its tile is.
+    var lit = running || done;
+    el.style.setProperty('--c', lit ? info.tint : 'var(--soft)');
+    el.style.setProperty('--glow', lit ? '0.45' : '0');
+    var theme = lit ? pools(spread([info.tint]), done ? 40 : 55) : 'none';
+    if (el.themeKey !== theme) { el.themeKey = theme; el.style.setProperty('--theme', theme); }
+    var mode = busy ? 'busy' : idle ? 'idle' : 'off';
+    if (body.getAttribute('data-mode') !== mode) { body.setAttribute('data-mode', mode); }
+    body.classList.toggle('m-running', running);
+
+    // Now. Only the readout that is showing is written, so the one fading out keeps its last words until it is gone.
+    paintMachineArt(q('.m-art'), m);
+    if (busy) {
+      var left = m.minutesLeft, pct = d && d.progress != null ? d.progress : null;
+      q('.m-busy .m-cap').textContent = m.program || 'Time left';
+      setHtml(q('.m-left'), left == null ? '<b>–</b>'
+        : (left >= 60 ? '<b>' + Math.floor(left / 60) + '</b><small>h</small><b>' + ('0' + left % 60).slice(-2) + '</b>' : '<b>' + left + '</b>') +
+          '<small>' + (m.program ? 'min left' : 'min') + '</small>');
+      q('.m-bar').style.visibility = pct == null ? 'hidden' : '';
+      q('.m-bar').style.setProperty('--p', String((pct || 0) / 100));
+      // When it ends is only known while it runs; paused, the clock is standing still.
+      var ends = running && m.finishAt ? new Date(m.finishAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+      q('.m-ends').hidden = !ends;
+      q('.m-ends b').textContent = ends;
+      q('.m-pct').hidden = pct == null;
+      q('.m-pct b').textContent = pct == null ? '' : pct + '%';
+    } else if (idle) {
+      var takes = m.minutesLeft > 0 ? hoursMinutes(m.minutesLeft) : '';
+      // A machine holding finished laundry says since when; otherwise what the name under it is.
+      q('.m-idle .m-cap').textContent = done && cyc && cyc.endedAt ? 'Finished ' + whenShort(cyc.endedAt)
+        : m.program ? 'On the dial' : takes ? 'The program takes' : '';
+      q('.m-name').textContent = m.program || takes || '–';
+      q('.m-takes').hidden = !(m.program && takes);
+      q('.m-takes b').textContent = takes;
+    } else {
+      var note = !m.available ? 'Out of reach' : remote ? 'Switched off' : 'Switch it on at the machine';
+      if (q('.m-note').textContent !== note) { q('.m-note').textContent = note; }
+    }
+    // The stages: the ones behind it filled, the one it is in lit; all filled once it is done.
+    var at = busy ? info.phases.indexOf(m.phase) : -1;
+    [].forEach.call(q('.m-stages').children, function (li, i) {
+      var cls = done || (busy && i < at) ? 'past' : i === at ? 'now' : '';
+      if (li.className !== cls) { li.className = cls; }
+      if (i === at) { li.setAttribute('aria-current', 'step'); } else { li.removeAttribute('aria-current'); }
+    });
+
+    // Care: the bar shows only while something is due.
+    q('.m-care').classList.toggle('open', !!(care && care.due));
+    var doneBtn = q('.m-done');
+    if (doneBtn.disabled !== !!ask.cleaned) { doneBtn.disabled = !!ask.cleaned; }
+    if (ask.cleaned) { doneBtn.setAttribute('aria-busy', 'true'); } else { doneBtn.removeAttribute('aria-busy'); }
+
+    // Presets: the one the machine stands on marked; a tap puts its program and settings on.
+    var presets = m.presets || [], pgrid = q('.m-shown'), xgrid = q('.m-extra .m-pgrid');
+    // "Same again" (what the machine last ran) comes first; the less used ones (the server marks them) wait folded
+    // under "More".
+    // When what it last ran is exactly one of the squares always in view, that square is "Same again" (it carries
+    // the small arrow) rather than a second square with the same name next to it.
+    var twin = !m.again ? null : presets.filter(function (p) {
+      // (The server gives what last ran the preset's own name and picture when it was that preset.)
+      return !p.more && m.again.icon !== 'again' && p.code === m.again.code && p.name === m.again.name;
+    })[0] || null;
+    var shown = (m.again && !twin ? [m.again] : []).concat(presets.filter(function (p) { return !p.more; }));
+    var extra = presets.filter(function (p) { return !!p.more; });
+    var listed = shown.concat(extra);
+    q('.m-presets').hidden = !listed.length;
+    var prkey = JSON.stringify(listed) + (twin ? twin.id : '');
+    if (pgrid.__list !== prkey) {
+      pgrid.__list = prkey;
+      pgrid.innerHTML = shown.map(function (p) { return presetHtml(p, id, p === twin); }).join('');
+      xgrid.innerHTML = extra.map(function (p) { return presetHtml(p, id, false); }).join('');
+    }
+    // Folded each time the sheet opens, unless the preset the machine stands on is only among the folded ones.
+    var stands = listed.filter(function (p) { return on && presetOn(p, d); });
+    var standsShown = stands.filter(function (p) { return shown.indexOf(p) >= 0; });
+    if (sheet.more == null && listed.length) {
+      sheet.more = !standsShown.length && extra.some(function (p) { return stands.indexOf(p) >= 0; });
+    }
+    var more = q('.m-more'), unfolded = !!sheet.more && extra.length > 0;
+    if (more.hidden !== !extra.length) { more.hidden = !extra.length; }
+    more.setAttribute('aria-expanded', String(unfolded));
+    if (more.firstChild.textContent !== (unfolded ? 'Less' : 'More')) { more.firstChild.textContent = unfolded ? 'Less' : 'More'; }
+    q('.m-extra').classList.toggle('open', unfolded);
+    // The play button: between cycles, on one square the machine stands on. Where two stand for the same thing
+    // ("Same again" and the preset it was) both are marked alike and the button goes to the one tapped last, else to
+    // the first one in sight (one folded under "More" sits far down the sheet). A square folded away shows nothing.
+    var can = on && m.remoteStart, act = ask.act, stopping = !!act && act.what === 'stop';
+    var plays = !idle ? null : stands.filter(function (p) { return p.id === sheet.tapped; })[0] ||
+      standsShown[0] || stands[0] || null;
+    if (plays && !unfolded && extra.indexOf(plays) >= 0) { plays = null; }
+    sheet.playing = plays;
+    var starting = !!act && act.what === 'start';
+    [].forEach.call(body.querySelectorAll('.m-preset'), function (box, i) {
+      var p = listed[i], b = box.querySelector('.m-pbtn'), play = box.querySelector('.m-play'), has = p === plays;
+      b.setAttribute('aria-pressed', String(stands.indexOf(p) >= 0));
+      if (b.disabled !== !pick) { b.disabled = !pick; }
+      box.classList.toggle('on', stands.indexOf(p) >= 0);
+      box.classList.toggle('off', !pick);
+      // Waiting: for the machine to show this preset, or, once Start was said, to show that it runs.
+      box.classList.toggle('m-wait', (!!ask.preset && ask.preset.id === p.id) || (has && starting));
+      box.classList.toggle('play', has);
+      // Without Smart Control on at the machine the button is there, dimmed: a tap says what to do.
+      box.classList.toggle('needs', has && !can);
+      if (play.disabled !== (!has || starting)) { play.disabled = !has || starting; }
+      if (has && !can) { play.setAttribute('aria-disabled', 'true'); } else { play.removeAttribute('aria-disabled'); }
+    });
+    // A question still open is put away once it can no longer be answered with a start.
+    if (sheet.ask && !(idle && can)) { sheet.ask.close(false); }
+
+    // The actions only work while Smart Control is on at the machine; a machine that is off has none. Between cycles
+    // Start is always here, right under what is on the dial, whether or not a square carries the play button too.
+    q('.m-acts').classList.toggle('open', busy || idle);
+    var go = q('.m-go');
+    var kind = running ? 'pause' : 'start';
+    if (go.getAttribute('data-kind') !== kind) { go.setAttribute('data-kind', kind); }
+    setMachineButton(go, running ? PAUSE : PLAY, act && !stopping ? act.label : running ? 'Pause' : paused ? 'Resume' : 'Start',
+      !can || !!act, !!act && !stopping);
+    setMachineButton(q('.m-stop'), STOP, stopping ? act.label : 'Stop', !can || !!act || !busy, stopping);
+    q('.m-help').classList.toggle('open', on && !m.remoteStart);
+
+    // Settings of the program on the dial: set between cycles; during one they show what it is using.
+    // The dryer's anti-crease is always on (the server puts it back after every load), so it is no choice to show.
+    var sets = ((d && d.settings) || []).filter(function (s) { return MACHINE_SETTINGS[s.key] && s.key !== 'wrinklePrevent'; });
+    q('.m-sets').hidden = !sets.length;
+    // Folded each time the sheet opens.
+    var fold = q('.m-fold'), setsOpen = !!sheet.sets && sets.length > 0;
+    if (fold.getAttribute('aria-expanded') !== String(setsOpen)) { fold.setAttribute('aria-expanded', String(setsOpen)); }
+    q('.m-setsin').classList.toggle('open', setsOpen);
+    paintMachineRows(q('.m-sets .m-rows'), sets, idle, ask);
+    // The machine's own settings, in the order they are listed here.
+    var opts = MACHINE_OPTION_ORDER.map(function (k) {
+      return ((d && d.options) || []).filter(function (o) { return o.key === k; })[0];
+    }).filter(Boolean);
+    q('.m-machine').hidden = !opts.length;
+    paintMachineRows(q('.m-machine .m-rows'), opts, idle, ask);
+    var rinse = q('.m-rinse'), hasRinse = !!rinse && typeof m.rinseAfter === 'boolean';
+    if (rinse) {
+      rinse.hidden = !hasRinse;
+      var rinseOn = ask.rinse ? ask.rinse.value : m.rinseAfter === true;
+      var sw = rinse.querySelector('.sw');
+      sw.classList.toggle('on', rinseOn);
+      sw.setAttribute('aria-checked', String(rinseOn));
+      rinse.classList.toggle('busy', !!ask.rinse);
+      rinse.querySelector('small').hidden = !(rinseOn && on && !m.remoteStart);
+    }
+
+    // Programs: the one on the dial marked; a tap puts another on, between cycles only.
+    var progs = m.programs || [], grid = q('.m-grid');
+    q('.m-progs').hidden = !progs.length;
+    var ptitle = presets.length ? 'All programs' : 'Programs';
+    if (q('.m-ptitle').textContent !== ptitle) { q('.m-ptitle').textContent = ptitle; }
+    var pkey = progs.map(function (p) { return p.code + '=' + p.name; }).join('|');
+    if (grid.__list !== pkey) {
+      grid.__list = pkey;
+      grid.innerHTML = progs.map(function (p) {
+        return '<button class="m-prog" type="button" data-code="' + esc(p.code) + '" aria-pressed="false">' + esc(p.name).replace(/\//g, '/<wbr>') + '</button>';
+      }).join('');
+    }
+    var course = d && d.course ? String(d.course).toUpperCase() : null;
+    [].forEach.call(grid.children, function (b, i) {
+      var p = progs[i];
+      b.setAttribute('aria-pressed', String(on && (course ? p.code.toUpperCase() === course : !!m.program && p.name === m.program)));
+      if (b.disabled !== !pick) { b.disabled = !pick; }
+      b.classList.toggle('m-wait', !!ask.program && ask.program.code === p.code);
+    });
+    // Why nothing here can be changed just now, said once, on the first of the headings that shows.
+    var locks = body.querySelectorAll('.m-lock'), said = false;
+    [].forEach.call(locks, function (t) {
+      var show = busy && !said && !t.closest('section').hidden;
+      t.hidden = !show;
+      said = said || show;
+    });
+
+    // This cycle, or the last one: only what is known.
+    var open = busy && !!cyc && cyc.endedAt == null, stats = [];
+    var stat = function (icon, name, value) { return '<div class="m-stat"><span>' + icon + name + '</span><b>' + esc(value) + '</b></div>'; };
+    if (cyc) {
+      if (cyc.energyWh != null) { stats.push(stat(BOLT, 'Energy', cycleEnergy(cyc.energyWh))); }
+      if (id === 'washer' && cyc.waterLitres != null) { stats.push(stat(DROP, 'Water', cyc.waterLitres + ' L')); }
+      if (open && cyc.startedAt) { stats.push(stat(HOURS, 'Started', whenShort(cyc.startedAt))); }
+      if (!open && cyc.startedAt && cyc.endedAt) {
+        stats.push(stat(HOURS, 'Took', hoursMinutes(Math.max(1, Math.round((cyc.endedAt - cyc.startedAt) / 60000)))));
+      }
+    }
+    // When the last one ended; a machine that has just finished already says so in its readout.
+    var ended = cyc && !open && cyc.endedAt && !done && !busy ? whenShort(cyc.endedAt) : '';
+    q('.m-cycle').hidden = !stats.length && !ended;
+    q('.m-which').textContent = open ? 'This cycle' : 'Last cycle';
+    q('.m-ended').hidden = !ended;
+    setHtml(q('.m-ended'), ended ? SINCE + esc(ended) : '');
+    setHtml(q('.m-stats'), stats.join(''));
+    q('.m-stats').hidden = !stats.length;
+
+    // The washer counts its washes towards the next drum clean.
+    var drum = q('.m-drum');
+    if (drum) {
+      var counts = !!care && care.every > 0 && care.count != null;
+      drum.hidden = !counts;
+      if (counts) {
+        var got = Math.max(0, Math.min(care.every, care.count));
+        q('.m-count').textContent = got + ' of ' + care.every + ' washes';
+        var meter = q('.m-meter'), mkey = got + '/' + care.every;
+        if (meter.__key !== mkey) {
+          meter.__key = mkey;
+          meter.style.setProperty('--n', String(care.every));
+          var steps = '';
+          for (var n = 0; n < care.every; n++) { steps += n < got ? '<i class="got"></i>' : '<i></i>'; }
+          meter.innerHTML = steps;
+        }
+        drum.classList.toggle('due', !!care.due);
+      }
+    }
+
+    // What the machine has used since it was new, and how many cycles the app has seen it finish, small.
+    var life = '';
+    if (care && care.total > 0) { life += '<span>' + SPIN + care.total + (care.total === 1 ? ' cycle' : ' cycles') + '</span>'; }
+    if (d && d.energyWh != null) { life += '<span>' + BOLT + (d.energyWh / 1000).toFixed(d.energyWh < 100000 ? 1 : 0) + ' kWh</span>'; }
+    if (d && id === 'washer' && d.waterLitres != null) { life += '<span>' + DROP + d.waterLitres + ' L</span>'; }
+    q('.m-life').hidden = !life;
+    setHtml(q('.m-life'), life ? '<span class="m-lead">Since new</span>' + life : '');
+  }
+
+  // ── Sensor ──
+  function takeSensor(next) {
+    var first = !sensor, wasAway = sensorAway();
+    sensor = next;
+    // Going off or coming back changes the rooms' follow marks and switches too, not only the sensor's own card.
+    if (first) { render(); return; }
+    paintAirCard();
+    if (sensorAway() !== wasAway) { render(); }
+  }
+
+  function takeWhere(next) {
+    where = next || [];
+    paintSensorCard();
+  }
+
+  // The floor plan the card's map and the 3D view share. Its own version in the address, like the 3D view's.
+  function version() { return encodeURIComponent((($('osmosis-ver') || {}).textContent || '').trim()); }
+  function loadFlat() {
+    var load = function () { return import('/flat.js?v=' + version()); };
+    (early('flat') || load()).catch(load).then(function (m) { flat = m; paintMap(); })
+      .catch(function () { flatFailed = true; /* the wide screen's map stays empty; the phone gets the list of rooms */ })
+      .then(function () {
+        // The phone's two screens wait for the plan (render): they are drawn now, also from the kept picture, which
+        // otherwise only fresh news would redraw.
+        var held = holding;
+        holding = false;
+        render();
+        holding = held;
+        if (mapIn) { mapIn(); mapIn = null; if (snap) { snap.drawn(); } }
+      });
+  }
+
+  // The sensor's two readings, each a tile of its own: light, and the air.
+  function sensorCardHtml() {
+    return '<section class="card mini">' + gaugeHtml('light', SUN, 'Light', 'lux', 'Light: how bright it is over time') + '</section>' +
+      '<section class="card mini">' + gaugeHtml('co2', AIR, 'CO\u2082', 'ppm', 'Air: the CO\u2082 level over time') + '</section>';
+  }
+
+  function gaugeHtml(what, icon, name, unit, spoken) {
+    return '<button class="gauge" type="button" data-air="' + what + '" aria-label="' + spoken + '">' +
+      '<span class="gname">' + icon + name + '</span><span class="gval"><b>\u2013</b><small>' + unit + '</small></span>' +
+      '<span class="level"><i></i>' + (what === 'co2' ? '<em style="left:' + Math.min(100, (STUFFY - OUTSIDE) / (1400 - OUTSIDE) * 100) + '%"></em>' : '') + '</span>' +
+      (what === 'co2' ? '<span class="hint"><span class="tag warn">Open a window</span></span>' : '') + '</button>';
+  }
+
+  // The plan at the top of the page: the flat on its side, each room a button lit in the colours its bulbs are giving
+  // off, as brightly as they shine, a dot for each person the sensor sees, the walls, and the sensor with the floor it
+  // can see. One look says which rooms are lit, in what, and where people are; a tap on a room opens it.
+  // On the phone of someone who sees the whole house the plan stands upright and fills the first screen (upright): each room carries a round icon
+  // instead of its name, a small square marks the washer and the dryer, and the sensor's button (its 3D view) and the whole home's
+  // power button stand beside it rather than on it.
+  var upright = false;
+  function planHtml(phone) {
+    if (phone) {
+      return '<div class="plan-box" data-start-whole><div class="plan-rooms"></div><div class="plan-art"></div>' +
+        '<div class="plan-icons"></div></div><p class="plan-note"></p>' +
+        '<div class="plan-side">' +
+        (sensor ? '<button class="plan-sensor" type="button" aria-label="Sensor: what it sees">' + RADAR + '</button>' : '') +
+        '<button class="pall" id="homepower" type="button" aria-label="Switch every light off">' + HOUSE + '</button></div>';
+    }
+    return '<div class="plan-box"><div class="plan-rooms"></div><div class="plan-art"></div>' +
+      '<button class="plan-sensor" type="button" aria-label="Sensor: what it sees">' + RADAR + '</button></div><p class="plan-note"></p>';
+  }
+
+  // A rectangle of the floor (x0, z0, x1, z1) as a share of the plan. Upright, the plan is drawn the same way up as in the
+  // sensor's 3D view, so the living room and bedroom are at the top and the entrance at the bottom: x runs left to
+  // right and z downwards. Turned on its side (the wide screen's card), z runs left to right and x upwards.
+  function onPlan(r) {
+    var w = flat.DEPTH + 0.2, h = flat.WIDTH + 0.2;
+    if (upright) {
+      return 'left:' + ((r[0] + 0.1) / h * 100).toFixed(3) + '%;top:' + ((r[1] + 0.1) / w * 100).toFixed(3) + '%;' +
+        'width:' + ((r[2] - r[0]) / h * 100).toFixed(3) + '%;height:' + ((r[3] - r[1]) / w * 100).toFixed(3) + '%';
+    }
+    return 'left:' + ((r[1] + 0.1) / w * 100).toFixed(3) + '%;top:' + ((flat.WIDTH - r[2] + 0.1) / h * 100).toFixed(3) + '%;' +
+      'width:' + ((r[3] - r[1]) / w * 100).toFixed(3) + '%;height:' + ((r[2] - r[0]) / h * 100).toFixed(3) + '%';
+  }
+  // One spot on the floor (x, z) as a share of the upright plan.
+  function spotOn(at) {
+    return 'left:' + ((at[0] + 0.1) / (flat.WIDTH + 0.2) * 100).toFixed(3) + '%;top:' + ((at[1] + 0.1) / (flat.DEPTH + 0.2) * 100).toFixed(3) + '%';
+  }
+
+  // A room on the plan was tapped (its floor or its icon): its sheet opens; a room with no lights of its own shows
+  // what the sensor sees instead.
+  function openRoom(name) {
+    var card = cards.filter(function (c) { return c.target.kind === 'room' && c.target.name === name; })[0];
+    if (!card) { if (sensor) { openSensorSheet(); } } else if (settable(card.target)) { openSheet(card.target); }
+  }
+
+  function paintMap() {
+    if (!planEl || !flat) { return; }
+    var tall = upright;
+    planEl.querySelector('.plan-box').style.aspectRatio = tall ? (flat.WIDTH + 0.2) + ' / ' + (flat.DEPTH + 0.2)
+      : (flat.DEPTH + 0.2) + ' / ' + (flat.WIDTH + 0.2);
+    // Upright, the floors are plain areas to tap and the icons are the buttons (one control per room for a screen
+    // reader); on its side each floor is the button and carries the room's name.
+    planEl.querySelector('.plan-rooms').innerHTML = flat.AREAS.map(function (a) {
+      return tall ? '<div class="proom" aria-hidden="true" data-room="' + esc(a.name) + '" data-area="' + a.id + '" style="' + onPlan(a.rect) + '"></div>'
+        : '<button class="proom" type="button" data-room="' + esc(a.name) + '" data-area="' + a.id + '" style="' + onPlan(a.rect) + '">' +
+          '<span class="pname">' + esc(a.name) + '</span><span class="pnow"></span></button>';
+    }).join('');
+    if (tall) {
+      // Each icon hangs on a point of the plan, with who is there and "off in" under it. Icons take no scrolling
+      // gesture (touch-action in app.css): a press held on one opens the round menu.
+      planEl.querySelector('.plan-icons').innerHTML = flat.AREAS.map(function (a) {
+        return '<div class="pspot" data-area="' + a.id + '" style="' + spotOn(a.icon || a.at) + '">' +
+          '<button class="picon" type="button" data-room="' + esc(a.name) + '" aria-label="' + esc(a.name) + '">' + (ROOM_ICONS[a.id] || SUN) + '</button>' +
+          '<span class="punder"><span class="pwho" aria-hidden="true"></span><span class="pnow"></span></span></div>';
+      }).join('') + (laundry && laundry.length && flat.MACHINES
+        ? '<div class="pspot wash" style="' + spotOn(flat.MACHINES) + '"><button class="pwash" type="button" aria-label="Washer and dryer">' + WASHER + '</button></div>' : '');
+      var wash = planEl.querySelector('.pwash');
+      if (wash) { wash.addEventListener('click', function () { goTo(1); }); }
+    }
+    planEl.querySelectorAll('.proom, .picon').forEach(function (b) {
+      b.addEventListener('click', function () { openRoom(b.getAttribute('data-room')); });
+    });
+    attachHoldMenus(planEl);
+    var box = planEl.querySelector('.plan-art');
+    // The outer walls run to the flat's outer edge; drawn thinner than they are, their square ends would stick out past
+    // each other at the corners, so here they stop on the outer walls' centre lines, where the others meet them.
+    var edge = function (v, max) { return Math.min(Math.max(v, 0.125), max - 0.125); };
+    var line = function (w, cls) {
+      if (cls === 'wall') { w = [edge(w[0], flat.WIDTH), edge(w[1], flat.DEPTH), edge(w[2], flat.WIDTH), edge(w[3], flat.DEPTH), w[4]]; }
+      return '<line class="' + cls + '" x1="' + w[0] + '" y1="' + w[1] + '" x2="' + w[2] + '" y2="' + w[3] + '"' +
+        (w[4] ? ' stroke-width="' + Math.max(tall ? 0.045 : 0.06, w[4] * (tall ? 0.45 : 0.6)).toFixed(3) + '"' : '') + '/>';
+    };
+    box.innerHTML = '<svg viewBox="-0.1 -0.1 ' + (tall ? (flat.WIDTH + 0.2) + ' ' + (flat.DEPTH + 0.2) : (flat.DEPTH + 0.2) + ' ' + (flat.WIDTH + 0.2)) + '" aria-hidden="true">' +
+      '<g transform="' + (tall ? 'translate(0 0)' : 'matrix(0 -1 1 0 0 ' + flat.WIDTH + ')') + '">' +
+      (flat.SHARED ? '<rect class="shared" x="' + flat.SHARED[0] + '" y="' + flat.SHARED[1] + '" width="' +
+        (flat.SHARED[2] - flat.SHARED[0]).toFixed(3) + '" height="' + (flat.SHARED[3] - flat.SHARED[1]).toFixed(3) + '"/>' : '') +
+      '<g class="walls">' + flat.WALLS.map(function (w) { return line(w, 'wall'); }).join('') + '</g>' +
+      flat.GLAZING.map(function (g) { return line(g, 'glass'); }).join('') +
+      '<g class="people"></g><circle class="eye" r="' + (tall ? '.16' : '.2') + '"/></g></svg>';
+    paintMapSensor();
+    paintSensorCard();
+    paintPlan();
+    paintWashSpot();
+  }
+
+  // Each room on the plan in its own light: the colours its bulbs give off, as strong as they shine; dark while off or
+  // cut at the wall. An auto room counting down to off shows when, inside the room. On the phone the room's icon says
+  // the same: filled with the room's light while on, plain glass while off, dimmed with an ember dot while its bulbs
+  // can't be reached.
+  function paintPlan() {
+    if (!planEl || !house) { return; }
+    var up = house.link === 'CONNECTED';
+    planEl.querySelectorAll('.proom').forEach(function (b) {
+      var name = b.getAttribute('data-room');
+      var t = cards.filter(function (c) { return c.target.kind === 'room' && c.target.name === name; })[0];
+      var s = t ? summary(t.target.members) : null;
+      var cut = !!(s && up && s.quiet);
+      var lit = !!(s && up && !cut && s.on > 0);
+      var c = lit ? (s.shades.length ? s.shades : [miredHex(s.warmth)]) : null;
+      var theme = lit ? pools(spread(c), 85) : 'none';
+      if (b.themeKey !== theme) { b.themeKey = theme; b.style.setProperty('--theme', theme); }
+      b.style.setProperty('--glow', lit ? (0.45 + 0.55 * s.brightness / 254).toFixed(2) : '0');
+      b.style.setProperty('--c', lit ? c[0] : 'var(--soft)');
+      b.classList.toggle('lit', lit);
+      b.classList.toggle('cut', cut);
+      b.classList.toggle('shut', !!t && (!up || cut));
+      var said = name + (!t ? '' : !up ? ', can\u2019t be reached' : cut ? (s.cut ? ', switched off' : ', out of reach') : lit ? ', on' : ', off') +
+        (b.classList.contains('here') ? ', someone here' : '');
+      var spot = upright && planEl.querySelector('.pspot[data-area="' + b.getAttribute('data-area') + '"]');
+      if (!spot) {
+        b.setAttribute('aria-label', said);
+        setHtml(b.querySelector('.pnow'), lit && t && following(name) ? offIn(name) : '');
+        return;
+      }
+      var icon = spot.querySelector('.picon');
+      icon.setAttribute('aria-label', said);
+      icon.classList.toggle('lit', lit);
+      icon.classList.toggle('none', !t);
+      icon.classList.toggle('shut', !!t && (!up || cut));
+      // Switched off at the wall on purpose is calm; bulbs that simply stopped answering get the ember dot.
+      icon.classList.toggle('lost', !!t && (!up || (cut && !s.cut)));
+      if (lit) { litLook(icon, c, s.brightness); }
+      setHtml(spot.querySelector('.pnow'), lit && t && following(name) ? offIn(name) : '');
+    });
+  }
+
+  // Where the sensor stands on the map, and the 120\u00b0 of floor it sees, from its placement.
+  function paintMapSensor() {
+    var svg = planEl && planEl.querySelector('.plan-art svg');
+    if (!svg || !placement || !placement.placement) { return; }
+    var p = placement.placement;
+    var eye = svg.querySelector('.eye');
+    eye.setAttribute('cx', p.x);
+    eye.setAttribute('cy', p.z);
+  }
+
+  // How many people are in each area, by its name: {"LIVING_ROOM": 1}.
+  function counts() {
+    var n = {};
+    where.forEach(function (a) { n[a] = (n[a] || 0) + 1; });
+    return n;
+  }
+
+  // A sensor quiet for half an hour has almost always been unplugged on purpose (put away for a while),
+  // not broken: from then on the page says it is off, calmly, instead of warning for days. A shorter
+  // silence is still a warning, as that is when a fault matters: the lights have stopped following.
+  var AWAY_MS = 30 * 60 * 1000;
+  var awayTimer = null;
+
+  function sensorAway() {
+    return !!sensor && !sensor.online && (!sensor.quietSince || Date.now() - Date.parse(sensor.quietSince) >= AWAY_MS);
+  }
+
+  // When it went quiet: the time today, the weekday this week, else the date.
+  function offSince(lead) {
+    var at = sensor && sensor.quietSince ? new Date(sensor.quietSince) : null;
+    if (!at || isNaN(at)) { return lead; }
+    var now = new Date(), days = (now - at) / 86400000;
+    if (at.toDateString() === now.toDateString()) { return lead + ' since ' + at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+    if (days < 6) { return lead + ' since ' + at.toLocaleDateString([], { weekday: 'short' }); }
+    return lead + ' since ' + at.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  }
+
+  // The card's line: a lit chip for each area someone is in, else what the radar alone can tell; the map lights the
+  // same areas. A problem (not answering, stuffy air) is said only while it is so.
+  function paintSensorCard() {
+    if (!sensorCard || !sensor) { return; }
+    var s = sensor, n = s.online ? counts() : {}, line = '', away = sensorAway();
+    var named = flat ? flat.AREAS.filter(function (a) { return n[a.id]; }) : [];
+    // Still within the half hour: look again when it is up, as nothing else will arrive from a quiet sensor.
+    clearTimeout(awayTimer);
+    if (!s.online && !away) {
+      awayTimer = setTimeout(function () { paintAirCard(); render(); }, AWAY_MS - (Date.now() - Date.parse(s.quietSince)) + 500);
+    }
+    if (!s.online) { line = away ? state(offSince('Off')) : tag('Not answering', true); }
+    else if (named.length) {
+      line = named.map(function (a) {
+        return '<span class="tag state on">' + esc(a.name) + (n[a.id] > 1 ? '<span class="count">' + PERSON + n[a.id] + '</span>' : '') + '</span>';
+      }).join('');
+    } else if (s.present) { line = state(s.still ? 'Someone still' : 'Someone here', true); }
+    else { line = state('Nobody seen'); }
+    if (s.online && s.co2 != null && s.co2 >= STUFFY) { line += tag('Open a window', true); }
+    var panel = sensorPanel();
+    if (panel && !sheet.live) { setHtml(panel.querySelector('.head .sub'), line); }
+    sensorCard.querySelectorAll('.mini, .tcol.air').forEach(function (m) { m.classList.toggle('away', !s.online); });
+    if (planEl) {
+      setHtml(planEl.querySelector('.plan-note'), s.online ? '' : away ? state(offSince('Sensor off')) : tag('Sensor not answering', true));
+    }
+    var svg = planEl && planEl.querySelector('.plan-art svg');
+    if (!svg) { return; }
+    planEl.classList.toggle('blind', !s.online);
+    planEl.querySelectorAll('.proom').forEach(function (r) { r.classList.toggle('here', !!n[r.getAttribute('data-area')]); });
+    // Upright, the people stand as dots under their room's icon, so they never hide behind it.
+    if (upright) {
+      planEl.querySelectorAll('.pspot[data-area]').forEach(function (spot) {
+        var k = n[spot.getAttribute('data-area')] || 0, dots = '';
+        for (var i = 0; i < k; i++) { dots += '<i></i>'; }
+        setHtml(spot.querySelector('.pwho'), dots);
+      });
+      paintPlan();
+      return;
+    }
+    svg.querySelector('.people').innerHTML = named.map(function (a) {
+      var dots = '';
+      for (var i = 0; i < n[a.id]; i++) {
+        dots += '<circle r=".34" cx="' + (a.at[0] + (i - (n[a.id] - 1) / 2) * 0.85) + '" cy="' + a.at[1] + '"/>';
+      }
+      return dots;
+    }).join('');
+  }
+
+  // The sensor's sheet: what it sees, straight away, then "Where are you?" and where it stands.
+  function openSensorSheet() {
+    var panel = $('panel');
+    plainPanel(panel);
+    panel.innerHTML =
+      '<div class="grab" aria-hidden="true"></div>' +
+      '<div class="head"><div class="names"><h2 id="panel-title">Sensor</h2><p class="sub" aria-live="polite"></p></div>' +
+        '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
+      '<div class="panel-body sensor-body">' +
+      '<div class="sv-host"><div class="sv-wait"></div></div>' +
+      '<h3><span>Where are you?</span><span class="noted"></span></h3>' +
+      '<div class="ask">' + pill('LIVING_ROOM', SOFA, 'Living room', 'Living room') + pill('KITCHEN', POT, 'Kitchen', 'Kitchen') +
+        pill('BEDROOM', BED, 'Bedroom', 'Bedroom') + pill('NONE', OUT, 'Not here', 'Not in any of them, or not at home') + '</div>' +
+      '<h3>How often it\u2019s right</h3><div class="learn"><div class="lroom lwait"></div><div class="lroom lwait"></div></div>' +
+      '<div class="lefton whereask"><div class="follow"><div class="names"><span class="bname">Ask where I am</span></div>' +
+        '<button class="sw" type="button" role="switch" aria-checked="false" aria-label="Ask me where I am 8 times a day"></button></div></div>' +
+      '<h3>Placement</h3>' +
+      '<div class="place"><div class="top"><div class="row"></div><button class="recal" type="button"></button></div>' +
+      '<div class="learning" hidden><div class="spots" aria-hidden="true"><i></i><i></i><i></i></div><p class="how"></p></div>' +
+      '<ol></ol>' +
+      '<button class="more" type="button" hidden></button></div></div>';
+    panel.querySelector('[data-close]').addEventListener('click', closeSheet);
+    panel.querySelectorAll('[data-say]').forEach(function (b) {
+      b.addEventListener('click', function () { say(b.getAttribute('data-say')); });
+    });
+    panel.querySelector('.more').addEventListener('click', function () { placeAll = !placeAll; paintPlace(); });
+    panel.querySelector('.recal').addEventListener('click', function () { recalibrate(!!(placement && placement.relearn)); });
+    panel.querySelector('.whereask .sw').addEventListener('click', function () {
+      if (whereAsk === null) { return; }
+      var was = whereAsk, to = !was;
+      paintWhereAsk(to);
+      post('/api/where-ask', { on: to }).then(function (r) { paintWhereAsk(r.on); })
+        .catch(function (e) { problem(e.message); paintWhereAsk(was); });
+    });
+    loadWhereAsk();
+    loadLearning();
+    swipeToClose(panel);
+    var mine = { el: panel, target: { kind: 'sensor' }, pick: null };
+    sheet = mine;
+    $('sheet').hidden = false;
+    startLow(panel, true);
+    drawFlatWait(panel.querySelector('.sv-wait'));
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
+    paintSensorCard();
+    paintAsk();
+    paintPlace();
+    loadPlacement();
+    // The 3D view (three.js) takes a third of a second to start, which stalled the sheet half way up; it starts once
+    // the sheet is up, and its placeholder holds the room meanwhile.
+    afterSlide(panel).then(function () { return sheet === mine ? import('/sensor-view.js?v=' + version()) : null; }).then(function (m) {
+      if (!m || sheet !== mine) { return; }
+      // From here the view's own chips, which follow each person, lead the sheet's line.
+      mine.live = true;
+      mine.dispose = m.close;
+      // The placeholder keeps the view's room until the view takes its place, so nothing below it moves.
+      m.open(panel.querySelector('.sv-host'), panel.querySelector('.head .sub'));
+    }).catch(function () {
+      if (sheet === mine) { panel.querySelector('.sv-wait').textContent = 'The 3D view couldn\u2019t load. Close and open again in a moment.'; }
+    });
+  }
+
+  // The flat from above, drawn flat while the 3D view starts: the same framing as the view's own "from above" (the same way up,
+  // fitted below the 54px strip its controls float in), so the view lands on it rather than out of nothing.
+  function drawFlatWait(el) {
+    if (!el || !flat) { return; }
+    var w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight), C = 54;
+    var per = Math.max((flat.DEPTH + 0.6) / Math.max(1, h - C), (flat.WIDTH + 0.6) / w);
+    var x0 = flat.WIDTH / 2 - w * per / 2, z0 = flat.DEPTH / 2 - per * C / 2 - h * per / 2;
+    // The view's own colours: the page's night mixed toward white (black in the light theme) in linear light, as three.js does.
+    var dark = !matchMedia('(prefers-color-scheme: light)').matches;
+    var night = rgb(getComputedStyle(document.documentElement).getPropertyValue('--night').trim() || '#150E0D');
+    var mix = function (t) {
+      return 'rgb(' + night.map(function (v) {
+        var c = v / 255, lin = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        lin = lin * (1 - t) + (dark ? t : 0);
+        var out = lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055;
+        return Math.round(Math.max(0, Math.min(1, out)) * 255);
+      }).join(',') + ')';
+    };
+    el.style.background = 'rgb(' + night.join(',') + ')';
+    el.innerHTML = '<svg viewBox="' + [x0, z0, w * per, h * per].map(function (n) { return n.toFixed(4); }).join(' ') + '" aria-hidden="true">' +
+      '<rect fill="' + mix(dark ? 0.04 : 0.035) + '" x="0" y="0" width="' + flat.WIDTH + '" height="' + flat.DEPTH + '"/><g fill="' + mix(dark ? 0.22 : 0.14) + '">' +
+      flat.WALLS.map(function (q) {
+        var len = Math.hypot(q[2] - q[0], q[3] - q[1]), a = Math.atan2(q[3] - q[1], q[2] - q[0]) * 180 / Math.PI;
+        return '<rect class="wall" x="0" y="' + (-q[4] / 2) + '" width="' + len.toFixed(3) + '" height="' + q[4] + '" transform="translate(' + q[0] + ' ' + q[1] + ') rotate(' + a.toFixed(2) + ')"/>';
+      }).join('') + '</g></svg>';
+  }
+
+  // Whether the phone is asked "Where are you?" at random moments; null until the server has said.
+  var whereAsk = null;
+
+  // Not read: the switch would do nothing when tapped, so ask again while the sheet is open.
+  function loadWhereAsk() {
+    var panel = sensorPanel();
+    fetch('/api/where-ask', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('no answer')); })
+      .then(function (r) { paintWhereAsk(r.on); })
+      .catch(function () { setTimeout(function () { if (panel && sensorPanel() === panel) { loadWhereAsk(); } }, 10000); });
+  }
+
+  function paintWhereAsk(on) {
+    whereAsk = on;
+    var panel = sensorPanel();
+    var sw = panel && panel.querySelector('.whereask .sw');
+    if (!sw) { return; }
+    sw.classList.toggle('on', !!on);
+    sw.setAttribute('aria-checked', String(!!on));
+  }
+
+  // The lights rule against the shadow model, per room: how often each was right on your answers. The model is
+  // only ever scored on moments it did not learn from. Answers to the phone's random question are the fair sample.
+  function loadLearning() {
+    var panel = sensorPanel();
+    fetch('/api/occupancy', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('no answer')); })
+      .then(paintLearning)
+      .catch(function () { setTimeout(function () { if (panel && sensorPanel() === panel) { loadLearning(); } }, 10000); });
+  }
+
+  function rightPct(right, of) { return of ? Math.round(100 * right / of) : 0; }
+
+  // One card, a row per room: how often the lights were right, as a big figure and a bar, on the fair sample (the
+  // random asks) when there is one. Everything else (the learning model, all answers) only in the spoken label.
+  function paintLearning(state) {
+    var panel = sensorPanel();
+    var box = panel && panel.querySelector('.learn');
+    if (!box) { return; }
+    // Just after a restart the model has not looked at the answers yet (it does two minutes in): keep the rows'
+    // places and look again, rather than say there are no answers.
+    if (state && state.trainedAt == null) { setTimeout(function () { if (sensorPanel() === panel) { loadLearning(); } }, 20000); return; }
+    var rooms = Object.keys((state && state.rooms) || {}).filter(function (k) { return state.rooms[k].scored > 0; });
+    if (!rooms.length) { box.innerHTML = '<p class="lnone">Not enough answers yet</p>'; return; }
+    var icons = { 'Living room': SOFA, 'Kitchen': POT, 'Bedroom': BED };
+    box.innerHTML = rooms.map(function (k) {
+      var r = state.rooms[k], fair = r.fairScored > 0;
+      var of = fair ? r.fairScored : r.scored;
+      var lights = rightPct(fair ? r.fairRuleRight : r.ruleRight, of);
+      var said = k + ': lights right ' + lights + '% of ' + of + (fair ? ' random asks' : ' answers');
+      return '<div class="lroom" role="img" aria-label="' + esc(said) + '"><div class="ltop">' +
+          '<span class="lname">' + (icons[k] || '') + esc(k) + '</span>' +
+          (r.saidIn < 5 ? '<span class="tag warn">Few “in”</span>' : '') +
+          '<b class="lscore">' + lights + '%</b></div>' +
+        '<div class="lmeter"><i class="rule" style="width:' + lights + '%"></i></div></div>';
+    }).join('');
+  }
+
+  // A tap on the phone's "Where are you?" notification opens the four answers: from a fresh start through the link,
+  // or, with the app already open, through a word from the service worker.
+  var askOnOpen = new URLSearchParams(location.search).get('ask') === 'where';
+  if (askOnOpen) { history.replaceState(null, '', location.pathname); }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', function (e) {
+      if (!e.data || e.data.open !== 'ask') { return; }
+      if (sensorCard) { if (!sensorPanel()) { closeSheet(); openSensorSheet(); } } else { askOnOpen = true; }
+    });
+  }
+
+  // The open sensor sheet, if that is what is showing.
+  function sensorPanel() { return sheet && sheet.target.kind === 'sensor' ? sheet.el : null; }
+
+  // One answer to "Where are you?": the thing one is near in that room, and its name.
+  function pill(area, icon, label, spoken) {
+    return '<button class="say" type="button" data-say="' + area + '" aria-pressed="false" aria-label="' + spoken + '">' +
+      icon + '<span>' + label + '</span></button>';
+  }
+
+  // Where the user says they are: kept with what the sensor saw, so the rule can be tuned later, and the lights
+  // follow their word at once.
+  function say(which) {
+    if (saying || !sensorCard) { return; }
+    saying = which;
+    paintAsk();
+    post('/api/feedback', { room: which }).then(function (r) {
+      saying = null;
+      noted = { said: which, at: r.at, until: Date.now() + NOTED_MS };
+      paintAsk();
+      setTimeout(function () { if (noted && noted.until <= Date.now()) { noted = null; paintAsk(); } }, NOTED_MS + 50);
+    }).catch(function (e) {
+      saying = null;
+      problem(e.message);
+      paintAsk();
+    });
+  }
+
+  // The answer just given stays lit for a moment, with a chip by the heading saying when it was noted.
+  function paintAsk() {
+    var panel = sensorPanel();
+    if (!panel) { return; }
+    var at = noted ? clock(noted.at) : '';
+    panel.querySelector('.noted').innerHTML = noted ? '<span class="tag done">' + CHECK + esc(at ? 'Noted ' + at : 'Noted') + '</span>'
+      : saying ? '<span class="tag">Noting\u2026</span>' : '';
+    panel.querySelectorAll('[data-say]').forEach(function (b) {
+      var area = b.getAttribute('data-say');
+      var on = noted ? noted.said === area : saying === area;
+      b.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function clock(iso) {
+    var d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  // ── Where the sensor stands ──
+
+  // "Today 22:35", "Yesterday 09:12", else "Mon 27 Oct 14:00".
+  function metres(m) { return m.toFixed(m < 10 ? 1 : 0) + ' m'; }
+
+  var placementFailed = false;
+  function loadPlacement() {
+    if (!wholeHouse()) { return; }
+    fetch('/api/sensor/placement', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('placement ' + r.status)); })
+      .then(function (p) {
+        placementFailed = false;
+        placement = p;
+        keepAs('placement', JSON.stringify({ placement: p.placement }));
+        paintPlace();
+        if (!holding) { paintMapSensor(); }
+      })
+      .catch(function () { placementFailed = true; paintPlace(); /* the card keeps what it showed; the next poll will do */ });
+  }
+
+  // "I moved it": have it find its place again from what it sees next. Stop: it hasn't moved, it stays as it is.
+  function recalibrate(stop) {
+    if (recalibrating || !sensorCard) { return; }
+    recalibrating = true;
+    paintPlace();
+    post(stop ? '/api/sensor/recalibrate/stop' : '/api/sensor/recalibrate', {}).then(function (p) {
+      recalibrating = false;
+      placement = p;
+      paintPlace();
+      paintMapSensor();
+    }).catch(function (e) {
+      recalibrating = false;
+      problem(e.message);
+      paintPlace();
+    });
+  }
+
+  function upper(t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : ''; }
+  // What set a move off, in the user's words; the button used to be called Recalibrate.
+  function moveWhy(why) { return why === 'you pressed Recalibrate' ? 'you said you had moved it' : why; }
+
+  // Where the sensor stands now. While it finds its place again: since when, three spots to fill and what to do.
+  // Every past move folds away below, each with its reason.
+  function paintPlace() {
+    var panel = sensorPanel();
+    if (!panel) { return; }
+    var box = panel.querySelector('.place'), p = placement;
+    var row = box.querySelector('.row'), list = box.querySelector('ol'), more = box.querySelector('.more');
+    var recal = box.querySelector('.recal'), learning = box.querySelector('.learning');
+    var busy = !!(p && p.relearn);
+    recal.classList.toggle('busy', recalibrating);
+    recal.classList.toggle('stop', busy);
+    recal.textContent = recalibrating ? (busy ? 'Stopping…' : 'Starting…') : busy ? 'Stop' : 'I moved it';
+    recal.setAttribute('aria-label', busy ? 'Stop: it hasn’t moved, keep it where it is' : 'I moved the sensor: have it find its place again');
+    recal.hidden = !p;
+    learning.hidden = !busy;
+    if (!p) { setHtml(row, state(placementFailed ? 'Couldn’t be fetched just now' : 'Where it stands isn’t known yet')); list.innerHTML = ''; list.hidden = true; more.hidden = true; return; }
+    if (busy) {
+      var need = p.progress ? p.progress.needed : 3, got = p.progress ? Math.min(p.progress.spots, need) : 0;
+      setHtml(row, state('Finding its place', true) + '<span class="count">' + CLOCK + esc('since ' + clock(p.relearn.from)) + '</span>');
+      var dots = learning.querySelector('.spots');
+      if (dots.children.length !== need) { dots.innerHTML = new Array(need + 1).join('<i></i>'); }
+      Array.prototype.forEach.call(dots.children, function (d, i) { d.classList.toggle('got', i < got); });
+      learning.querySelector('.how').textContent = 'Stand still at ' + need + ' usual spots';
+    } else {
+      // With no date for the placement there is nothing to say how long it has stood there.
+      setHtml(row, state('In place') + (p.since ? '<span class="count">' + CLOCK + esc('since ' + dayName(p.since)) + '</span>' : ''));
+    }
+    var moves = p.recalibrations || [];
+    // Folded away until asked for: the card is about now.
+    var shown = placeAll ? moves : [];
+    list.hidden = !shown.length;
+    list.innerHTML = shown.map(function (m) {
+      var moved = Math.hypot(m.to.x - m.from.x, m.to.z - m.from.z);
+      var turned = Math.abs(((m.to.facing - m.from.facing + 540) % 360) - 180);
+      var up = Math.abs(m.to.height - m.from.height) >= 0.05;
+      var facts = (moved >= 0.05 ? tag(metres(moved) + ' moved') : '') + (Math.round(turned) >= 1 ? tag(Math.round(turned) + '° turned') : '') +
+        (up ? tag(metres(m.to.height) + ' high') : '');
+      return '<li><span class="date">' + esc(upper(dayName(m.at))) + '</span><p>' + esc(upper(moveWhy(m.why))) + '</p>' +
+        (facts ? '<div class="row">' + facts + '</div>' : '') + '</li>';
+    }).join('');
+    more.hidden = !moves.length;
+    more.setAttribute('aria-expanded', String(placeAll));
+    more.innerHTML = (placeAll ? 'Hide past moves' : 'Past moves (' + moves.length + ')') + CHEVRON;
+  }
+
+  // A date on its own: "today", "yesterday" or "29 Oct".
+  function dayName(ms) {
+    var d = new Date(ms), now = new Date(), yd = new Date(now); yd.setDate(now.getDate() - 1);
+    if (d.toDateString() === now.toDateString()) { return 'today'; }
+    if (d.toDateString() === yd.toDateString()) { return 'yesterday'; }
+    return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  }
+
+  // ── The lights rule: the living room and the kitchen follow the sensor ──
+
+  function takeReflex(next) {
+    reflex = next;
+    if (followSwitch && settled(followSwitch)) { followSwitch = null; }
+    render();
+  }
+
+  // Whether the rooms now say what the pending switch asked for.
+  function settled(sw) {
+    var rooms = sw.room === ALL_ROOMS ? Object.keys(REFLEX_ROOMS) : [sw.room];
+    return rooms.every(function (room) { return reflex[REFLEX_ROOMS[room]] === sw.on; });
+  }
+
+  function anyFollowing() {
+    return Object.keys(REFLEX_ROOMS).some(function (room) { return !!reflex[REFLEX_ROOMS[room]]; });
+  }
+
+  // One room, or every room at once: the all switch is on while any room follows, like the house's
+  // "All off" button, so a tap turns every room off, or every room on when none follows.
+  function switchFollow(room) {
+    if (!reflex || followSwitch || (room !== ALL_ROOMS && !REFLEX_ROOMS[room])) { return; }
+    var on = room === ALL_ROOMS ? !anyFollowing() : !reflex[REFLEX_ROOMS[room]];
+    followSwitch = { room: room, on: on, until: Date.now() + FOLLOW_MS };
+    post('/api/reflex', { room: room, follow: on }).catch(function (e) {
+      followSwitch = null;
+      problem(e.message);
+      render();
+    });
+    render();
+    setTimeout(function () { if (followSwitch && followSwitch.until <= Date.now()) { followSwitch = null; render(); } }, FOLLOW_MS + 50);
+  }
+
+  function following(room) {
+    if (!reflex || !REFLEX_ROOMS[room]) { return false; }
+    return followSwitch && (followSwitch.room === room || followSwitch.room === ALL_ROOMS) ? followSwitch.on : reflex[REFLEX_ROOMS[room]];
+  }
+
+  function paintFollowAll() {
+    if (homeCard) { paintFollowBox(homeCard.querySelector('.follow')); }
+    var inSheet = sheet && sheet.el.querySelector('.reflex.all .follow');
+    if (inSheet) { paintFollowBox(inSheet); }
+  }
+
+  function paintFollowBox(box) {
+    if (!box) { return; }
+    // A guest is never told about the sensor itself, only whether the rooms follow it.
+    box.hidden = !reflex || (wholeHouse() && !sensor);
+    // In the sheet its heading goes with it.
+    if (box.parentNode.classList.contains('reflex')) { box.parentNode.hidden = box.hidden; }
+    if (box.hidden) { return; }
+    var living = following('Living room'), kitchen = following('Kitchen');
+    var on = living || kitchen;
+    var sw = box.querySelector('.sw');
+    sw.classList.toggle('on', on);
+    sw.setAttribute('aria-checked', String(on));
+    // How long a room stays lit after the last person leaves it: only while a room follows the sensor.
+    var set = box.querySelector('.set');
+    var paused = sensorAway() ? tag('Sensor off') : '';
+    if (!set) { box.querySelector('small').innerHTML = paused || (living === kitchen ? '' : tag((living ? 'Living room' : 'Kitchen') + ' only')); return; }
+    set.hidden = !on;
+    paintSetter(set, OFF_CHOICES, reflex.offAfter, secondsShort, function (v) { return 'Off ' + secondsLong(v) + ' after you leave'; });
+    // The switch says all or none; a chip appears only when one room follows and the other doesn't.
+    box.querySelector('small').innerHTML = paused || (living === kitchen ? '' : tag((living ? 'Living room' : 'Kitchen') + ' only'));
+  }
+
+  // Each room's own switch, in its sheet; a guest gets it too.
+  function followHtml(room) {
+    return '<div class="reflex" data-room="' + esc(room) + '" hidden><h3>Sensor</h3><div class="follow"><div class="names"><span class="bname">Follow the sensor</span>' +
+      '<small></small></div><button class="sw" type="button" role="switch" data-follow="' + esc(room) + '" aria-label="Follow the sensor"></button></div></div>';
+  }
+
+  // The phone is told when a light or the speaker has been on this long with nobody seen.
+  function leftOnHtml() {
+    return '<div class="lefton"><h3>Reminders</h3><div class="follow"><div class="names"><span class="bname">Left on with nobody home</span></div>' +
+      setterHtml('lefton', BELL, 'How long something is on with nobody seen before the phone is told') + '</div></div>';
+  }
+
+  // ── What changed the lights, and why ──
+  // The question automated lights raise ("what switched it on?"): the server keeps every change with what made it,
+  // and a room's sheet shows its last day, newest first. Read only; owner only, as the history needs view.
+
+  var LOG_ICONS = { sensor: PERSON, page: PHONE, daylight: SUN, outside: SWITCH, light: PLUG };
+
+  function loadLog() {
+    if (document.hidden || !wholeHouse()) { return; }
+    fetch('/api/lights/history', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; })
+      .then(function (list) {
+        if (Array.isArray(list)) { lightLog = list; paintLog(); paintFeed(); return; }
+        // Not reached this time: an open sheet says so rather than looking forever; the next change asks again.
+        var wait = sheet && sheet.el.querySelector('.why-now.wait small');
+        if (wait) { wait.textContent = 'Couldn’t be fetched just now'; }
+      });
+  }
+
+  // A change is written down a moment after the bulbs report it, so an open history asks again shortly after.
+  function logLater() {
+    if (!(sheet && sheet.el.querySelector('.log')) && !feedShown()) { return; }
+    clearTimeout(logSoon);
+    logSoon = setTimeout(loadLog, 2500);
+  }
+
+  // The changes that touched these lights: aimed at the room or the whole home, or reported by one of its bulbs.
+  function logFor(t) {
+    var mine = {};
+    t.members.forEach(function (n) { mine[n] = true; });
+    return (lightLog || []).filter(function (e) {
+      if (t.kind === 'all' || e.kind === 'all' || e.target === t.name || (e.target && mine[e.target])) { return true; }
+      return (e.lights || []).some(function (n) { return mine[n]; });
+    });
+  }
+
+  // What the lights became: "Off", "On, 10%", "Relax, 57%".
+  function logResult(e) {
+    var b = e.brightness != null ? pct(e.brightness) : '';
+    var named = e.scene && scene(e.scene) ? scene(e.scene).name : '';
+    // A bulb the hub stops hearing has almost always been cut at the wall switch, as the cards say too; a lone lit one
+    // may only have lost the hub's signal.
+    if (lostLog(e)) { return e.detail === 'answering again' ? 'Back in reach' : 'Out of reach'; }
+    if (e.source === 'light') { return e.detail === 'answering again' ? 'Switched on' : 'Switched off'; }
+    if (e.on === false) { return 'Off'; }
+    if (named) { return named + (b ? ', ' + b : ''); }
+    if (e.on === true) { return 'On' + (b ? ', ' + b : ''); }
+    if (b) { return 'Brightness ' + b; }
+    if (e.warmth != null) { return 'Warmth ' + kelvin(e.warmth); }
+    if (e.colour) { return 'Colour'; }
+    return 'Changed';
+  }
+
+  // Why, in words: the rule's own reason, or who and where from.
+  function logCause(e, t) {
+    var bulbs = (e.lights || []).filter(function (n) { return t.kind === 'all' || t.members.indexOf(n) >= 0; });
+    // Bulbs are named only when some of a room's changed, not all: on the Whole home sheet the room is already said
+    // beside the line, and "Light 1, Light 2, Light 3, Light 4, Light 5" only repeats it at length.
+    var part = t.kind !== 'all' ? bulbs.length < t.members.length : house.rooms.some(function (r) {
+      var mine = r.lights.filter(function (n) { return bulbs.indexOf(n) >= 0; }).length;
+      return mine > 0 && mine < r.lights.length;
+    }) || bulbs.some(function (n) { return !bulbRoom(n); });
+    var named = bulbs.length && part ? bulbs.map(function (n) { return shortName(n, bulbRoom(n)); }).join(', ') : '';
+    if (e.source === 'sensor') { return upper(e.detail) || 'The sensor'; }
+    if (e.source === 'daylight') { return upper(e.detail) || 'The daylight plan'; }
+    if (e.source === 'page') { return 'From ' + (e.user ? e.user + '’s ' : 'the ') + (e.detail || 'page'); }
+    if (e.source === 'outside') { return 'A switch or remote at home' + (named ? ': ' + named : ''); }
+    if (lostLog(e)) { return e.detail === 'answering again' ? 'The hub hears it again' : 'Lost the hub’s signal'; }
+    if (e.source === 'light') { return 'At the wall' + (named ? ': ' + named : ''); }
+    return upper(e.detail);
+  }
+
+  // Bulbs that went quiet, or came back, without being switched at the wall. A wall switch cuts a whole room, so some
+  // bulbs of a room going quiet while the rest still answer only lost the hub's signal
+  // (one slow bulb must not read "Switched off, at the wall" while its room stays lit). A bulb alone in its room going quiet
+  // while lit can't be told from one that lost the signal either, as the cards judge it.
+  function lostLog(e) {
+    if (e.source !== 'light' || !(e.lights || []).length) { return false; }
+    var part = house.rooms.some(function (r) {
+      var mine = r.lights.filter(function (n) { return e.lights.indexOf(n) >= 0; }).length;
+      return mine > 0 && mine < r.lights.length;
+    });
+    if (part) { return true; }
+    if (e.detail !== 'answering again' && e.on !== true) { return false; }
+    return e.lights.every(function (n) {
+      var r = house.rooms.filter(function (r) { return r.lights.indexOf(n) >= 0; })[0];
+      return !r || r.lights.length === 1;
+    });
+  }
+
+  // Which room a change was for, said only on the Whole home sheet.
+  function logWho(e, t) {
+    if (t.kind !== 'all') { return ''; }
+    var room = e.kind === 'all' ? 'Every room' : e.target ? (bulbRoom(e.target) || e.target) : lightsRooms(e);
+    return room ? '<span class="who">' + esc(room) + '</span>' : '';
+  }
+
+  function bulbRoom(n) {
+    var r = house.rooms.filter(function (r) { return r.lights.indexOf(n) >= 0; })[0];
+    return r ? r.name : null;
+  }
+
+  function lightsRooms(e) {
+    return house.rooms.filter(function (r) { return (e.lights || []).some(function (n) { return r.lights.indexOf(n) >= 0; }); })
+      .map(function (r) { return r.name; }).join(', ');
+  }
+
+  // Bulbs report one by one: the same thing happening to several bulbs of a room within a minute or so is one line.
+  function mergeLog(list) {
+    var out = [];
+    list.forEach(function (e) {
+      var p = out[out.length - 1];
+      if (p && e.lights && p.lights && p.source === e.source && p.detail === e.detail && p.on === e.on &&
+          p.brightness === e.brightness && p.at - e.at < 90000 && lightsRooms(p) === lightsRooms(e)) {
+        p.lights = p.lights.concat(e.lights.filter(function (n) { return p.lights.indexOf(n) < 0; }));
+        return;
+      }
+      out.push(e.lights ? Object.assign({}, e, { lights: e.lights.slice() }) : e);
+    });
+    out.forEach(function (e) { if (e.lights) { e.lights.sort(); } });
+    return out;
+  }
+
+  function logIcon(e) { return '<i class="ic ' + esc(e.source) + '">' + (LOG_ICONS[e.source] || CLOCK) + '</i>'; }
+
+  function logRow(e, t) {
+    return '<li class="ev' + (e.on === false || (e.source === 'light' && e.detail !== 'answering again' && !lostLog(e)) ? ' off' : '') + '">' +
+      '<span class="t">' + esc(clock(e.at)) + '</span>' + logIcon(e) +
+      '<div class="what"><p class="res">' + logWho(e, t) + '<b>' + esc(logResult(e)) + '</b></p>' +
+      '<p class="why">' + esc(logCause(e, t)) + '</p></div></li>';
+  }
+
+  function paintLog() {
+    var box = sheet && sheet.el.querySelector('.log');
+    if (!box || !lightLog) { return; }
+    var t = sheet.target, list = mergeLog(logFor(t));
+    box.hidden = false;
+    var shown = logAll ? list : list.slice(0, LOG_SHOWN);
+    var last = new Date().toDateString(), html = '';
+    shown.forEach(function (e) {
+      var day = new Date(e.at).toDateString();
+      if (day !== last) { html += '<li class="day">' + esc(upper(dayName(e.at))) + '</li>'; last = day; }
+      html += logRow(e, t);
+    });
+    setHtml(box.querySelector('ol'), html || '<li class="none">Nothing changed in the last day</li>');
+    // A phone set to a 12-hour clock writes "03:25 AM": the time column widens for it rather than wrapping.
+    box.querySelector('ol').classList.toggle('h12', /[a-z]/i.test(clock(Date.now())));
+    var more = box.querySelector('.more');
+    more.hidden = list.length <= LOG_SHOWN;
+    more.setAttribute('aria-expanded', String(logAll));
+    more.innerHTML = (logAll ? 'Show fewer' : 'Show all ' + list.length) + CHEVRON;
+    // The newest change, under the brightness bar: the answer to "why is it like this?" without scrolling.
+    var now = sheet.el.querySelector('.why-now');
+    if (!now) { return; }
+    var e = list[0];
+    now.classList.remove('wait');
+    if (!e) {
+      setHtml(now.querySelector('.what'), '<span class="res"><b>No changes</b></span><small>Nothing changed in the last day</small>');
+      now.querySelector('.ic').outerHTML = '<i class="ic">' + CLOCK + '</i>';
+      now.setAttribute('aria-label', 'Nothing changed in the last day');
+      return;
+    }
+    setHtml(now.querySelector('.what'), '<span class="res">' + logWho(e, t) + '<b>' + esc(logResult(e)) + '</b><span class="t">' +
+      esc(clock(e.at)) + '</span></span><small>' + esc(logCause(e, t)) + '</small>');
+    now.querySelector('.ic').outerHTML = logIcon(e);
+    now.setAttribute('aria-label', 'Last change: ' + logResult(e) + ' at ' + clock(e.at) + ', ' + logCause(e, t) + '. Show the history');
+  }
+
+  // The whole home's day on a big screen: every change, newest first, under the rooms.
+  function paintFeed() {
+    if (!feedEl || !lightLog || !house) { return; }
+    var t = home(), list = mergeLog(logFor(t));
+    var last = new Date().toDateString(), html = '';
+    list.forEach(function (e) {
+      var day = new Date(e.at).toDateString();
+      if (day !== last) { html += '<li class="day">' + esc(upper(dayName(e.at))) + '</li>'; last = day; }
+      html += logRow(e, t);
+    });
+    var ol = feedEl.querySelector('ol');
+    setHtml(ol, html || '<li class="none">Nothing changed in the last day</li>');
+    ol.classList.toggle('h12', /[a-z]/i.test(clock(Date.now())));
+  }
+
+  function logHtml() {
+    return '<div class="log" hidden><button class="log-head" type="button" aria-expanded="false" aria-controls="log-body">' +
+      '<h3>History</h3>' + CHEVRON + '</button><div class="log-slot" id="log-body"><div class="log-inner">' +
+      '<ol></ol><button class="more" type="button" hidden></button></div></div></div>';
+  }
+
+  function whyNowHtml() {
+    // In place from the start (faint until the history arrives), so nothing below it moves when it fills in.
+    return '<button class="why-now wait" type="button" aria-label="The last change"><i class="ic"></i><span class="what">' +
+      '<span class="res"><b>Last change</b></span><small>Looking it up…</small></span>' + CHEVRON + '</button>';
+  }
+
+  // The sheet's history: the newest change takes you to the list; the list unfolds to the whole day.
+  function wireLog(panel) {
+    var box = panel.querySelector('.log');
+    if (!box) { return; }
+    logAll = false;
+    logOpen = false;
+    box.querySelector('.more').addEventListener('click', function () { logAll = !logAll; paintLog(); });
+    box.querySelector('.log-head').addEventListener('click', function () { foldLog(box, !logOpen); });
+    foldLog(box, false);
+    var now = panel.querySelector('.why-now');
+    if (now) {
+      now.addEventListener('click', function () {
+        foldLog(box, true);
+        var body = panel.querySelector('.panel-body');
+        var top = body.scrollTop + box.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+        body.scrollTo({ top: top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      });
+    }
+    paintLog();
+    loadLog();
+  }
+
+  function foldLog(box, open) {
+    logOpen = open;
+    box.classList.toggle('open', open);
+    box.querySelector('.log-head').setAttribute('aria-expanded', String(open));
+    box.querySelector('.log-slot').inert = !open;
+  }
+
+  function paintFollow(el) {
+    var box = el.querySelector('.reflex');
+    if (!box) { return; }
+    box.hidden = !reflex;
+    if (!reflex) { return; }
+    var room = box.getAttribute('data-room');
+    var on = following(room);
+    var sw = box.querySelector('.sw');
+    sw.classList.toggle('on', on);
+    sw.setAttribute('aria-checked', String(on));
+    // Each room is read on its own: where the sensor puts someone on the floor plan decides which room they are in.
+    var mine = (reflex.rooms || {})[room] || {};
+    var why = sensorAway() ? 'Sensor off' : !on ? '' : mine.keptOn === 'still' ? 'Kept on: someone still' : mine.keptOn === 'full' ? 'Kept on: too many to tell' : '';
+    box.querySelector('small').innerHTML = why ? tag(why) : '';
+  }
+
+  // The Speaker tile: the whole tile is its switch.
+  function speakerCardHtml() {
+    return '<button class="gauge spk" type="button" aria-label="Speaker on or off">' +
+      '<span class="gname">' + SPEAKER + 'Speaker<i class="dot">' + POWER + '</i></span><span class="gval"><b>\u2013</b></span>' +
+      '<span class="sub"></span></button>';
+  }
+
+  function switchSpeaker() {
+    if (!speaker || !speaker.available || speakerSwitch) { return; }
+    var on = !speaker.on;
+    speakerSwitch = { on: on, until: Date.now() + SWITCH_MS };
+    post('/api/speaker', { power: on ? 'on' : 'off' }).catch(function (e) {
+      speakerSwitch = null;
+      problem(e.message);
+      paintSpeaker();
+    });
+    paintSpeaker();
+    setTimeout(function () { if (speakerSwitch && speakerSwitch.until <= Date.now()) { speakerSwitch = null; paintSpeaker(); } }, SWITCH_MS + 50);
+  }
+
+  // The speaker as it looks from the front: a blue, round-cornered
+  // cylinder 2.6 times as tall as it is wide, shaded darker at its sides, covered in fabric mesh, a thin rubber rim at
+  // each end, and the aqua + (from a tenth to a third of the way down, its arm a fifth down and three fifths wide) with the
+  // \u2212 standing upright below it to 60%. Seen from the front there is no top ellipse: drawn with one, and slimmer, it reads as a battery.
+  // Sound either side in that aqua while it plays. Each drawing has its own ids for its shading and mesh.
+  var boomArts = 0;
+  function speakerArt() {
+    var n = ++boomArts, g = 'boom-g' + n, m = 'boom-m' + n, c = 'boom-c' + n;
+    return '<svg class="sart" viewBox="0 0 190 330" aria-hidden="true"><defs>' +
+      '<linearGradient id="' + g + '" x1="0" x2="1" y1="0" y2="0"><stop offset="0" class="s-g-edge"/>' +
+      '<stop offset=".3" class="s-g-lit"/><stop offset=".7" class="s-g-mid"/><stop offset="1" class="s-g-edge"/></linearGradient>' +
+      '<pattern id="' + m + '" width="5" height="5" patternUnits="userSpaceOnUse"><circle class="s-mesh" cx="2.5" cy="2.5" r=".8"/></pattern>' +
+      '<clipPath id="' + c + '"><rect x="45" y="35" width="100" height="261" rx="9"/></clipPath></defs>' +
+      '<rect class="s-body" x="45" y="35" width="100" height="261" rx="9" fill="url(#' + g + ')"/>' +
+      '<rect x="45" y="35" width="100" height="261" fill="url(#' + m + ')" clip-path="url(#' + c + ')"/>' +
+      '<path class="s-rim" clip-path="url(#' + c + ')" d="M45 46h100M45 285h100"/>' +
+      '<rect x="45" y="35" width="100" height="261" rx="9"/>' +
+      '<path class="s-keys" d="M95 61v63M65 90h60M95 134v58"/>' +
+      '<path class="s-wave" d="M34 143a28 28 0 0 0 0 44M156 143a28 28 0 0 1 0 44M22 130a46 46 0 0 0 0 70M168 130a46 46 0 0 1 0 70"/></svg>';
+  }
+
+  // The phone's speaker card: its charge top right, the drawing, then its name and how it is. The whole card is the switch.
+  function speakerDevHtml() {
+    return '<button class="spk" type="button" aria-label="Speaker on or off">' +
+      '<span class="dtop"></span><span class="sdraw"><span class="sfig">' + speakerArt() + '</span></span>' +
+      '<span class="minfo"><span class="mname"></span><span class="mnow"></span></span></button>';
+  }
+
+  function paintSpeaker() {
+    if (!speakerCard || !speaker) { return; }
+    var el = speakerCard;
+    var reach = speaker.available;
+    var on = reach && (speakerSwitch ? speakerSwitch.on : speaker.on);
+    var word = !reach ? 'Away' : speakerSwitch ? (speakerSwitch.on ? 'Turning on' : 'Turning off') : speaker.on ? 'On' : 'Off';
+    var sub = !reach ? tag('Can\u2019t reach it', true)
+      : speaker.error ? tag(speaker.error, true)
+      : speaker.on && !speakerSwitch && speaker.battery != null ? battery(speaker.battery) : '';
+    if (el.classList.contains('dev')) {
+      // Away is said once, calmly, by the greyed drawing and its chip; a fault it reports itself is a warning.
+      el.querySelector('.mname').textContent = speaker.name || 'Speaker';
+      setHtml(el.querySelector('.dtop'), reach && !speaker.error ? sub : '');
+      setHtml(el.querySelector('.mnow'), state(word, on) + (reach && speaker.error ? tag(speaker.error, true) : ''));
+      el.querySelector('.sfig').classList.toggle('is-off', !on);
+    } else {
+      el.querySelector('.gval b').textContent = word;
+      setHtml(el.querySelector('.sub'), sub);
+    }
+    el.style.setProperty('--c', on ? SPEAKER_TINT : 'var(--soft)');
+    el.style.setProperty('--glow', on ? '0.45' : '0');
+    var theme = on ? pools(spread([SPEAKER_TINT]), 55) : 'none';
+    if (el.themeKey !== theme) { el.themeKey = theme; el.style.setProperty('--theme', theme); }
+    el.classList.toggle('lit', on);
+    el.classList.toggle('away', !reach);
+    el.classList.toggle('busy', !!speakerSwitch);
+    var power = el.querySelector('.spk');
+    power.classList.toggle('on', on);
+    power.setAttribute('aria-pressed', String(on));
+  }
+
+  // The speaker's charge as a small battery that empties, red once it is low.
+  function battery(pct) {
+    var low = pct <= 15;
+    return '<span class="tag batt' + (low ? ' low' : '') + '" title="Speaker battery ' + pct + '%">' +
+      '<svg viewBox="0 0 22 12" aria-hidden="true"><rect class="case" x=".75" y=".75" width="18" height="10.5" rx="2.5"/>' +
+      '<rect class="cap" x="20" y="4" width="1.6" height="4" rx=".8"/>' +
+      '<rect class="charge" x="2.5" y="2.5" width="' + (14.5 * Math.max(0.08, Math.min(1, pct / 100))).toFixed(2) + '" height="7" rx="1.2"/></svg>' +
+      pct + '%</span>';
+  }
+
+  // ── Drawing ──
+
+  function targets() {
+    var list = house.rooms.map(function (r) { return { kind: 'room', name: r.name, members: r.lights }; });
+    var inRoom = {};
+    house.rooms.forEach(function (r) { r.lights.forEach(function (n) { inRoom[n] = true; }); });
+    house.lights.forEach(function (l) {
+      if (!inRoom[l.name]) { list.push({ kind: 'light', name: l.name, members: [l.name] }); }
+    });
+    return list.filter(function (t) { return t.members.length; });
+  }
+
+  // A card's status is one line of text, then a small chip for each extra fact (the scene, the sensor,
+  // a warning). Chips sit apart by spacing, so no separator character is ever needed between them.
+  function tag(text, warn) { return '<span class="tag' + (warn ? ' warn' : '') + '">' + esc(text) + '</span>'; }
+  // A card's state leads its line as a chip of its own, so every fact on the line is the same kind of thing:
+  // a dot in the card's colour while something is on, an empty ring while it is off.
+  // Writes a status line only when it says something new: every update from home used to rebuild each card's line
+  // even when nothing in it had changed.
+  function setHtml(el, html) {
+    if (el.__html === html) { return; }
+    el.__html = html;
+    el.innerHTML = html;
+  }
+
+  function state(text, on) { return '<span class="tag state' + (on ? ' on' : '') + '">' + esc(text) + '</span>'; }
+  // "Auto": the room's lights follow the sensor, so the chip shows a person.
+  var AUTO = '<span class="tag" title="Follows the sensor" aria-label="Follows the sensor">' +
+    '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="3.2" r="2"/><path d="M2 11.2c0-2.6 1.8-4.3 4-4.3s4 1.7 4 4.3z"/></svg>Auto</span>';
+
+  // While nobody is seen in an auto room its lights count down to off: the chip says when, so the lights going out is
+  // never a surprise, and walking back in (which stops the count) is the way to keep them on. Only the time is shown;
+  // the server's own wait decides.
+  var TIMER = '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6.6" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4"/>' +
+    '<path d="M6 4.2v2.6l1.6 1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+  var offTicker = 0;
+  function offIn(room) {
+    var mine = reflex && reflex.rooms && reflex.rooms[room];
+    var at = mine && !mine.present && !mine.keptOn && mine.offAt ? Date.parse(mine.offAt) : NaN;
+    var left = Math.ceil((at - Date.now()) / 1000);
+    if (!(left > 0)) { return ''; }
+    if (!offTicker) {
+      // Ticks only while a count is showing; each tick repaints just the cards' status lines.
+      offTicker = setInterval(function () {
+        if (!document.querySelector('.tag.off-in')) { clearInterval(offTicker); offTicker = 0; return; }
+        if (!document.hidden) { render(); }
+      }, 1000);
+    }
+    var text = left >= 60 ? Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2) : left + ' s';
+    return '<span class="tag off-in" role="timer" aria-label="Lights off in ' + esc(text) + '">' + TIMER + 'Off in ' + esc(text) + '</span>';
+  }
+
+  function sliderHtml(cls, label, icon, spoken) {
+    return '<div class="slider ' + cls + '" role="slider" tabindex="0" aria-label="' + esc(spoken || label) + '">' +
+      '<div class="fill"></div><div class="label"><span>' + (cls === 'mini' ? '' : (icon || '') + esc(label)) + '</span><span class="val"></span></div></div>';
+  }
+
+  // The favourites on every card, always the same ones in the same places.
+  function quick() {
+    return FAVOURITES.map(scene).filter(Boolean);
+  }
+
+  function stripHtml() {
+    return '<div class="strip">' + quick().map(function (s) { return tileHtml(s, true); }).join('') +
+        '<button class="tile all" type="button" data-open aria-label="All scenes"><span class="tile-art">' + GRID + '</span></button>' +
+      '</div>';
+  }
+
+  // Every light in the house at once: its name, the scenes (All off floats at the bottom) and the one switch for the sensor.
+  // Only the list of cards has it (a guest's page).
+  function homeHtml(t) {
+    return '<div class="head"><button class="names" type="button" data-open aria-label="' + esc(t.name) + ': every setting">' +
+        '<h2>' + esc(t.name) + CHEVRON + '</h2><p class="sub"></p></button></div>' + stripHtml() + followAllHtml();
+  }
+
+  // One switch for every room that can follow the sensor, with how long the lights wait: on the Whole home card where
+  // there is one, else in the whole home's sheet.
+  function followAllHtml() {
+    // A guest gets the switch too; how long the lights wait stays the owner's.
+    return '<div class="follow" hidden><div class="names"><span class="bname">Lights follow the sensor</span><small></small></div>' +
+      (!wholeHouse() ? '' : setterHtml('off', CLOCK, 'How long the lights wait after the last person leaves')) +
+      '<button class="sw" type="button" role="switch" data-follow="' + ALL_ROOMS + '" aria-label="Every room follows the sensor, or none"></button></div>';
+  }
+
+  function cardHtml(t) {
+    return '<div class="head"><button class="names" type="button" data-open aria-label="' + esc(t.name) + ': every setting">' +
+        '<h2>' + esc(t.name) + CHEVRON + '</h2><p class="sub"></p></button>' +
+      '<button class="power" type="button" aria-label="' + esc(t.name) + ' on or off">' + POWER + '</button></div>' +
+      // The brightness bar sits in a slot that opens while the room is lit and closes when it is off.
+      '<div class="bri-slot"><div class="bri-inner">' + sliderHtml('bri', 'Brightness', SUN, t.name + ' brightness') + '</div></div>' +
+      stripHtml();
+  }
+
+  // The faint cards the page starts with, shown again whenever home is still being reached and there are no rooms yet.
+  var ghosts = $('rooms').innerHTML;
+
+  // One room's card, or the whole home's, made and wired but not yet put anywhere.
+  function makeCard(t) {
+    var el = document.createElement('section');
+    el.className = t.kind === 'all' ? 'card home' : 'card';
+    el.innerHTML = t.kind === 'all' ? homeHtml(t) : cardHtml(t);
+    wire(el, t);
+    el.querySelectorAll('[data-open]').forEach(function (b) {
+      b.addEventListener('click', function () { openSheet(t); });
+    });
+    if (t.kind === 'all') {
+      homeCard = el;
+      el.querySelector('.follow .sw').addEventListener('click', function () { switchFollow(ALL_ROOMS); });
+    }
+    if (t.kind === 'all' && wholeHouse()) {
+      wireSetter(el.querySelector('.follow .set'), function (v) { return post('/api/reflex', { offAfter: v }); });
+    }
+    return { el: el, target: t };
+  }
+
+  // The sensor's 3D view (three.js) is downloaded while the phone is idle, so opening it later needs no network. It
+  // is only read and run when opened (after the sheet's slide): running three.js here cost every start a long
+  // stall right after the opening, for a view opened now and then. The three.js address is sensor-view.js's.
+  function warmSensorView() {
+    if (window.__svWarm) { return; }
+    window.__svWarm = true;
+    (window.requestIdleCallback || function (f) { return setTimeout(f, 1500); })(function () {
+      ['/sensor-view.js?v=' + version(), '/vendor/three-0.170.0.module.min.js'].forEach(function (url) {
+        fetch(url, { credentials: 'same-origin', priority: 'low' }).catch(function () { /* it loads when opened */ });
+      });
+    });
+  }
+
+  function build(list) {
+    var host = $('rooms');
+    host.innerHTML = '';
+    homeCard = null;
+    planEl = null;
+    pagerEl = null;
+    washCard = null;
+    speakerCard = null;
+    sensorCard = null;
+    energyCard = null;
+    laundryCards = {};
+    feedEl = sideEl = roomsEl = null;
+    // Cards appear as they are; only changes after that animate (the slot opening, the card resizing).
+    host.classList.remove('settled');
+    requestAnimationFrame(function () { requestAnimationFrame(function () { host.classList.add('settled'); }); });
+    upright = paged();
+    setPaged(upright);
+    if (upright) { buildPaged(host, list); return; }
+    // Two columns on a wide screen (app.css): the home at a glance on one side (the plan and the small tiles), the rooms
+    // on the other. On a guest's phone the columns melt into one list.
+    var side = wholeHouse() ? document.createElement('div') : null;
+    var rooms = document.createElement('div');
+    rooms.className = 'col main';
+    if (side) { side.className = 'col side'; host.appendChild(side); }
+    host.appendChild(rooms);
+    if (sensor && wholeHouse()) {
+      planEl = document.createElement('section');
+      planEl.className = 'card plan';
+      planEl.setAttribute('aria-label', 'Home now');
+      planEl.innerHTML = planHtml();
+      planEl.querySelector('.plan-sensor').addEventListener('click', openSensorSheet);
+      side.appendChild(planEl);
+      warmSensorView();
+    }
+    cards = list.map(function (t) {
+      var card = makeCard(t);
+      rooms.appendChild(card.el);
+      return card;
+    });
+    // The house's other things as tiles, two to a row: the speaker and the energy, then the sensor's light and air.
+    var tiles = wholeHouse() ? document.createElement('div') : null;
+    if (tiles) { tiles.className = 'minis'; side.appendChild(tiles); }
+    if (tiles && speaker) {
+      speakerCard = document.createElement('section');
+      speakerCard.className = 'card mini speaker';
+      speakerCard.innerHTML = speakerCardHtml();
+      speakerCard.querySelector('.spk').addEventListener('click', switchSpeaker);
+      tiles.appendChild(speakerCard);
+      paintSpeaker();
+    }
+    if (tiles) {
+      energyCard = document.createElement('section');
+      energyCard.className = 'card mini energy';
+      energyCard.innerHTML = energyCardHtml();
+      energyCard.querySelector('[data-open]').addEventListener('click', openEnergy);
+      tiles.appendChild(energyCard);
+      paintEnergyCard();
+    }
+    if (tiles && sensor) {
+      sensorCard = document.createElement('div');
+      sensorCard.className = 'air-pair';
+      sensorCard.innerHTML = sensorCardHtml();
+      sensorCard.querySelectorAll('[data-air]').forEach(function (b) {
+        b.addEventListener('click', function () { openAir(b.getAttribute('data-air')); });
+      });
+      tiles.appendChild(sensorCard);
+      paintMap();
+      paintAirCard();
+      if (askOnOpen) { askOnOpen = false; if (!sensorPanel()) { closeSheet(); openSensorSheet(); } }
+    }
+    if (tiles && laundry) {
+      laundry.forEach(function (m) {
+        var el = document.createElement('section');
+        el.className = 'card mini laundry';
+        el.innerHTML = laundryCardHtml(m.id);
+        el.querySelector('[data-open]').addEventListener('click', function () { openMachine(m.id); });
+        tiles.appendChild(el);
+        laundryCards[m.id] = el;
+      });
+      paintLaundry();
+    }
+    paintFollowAll();
+    // The Whole home card sits at the very bottom, under everything else.
+    if (homeCard) { rooms.appendChild(homeCard); }
+    // The history card fills what the screen has left on a big one (hidden on smaller ones, app.css).
+    sideEl = side;
+    roomsEl = rooms;
+    if (wholeHouse()) {
+      feedEl = document.createElement('section');
+      feedEl.className = 'card feed';
+      feedEl.setAttribute('aria-label', 'History');
+      feedEl.innerHTML = '<h3>History</h3><div class="log"><ol></ol></div>';
+      placeFeed();
+      rooms.style.setProperty('--room-rows', String(Math.ceil(list.length / 2)));
+      if (lightLog) { paintFeed(); }
+      if (feedShown() && !lightLog) { loadLog(); }
+    }
+    if (keptScroll) { $('page').scrollTop = keptScroll; }
+  }
+
+  // The two-screen phone page: the plan's screen and the things' screen, side by side in a pager that scrolls by itself (the
+  // browser's own snap scroll, no dragging by script). The rooms' cards are still made, since render(), the plan and
+  // the sheets all work from them, but they are not put on the page: each room's icon on the plan stands for its
+  // card, and its sheet holds everything the card did.
+  function buildPaged(host, list) {
+    var pager = document.createElement('div');
+    pager.className = 'pager';
+    var first = document.createElement('section'), second = document.createElement('section');
+    first.className = 'pscreen plan';
+    first.setAttribute('aria-label', 'Home now');
+    second.className = 'pscreen things';
+    second.setAttribute('aria-label', 'Things at home');
+    pager.appendChild(first);
+    pager.appendChild(second);
+    host.appendChild(pager);
+    // The phone's screens never scroll the page; side by side the page is back where it was left.
+    $('page').scrollTop = swiped() ? 0 : keptScroll || 0;
+
+    // Screen 1: the plan upright, and beside it the sensor's button (its 3D view) above the whole home's power button.
+    planEl = first;
+    first.innerHTML = planHtml(true);
+    var eye = first.querySelector('.plan-sensor');
+    if (eye) { eye.addEventListener('click', openSensorSheet); warmSensorView(); }
+    // Lit while any light is on: a tap puts the house dark. Dark: a tap switches every light on.
+    $('homepower').addEventListener('click', function () {
+      change(home(), { on: !(summary(home().members).on > 0) });
+    });
+    // Made to be painted and read, never shown: the plan's icons stand for the rooms, and the whole home has no card
+    // here (its sheet opens from the middle of the ring round the power button).
+    cards = list.map(function (t) { return makeCard(t); });
+    homeCard = null;
+
+    // Screen 2, top row: the washer and the dryer, stacked with the dryer on top, and the speaker.
+    var devs = document.createElement('div');
+    devs.className = 'devs';
+    var machines = (laundry || []).filter(function (m) { return LAUNDRY[m.id]; })
+      .sort(function (a, b) { return (a.id === 'dryer' ? 0 : 1) - (b.id === 'dryer' ? 0 : 1); });
+    if (machines.length) {
+      washCard = document.createElement('section');
+      washCard.className = 'card washcard';
+      washCard.setAttribute('aria-label', 'Washer and dryer');
+      washCard.innerHTML = machines.map(function (m) { return machHtml(m.id); }).join('');
+      machines.forEach(function (m) {
+        var el = washCard.querySelector('[data-machine="' + m.id + '"]');
+        el.addEventListener('click', function () { openMachine(m.id); });
+        laundryCards[m.id] = el;
+      });
+      devs.appendChild(washCard);
+    }
+    if (speaker) {
+      speakerCard = document.createElement('section');
+      speakerCard.className = 'card dev speaker';
+      speakerCard.innerHTML = speakerDevHtml();
+      speakerCard.querySelector('.spk').addEventListener('click', switchSpeaker);
+      devs.appendChild(speakerCard);
+    }
+    if (devs.firstChild) { second.appendChild(devs); }
+
+    // One wide card: energy, light and CO2 as three columns, each still the button that opens its sheet.
+    var trio = document.createElement('section');
+    trio.className = 'card trio';
+    trio.setAttribute('aria-label', 'Energy, light and air');
+    energyCard = document.createElement('div');
+    energyCard.className = 'tcol energy';
+    energyCard.innerHTML = energyCardHtml();
+    energyCard.querySelector('[data-open]').addEventListener('click', openEnergy);
+    trio.appendChild(energyCard);
+    if (sensor) {
+      [['light', SUN, 'Light', 'lux', 'Light: how bright it is over time'], ['co2', AIR, 'CO₂', 'ppm', 'Air: the CO₂ level over time']].forEach(function (g) {
+        var col = document.createElement('div');
+        col.className = 'tcol air';
+        col.innerHTML = gaugeHtml(g[0], g[1], g[2], g[3], g[4]);
+        col.querySelector('[data-air]').addEventListener('click', function () { openAir(g[0]); });
+        trio.appendChild(col);
+      });
+      sensorCard = trio;
+    }
+    second.appendChild(trio);
+
+    pagerEl = pager;
+    pager.addEventListener('scroll', onPagerScroll, { passive: true });
+    pager.addEventListener('scrollend', restPager);
+    // The whole home's history, a card of its own under the things when the screens stand side by side (app.css hides
+    // it on the phone, where it is in the whole home's sheet).
+    feedEl = document.createElement('section');
+    feedEl.className = 'card feed';
+    feedEl.setAttribute('aria-label', 'History');
+    feedEl.innerHTML = '<h3>History</h3><div class="log"><ol></ol></div>';
+    placeFeed();
+    if (lightLog) { paintFeed(); }
+    if (feedShown() && !lightLog) { loadLog(); }
+    paintMap();
+    paintSpeaker();
+    paintEnergyCard();
+    if (sensor) {
+      paintAirCard();
+      if (askOnOpen) { askOnOpen = false; if (!sensorPanel()) { closeSheet(); openSensorSheet(); } }
+    }
+    paintLaundry();
+    paintFollowAll();
+    placePager();
+  }
+
+  // The controls a card and the panel share, wherever they are in it.
+  function wire(el, t) {
+    var powerBtn = el.querySelector('.power');
+    if (powerBtn) {
+      powerBtn.addEventListener('click', function () { change(t, { on: !(summary(t.members).on > 0) }); });
+    }
+    var follow = el.querySelector('[data-follow]');
+    if (follow) { follow.addEventListener('click', function () { switchFollow(follow.getAttribute('data-follow')); }); }
+    el.querySelectorAll('[data-scene]').forEach(function (b) {
+      b.addEventListener('click', function () { setScene(t, b.getAttribute('data-scene')); });
+    });
+    el.querySelectorAll('[data-colour]').forEach(function (b) {
+      b.addEventListener('click', function () { change(t, { on: true, colour: b.getAttribute('data-colour') }); });
+    });
+    slide(el.querySelector('.slider.bri'), function () { return summary(t.members).brightness / 254; },
+      function (v) { return { brightness: Math.max(1, Math.round(v * 254)) }; }, t);
+    slide(el.querySelector('.slider.warmth'), function () {
+      var s = summary(t.members);
+      return (s.warmth - s.warmMin) / Math.max(1, s.warmMax - s.warmMin);
+    }, function (v) {
+      var s = summary(t.members);
+      return { warmth: Math.round(s.warmMin + v * (s.warmMax - s.warmMin)) };
+    }, t);
+    el.querySelectorAll('.bulb').forEach(function (row) {
+      var name = row.getAttribute('data-light');
+      var one = { kind: 'light', name: name, members: [name] };
+      row.querySelector('.sw').addEventListener('click', function () {
+        change(one, { on: !(summary([name]).on > 0) });
+      });
+      slide(row.querySelector('.slider'), function () { return summary([name]).brightness / 254; },
+        function (v) { return { brightness: Math.max(1, Math.round(v * 254)) }; }, one);
+    });
+  }
+
+  // ── The panel: everything for one room, pulled up from the bottom ──
+
+  function openSheet(t) {
+    if (!settable(t)) { return; }
+    var room = t.kind === 'room' ? t.name : null;
+    var group = function (kind, title) {
+      var list = scenes.filter(function (s) { return s.kind === kind; });
+      return list.length ? '<h3>' + title + '</h3><div class="tiles">' + list.map(function (s) { return tileHtml(s); }).join('') + '</div>' : '';
+    };
+    var bulbRow = function (n, inRoom) {
+      return '<div class="bulb" data-light="' + esc(n) + '"><i class="dot"></i><span class="bname">' + esc(shortName(n, inRoom)) + '</span>' +
+        '<button class="sw" type="button" role="switch" aria-label="' + esc(n) + '"></button>' +
+        sliderHtml('mini', n + ' brightness') + '</div>';
+    };
+    // The whole home lists its bulbs room by room, each under its room's name, so one is found at a glance.
+    var groups = room ? [{ name: room, lights: t.members }] : house.rooms.map(function (r) {
+      return { name: r.name, lights: r.lights.filter(function (n) { return t.members.indexOf(n) >= 0; }) };
+    });
+    if (!room) {
+      var grouped = {};
+      groups.forEach(function (g) { g.lights.forEach(function (n) { grouped[n] = true; }); });
+      var rest = t.members.filter(function (n) { return !grouped[n]; });
+      if (rest.length) { groups.push({ name: null, lights: rest }); }
+    }
+    groups = groups.filter(function (g) { return g.lights.length; });
+    var bulbs = t.members.length > 1 ? '<h3>Lights</h3>' + groups.map(function (g) {
+      return '<div class="bulbs">' + (room ? '' : '<h4>' + esc(g.name || 'Other') + '</h4>') +
+        g.lights.map(function (n) { return bulbRow(n, g.name); }).join('') + '</div>';
+    }).join('') : '';
+    var panel = $('panel');
+    panel.innerHTML =
+      '<div class="grab" aria-hidden="true"></div>' +
+      '<div class="head"><div class="names"><h2 id="panel-title">' + esc(t.name) + '</h2><p class="sub"></p></div>' +
+        '<button class="power" type="button" aria-label="' + esc(t.name) + ' on or off">' + POWER + '</button>' +
+        '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
+      '<div class="panel-body">' +
+        sliderHtml('bri', 'Brightness', SUN, t.name + ' brightness') + (wholeHouse() ? whyNowHtml() : '') +
+        group('white', 'Whites') + group('colour', 'Colour scenes') +
+        '<h3>Warmth</h3>' + sliderHtml('warmth', 'Cool to warm', null, t.name + ' warmth') +
+        '<h3>Any colour</h3><div class="swatches">' + COLOURS.map(function (c) {
+          return '<button class="swatch" type="button" style="--s:' + c + '" data-colour="' + pure(c) + '" aria-label="Colour ' + c + '"></button>';
+        }).join('') + '</div>' + bulbs + (REFLEX_ROOMS[room] ? followHtml(room) : '') +
+        (t.kind === 'all' && !homeCard ? '<div class="reflex all" hidden><h3>Sensor</h3>' + followAllHtml() + '</div>' : '') +
+        (t.kind === 'all' && wholeHouse() ? leftOnHtml() : '') + (wholeHouse() ? logHtml() : '') +
+      '</div>';
+    wire(panel, t);
+    panel.querySelector('[data-close]').addEventListener('click', closeSheet);
+    swipeToClose(panel);
+    sheet = { el: panel, target: t };
+    wireLog(panel);
+    var waitSet = panel.querySelector('.reflex.all [data-set="off"]');
+    if (waitSet) { wireSetter(waitSet, function (v) { return post('/api/reflex', { offAfter: v }); }); }
+    var leftOnSet = panel.querySelector('[data-set="lefton"]');
+    if (leftOnSet) {
+      wireSetter(leftOnSet, function (v) { return post('/api/left-on', { afterMinutes: v }); });
+      paintLeftOn();
+    }
+    $('sheet').hidden = false;
+    // The next frame, so it slides up rather than appearing.
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
+    panel.querySelector('.panel-body').scrollTop = 0;
+    render();
+    startLow(panel);
+  }
+
+  // Resolves once the sheet has finished sliding up (at once when motion is reduced, as it then does not slide).
+  function afterSlide(panel) {
+    return new Promise(function (done) {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { done(); return; }
+      var t = setTimeout(end, 400);
+      function end(e) {
+        if (e && (e.target !== panel || e.propertyName !== 'transform')) { return; }
+        clearTimeout(t); panel.removeEventListener('transitionend', end); done();
+      }
+      panel.addEventListener('transitionend', end);
+    });
+  }
+
+  // A room's sheet glows in its lights' colour, set on the panel itself. The panel is shared by every sheet, so that
+  // colour is taken off again when the sheet has gone, and before a sheet that has no colour of its own opens: Energy
+  // opened after a lit room used to glow in that room's colour.
+  function plainPanel(panel) {
+    ['--c', '--c2', '--c3', '--glow', '--theme'].forEach(function (k) { panel.style.removeProperty(k); });
+    panel.themeKey = null;
+  }
+
+  function closeSheet(ms) {
+    if (!sheet) { return; }
+    ms = typeof ms === 'number' ? ms : 320;
+    if (sheet.dispose) { sheet.dispose(); }
+    sheet = null;
+    unsettle();
+    var s = $('sheet');
+    s.classList.remove('up');
+    // Closed in the middle of a drag (its room switched off at the wall), it still slides away rather than vanishing.
+    $('panel').classList.remove('dragging');
+    $('panel').style.transform = '';
+    $('panel').style.transitionDuration = ms !== 320 ? Math.round(ms) + 'ms, 320ms' : '';
+    setTimeout(function () {
+      if (!sheet) { s.hidden = true; $('panel').innerHTML = ''; plainPanel($('panel')); $('panel').style.height = ''; $('panel').style.transitionTimingFunction = ''; $('panel').style.transitionDuration = ''; $('panel').classList.remove('half'); }
+    }, ms);
+  }
+
+  // A sheet opens with its top at 40% of the screen, where a thumb reaches its buttons, and its content scrolls inside.
+  // Pulled up by its top it opens to its full height; let go, it settles on whichever height is nearer (the flick counts),
+  // and pulled well below the low height it closes. A sheet shorter than that opens whole.
+  var REACH = 0.4;
+  // On a screen wide and tall enough (a tablet either way up, a computer) a panel is a card floating in the middle, at its
+  // own height, closed by its button, the backdrop or Escape; the low height and the drag are for a phone held in one hand.
+  var FLOATING = matchMedia('(min-width: 720px) and (min-height: 600px)');
+  function floating() { return FLOATING.matches; }
+  // Turned while a panel is open: it takes the shape for the new screen, at its whole height.
+  var onFloating = function () {
+    if (!sheet) { return; }
+    unsettle();
+    var panel = $('panel');
+    panel.classList.add('dragging');
+    panel.style.transform = '';
+    panel.style.transitionTimingFunction = '';
+    panel.style.transitionDuration = '';
+    panel.style.height = '';
+    panel.classList.remove('half');
+    void panel.offsetHeight;
+    panel.classList.remove('dragging');
+  };
+  if (FLOATING.addEventListener) { FLOATING.addEventListener('change', onFloating); } else if (FLOATING.addListener) { FLOATING.addListener(onFloating); }
+
+  function sheetSizes(panel) {
+    var was = panel.style.height;
+    panel.style.height = '';
+    var full = panel.offsetHeight;
+    panel.style.height = was;
+    var room = $('sheet').clientHeight;
+    var low = Math.round(room * (1 - REACH));
+    return { room: room, full: full, low: full > low + 60 ? low : 0 };
+  }
+
+  // `whole` keeps a sheet at its own height (the sensor's 3D view needs it all); `tall` starts it low before its charts
+  // have loaded, as they always fill more than that.
+  // Once a released sheet has slid to its height, it swaps its slide for that height in one frame, unseen (same top).
+  var settling = null;
+  function settle(low, moves) {
+    var panel = $('panel');
+    var done = function (e) {
+      if (e && (e.target !== panel || e.propertyName !== 'transform')) { return; }
+      unsettle();
+      if (!sheet) { return; }
+      panel.classList.add('dragging');
+      panel.style.transitionTimingFunction = '';
+      panel.style.height = low ? low + 'px' : '';
+      panel.style.transform = '';
+      void panel.offsetHeight;
+      panel.classList.remove('dragging');
+    };
+    settling = { done: done, timer: setTimeout(done, moves ? 400 : 0) };
+    if (moves) { panel.addEventListener('transitionend', done); }
+  }
+  function unsettle() {
+    if (!settling) { return; }
+    clearTimeout(settling.timer);
+    $('panel').removeEventListener('transitionend', settling.done);
+    settling = null;
+  }
+
+  function startLow(panel, whole, tall) {
+    unsettle();
+    panel.style.transitionDuration = '';
+    panel.style.transitionTimingFunction = '';
+    var s = whole || floating() ? { low: 0 } : sheetSizes(panel);
+    if (tall && !floating()) { s.low = Math.round(s.room * (1 - REACH)); }
+    panel.classList.toggle('half', !!s.low);
+    panel.style.height = s.low ? s.low + 'px' : '';
+  }
+
+  // Back to its own height once it has finished opening fully, so content that loads later can still grow it.
+  $('panel').addEventListener('transitionend', function (e) {
+    if (e.target === this && e.propertyName === 'height' && !this.classList.contains('half') && !this.classList.contains('dragging')) {
+      this.style.height = '';
+    }
+  });
+
+  // Drag the top of the panel: up to open it fully, down to the low height, further down to put it away.
+  function swipeToClose(panel) {
+    var head = panel.querySelector('.grab');
+    var top = panel.querySelector('.head');
+    var start = null;
+    // While a finger holds it, the sheet keeps its full height and only slides (no new layout per frame, so it follows the
+    // finger smoothly); it takes the low height again once it has settled there.
+    function begin(y, t, id) {
+      unsettle();
+      var from = Math.round(panel.getBoundingClientRect().top - $('sheet').getBoundingClientRect().top);
+      panel.classList.add('dragging');
+      var s = sheetSizes(panel);
+      s.full = Math.max(s.full, panel.offsetHeight);
+      var base = s.room - s.full;
+      panel.style.height = s.full + 'px';
+      panel.style.transform = 'translateY(' + (from - base) + 'px)';
+      start = { y: y, id: id, s: s, base: base, from: from, at: from, v: 0, t: t, last: y, rest: s.room - (s.low || s.full) };
+    }
+    function move(y, t) {
+      if (!sheet) { start = null; return; }
+      // Where the top of the sheet is: never above its full height.
+      var at = Math.max(start.base, start.from + y - start.y);
+      panel.style.transform = 'translateY(' + (at - start.base) + 'px)';
+      var dt = t - start.t;
+      if (dt > 0) { start.v = 0.7 * (y - start.last) / dt + 0.3 * start.v; }
+      start.t = t;
+      start.last = y;
+      start.at = at;
+    }
+    function finish(t) {
+      var s = start.s, at = start.at, start0 = start.from, base = start.base;
+      // A finger that stopped before letting go has no flick.
+      var v = t - start.t > 90 ? 0 : start.v;
+      var aim = at + v * 160;
+      var rest = start.rest;
+      start = null;
+      if (!sheet) { return; }
+      panel.classList.remove('dragging');
+      // The heights it can settle on, top to bottom, then closed. Where the finger let go picks one; a flick can carry it
+      // one stop past where the drag began and no further, so a hard flick from fully open lands on the low height.
+      var stops = s.low ? [s.room - s.full, rest] : [s.room - s.full];
+      var pick = function (y) {
+        if (y > rest + 90) { return stops.length; }
+        return stops.reduce(function (best, k, i) { return Math.abs(y - k) < Math.abs(y - stops[best]) ? i : best; }, 0);
+      };
+      var here = pick(at), began = pick(start0), flung = pick(aim);
+      var to = flung > here ? Math.min(flung, Math.max(here, began + 1)) : Math.max(flung, Math.min(here, began - 1));
+      // The 320 ms slide starts at the finger's own speed and eases to a stop, so letting go never jolts it: the start of its
+      // curve is bent to that speed (a finger that had stopped starts it from rest).
+      var glide = function (to, ms) {
+        var far = Math.abs(to - at);
+        var steep = far > 1 && v * (to - at) > 0 ? Math.abs(v) * ms / far : 0;
+        var x1 = steep > 5 ? 1 / steep : 0.2, y1 = Math.min(1, 0.2 * steep);
+        panel.style.transitionTimingFunction = 'cubic-bezier(' + x1.toFixed(3) + ', ' + y1.toFixed(3) + ', .3, 1), cubic-bezier(.2, .8, .3, 1)';
+      };
+      // Pulled away, it leaves no faster than the finger was going: a slow pull closes over up to half a second.
+      if (to === stops.length) {
+        var away = v > 0 ? Math.max(220, Math.min(480, 1.6 * (s.room - at) / v)) : 320;
+        glide(s.room, away);
+        closeSheet(away);
+        return;
+      }
+      var toLow = to === 1;
+      panel.classList.toggle('half', toLow);
+      var goal = (toLow ? rest : base) - base;
+      var moves = Math.abs(at - base - goal) > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      glide(goal + base, 320);
+      panel.style.transform = 'translateY(' + goal + 'px)';
+      settle(toLow ? s.low : 0, moves);
+    }
+    [head, top].forEach(function (el) {
+      el.addEventListener('pointerdown', function (e) {
+        if (e.target.closest('button') || floating()) { return; }
+        begin(e.clientY, e.timeStamp, e.pointerId);
+        el.setPointerCapture(e.pointerId);
+      });
+      el.addEventListener('pointermove', function (e) {
+        if (start && e.pointerId === start.id) { move(e.clientY, e.timeStamp); }
+      });
+      function end(e) {
+        if (start && e.pointerId === start.id) { finish(e.timeStamp); }
+      }
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+    });
+
+    // The content hands a vertical pull to the sheet, as an iOS sheet does: pulled down while scrolled to its top, the
+    // whole sheet follows the finger; pushed up while the sheet is low, the sheet grows first. Anything else scrolls.
+    var body = panel.querySelector('.panel-body');
+    if (!body) { return; }
+    var touch = null;
+    body.addEventListener('touchstart', function (e) {
+      touch = null;
+      if (start || e.touches.length !== 1 || floating()) { return; }
+      // The 3D view and its time strip turn and scrub under the finger: they keep their own gestures.
+      if (e.target.closest('.sv-canvas, .sv-strip')) { return; }
+      var f = e.touches[0];
+      touch = { id: f.identifier, x: f.clientX, y: f.clientY, taken: false };
+    }, { passive: true });
+    body.addEventListener('touchmove', function (e) {
+      if (!touch) { return; }
+      var f = [].filter.call(e.changedTouches, function (c) { return c.identifier === touch.id; })[0];
+      if (!f) { return; }
+      if (!touch.taken) {
+        var dx = f.clientX - touch.x, dy = f.clientY - touch.y;
+        var down = dy > 0 && body.scrollTop <= 0, grow = dy < 0 && panel.classList.contains('half');
+        if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(dx) * 1.5) {
+          if (Math.abs(dx) >= 8) { touch = null; return; } // a sideways gesture (a slider, a chart): not the sheet's
+          // Not decided yet, but a scroll that may become the sheet's must not start: once it has, iOS won't hand it back.
+          if ((down || grow) && e.cancelable) { e.preventDefault(); }
+          return;
+        }
+        // Once the page has begun scrolling the move can't be taken back; leave it to the scroll.
+        if (!(down || grow) || !e.cancelable || !sheet) { touch = null; return; }
+        touch.taken = true;
+        // A slider under the finger was waiting to see which way it went: it drops its press, so letting go sets nothing.
+        var held = e.target.closest && e.target.closest('.slider');
+        if (held && held.letGo) { held.letGo(); }
+        begin(f.clientY, e.timeStamp, 'touch');
+      }
+      e.preventDefault();
+      move(f.clientY, e.timeStamp);
+    }, { passive: false });
+    function letGo(e) {
+      if (!touch) { return; }
+      var was = touch.taken;
+      touch = null;
+      if (!was || !start || start.id !== 'touch') { return; }
+      finish(e.timeStamp);
+      // The pull was a drag, not a tap: the button or tile it began on stays untouched.
+      var eat = function (c) { c.stopPropagation(); c.preventDefault(); };
+      panel.addEventListener('click', eat, true);
+      setTimeout(function () { panel.removeEventListener('click', eat, true); }, 400);
+    }
+    body.addEventListener('touchend', letGo);
+    body.addEventListener('touchcancel', letGo);
+  }
+
+  $('scrim').addEventListener('click', closeSheet);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeSheet(); } });
+
+  // A slider. With a mouse it jumps to the pointer; with a finger it moves by how far the finger moves,
+  // so it never jumps when you touch it, and a vertical swipe still scrolls the page. A tap jumps.
+  function slide(el, current, toChange, target) {
+    if (!el) { return; }
+    var drag = null, lastSent = 0, timer = null, entry = null;
+    function value(e) {
+      var box = el.getBoundingClientRect();
+      if (drag.touch && drag.moved) { return Math.max(0, Math.min(1, drag.from + (e.clientX - drag.x) / box.width)); }
+      return Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
+    }
+    function push(v, last) {
+      el.style.setProperty('--v', v);
+      drag.v = v;
+      var now = Date.now();
+      clearTimeout(timer);
+      if (last || now - lastSent >= SEND_EVERY_MS) {
+        lastSent = now;
+        var en = typeof target === 'function' ? target(toChange(v), last) : change(target, toChange(v), !last);
+        if (entry) { entry.until = 0; }
+        entry = last ? null : en;
+        if (last) { release(en); }
+      } else {
+        timer = setTimeout(function () { if (drag) { push(drag.v, false); } }, SEND_EVERY_MS - (now - lastSent));
+      }
+    }
+    el.addEventListener('pointerdown', function (e) {
+      if (e.button > 0) { return; }
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, from: current(), touch: e.pointerType !== 'mouse', moved: false, v: current() };
+      el.setPointerCapture(e.pointerId);
+      el.classList.add('dragging');
+      if (!drag.touch) { push(value(e), false); }
+    });
+    el.addEventListener('pointermove', function (e) {
+      if (!drag || e.pointerId !== drag.id) { return; }
+      if (drag.touch && !drag.moved) {
+        if (Math.abs(e.clientX - drag.x) < 6) { return; }
+        drag.moved = true;
+        drag.x = e.clientX;
+      }
+      push(value(e), false);
+    });
+    function end(e, cancelled) {
+      if (!drag || e.pointerId !== drag.id) { return; }
+      var d = drag;
+      clearTimeout(timer);
+      if (!cancelled && d.touch && !d.moved) { push(value(e), true); }
+      else if (!cancelled || d.moved) { push(d.v, true); }
+      drag = null;
+      el.classList.remove('dragging');
+      render();
+    }
+    el.addEventListener('pointerup', function (e) { end(e, false); });
+    el.addEventListener('pointercancel', function (e) { end(e, true); });
+    el.addEventListener('keydown', function (e) {
+      var step = { ArrowRight: 0.05, ArrowUp: 0.05, ArrowLeft: -0.05, ArrowDown: -0.05 }[e.key];
+      if (step == null) { return; }
+      e.preventDefault();
+      var v = Math.max(0, Math.min(1, current() + step));
+      el.style.setProperty('--v', v);
+      release(typeof target === 'function' ? target(toChange(v), true) : change(target, toChange(v)));
+    });
+    el.dragging = function () { return !!drag; };
+    // The sheet took the gesture over: forget the press without setting anything.
+    el.letGo = function () {
+      if (!drag || drag.moved) { return; }
+      clearTimeout(timer);
+      drag = null;
+      el.classList.remove('dragging');
+    };
+  }
+
+  function setSlider(el, v, text, off) {
+    if (!el) { return; }
+    if (!(el.dragging && el.dragging())) { el.style.setProperty('--v', Math.max(0, Math.min(1, v))); }
+    el.querySelector('.val').textContent = text;
+    el.setAttribute('aria-valuetext', text);
+    el.classList.toggle('off', !!off);
+  }
+
+  function pct(b) { return Math.max(1, Math.round(b / 254 * 100)) + '%'; }
+
+  function kelvin(m) { return Math.round(1000000 / m / 100) * 100 + ' K'; }
+
+  // Puts one room's state into a card or the panel.
+  function paint(el, t, up) {
+    var s = summary(t.members);
+    // Every bulb in the room cut at the wall: nothing in it can be switched, so the card goes quiet like an unreachable one,
+    // and the last thing the bulbs said ("On, 57%") no longer counts.
+    var cut = up && s.quiet;
+    var lit = up && !cut && s.on > 0;
+    var c = s.shades.length ? s.shades : [miredHex(s.warmth)];
+    el.style.setProperty('--c', lit ? c[0] : 'var(--soft)');
+    el.style.setProperty('--c2', lit ? (c[1] || c[0]) : 'var(--soft)');
+    el.style.setProperty('--c3', lit ? (c[2] || c[1] || c[0]) : 'var(--soft)');
+    el.style.setProperty('--glow', lit ? (0.3 + 0.5 * s.brightness / 254).toFixed(2) : '0');
+    // The background is whatever the room is showing: every colour its bulbs give off, spread across it.
+    var theme = lit ? pools(spread(c), 70) : 'none';
+    if (el.themeKey !== theme) { el.themeKey = theme; el.style.setProperty('--theme', theme); }
+    el.classList.toggle('lit', lit);
+    el.classList.toggle('away', !up || cut);
+    var now = showing(t);
+    var named = now && scene(now) && s.on === s.total ? scene(now).name : '';
+    // The state leads the row as a chip of its own, so every fact on the line is the same kind of thing. Lit, it is the
+    // colour the room is showing, named; only a room partly on says how many bulbs are.
+    var sub = !up ? tag('Can’t be reached right now', true)
+      : cut ? (s.cut ? state('Switched off') : state('Out of reach') + tag('May still be on'))
+      : s.on === 0 ? state('Off')
+      : colourChip(s, named) + (s.on < s.total ? tag(s.on + ' of ' + s.total + ' on') : '');
+    // A bulb the hub can't hear that was off is dark: say so plainly, not as an alarm. One that was lit
+    // may still be shining, so it is only out of reach.
+    if (up && !cut && s.silent > s.lost) { sub += tag((s.silent - s.lost) + ' switched off'); }
+    if (up && !cut && s.lost) { sub += tag(s.lost + ' out of reach'); }
+    if (up && !cut && t.kind === 'room' && following(t.name) && !sensorAway()) { sub += AUTO + (lit ? offIn(t.name) : ''); }
+    setHtml(el.querySelector('.sub'), sub);
+    var power = el.querySelector('.power');
+    if (power) {
+      power.classList.toggle('on', lit);
+      power.setAttribute('aria-pressed', String(lit));
+    }
+    setSlider(el.querySelector('.slider.bri'), s.brightness / 254, s.on ? pct(s.brightness) : 'Off', !lit);
+    var slot = el.querySelector('.bri-slot');
+    if (slot) {
+      slot.classList.toggle('open', lit);
+      slot.inert = !lit;
+    }
+    setSlider(el.querySelector('.slider.warmth'), (s.warmth - s.warmMin) / Math.max(1, s.warmMax - s.warmMin), kelvin(s.warmth));
+    el.querySelectorAll('[data-scene]').forEach(function (b) {
+      var on = lit && b.getAttribute('data-scene') === now;
+      b.classList.toggle('picked', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    el.querySelectorAll('.bulb').forEach(function (row) {
+      var l = s.lights.filter(function (x) { return x.name === row.getAttribute('data-light'); })[0];
+      if (!l) { return; }
+      var sw = row.querySelector('.sw');
+      var own = l.shade || miredHex(l.warmth || 370);
+      ['--c', '--c2', '--c3'].forEach(function (v) { row.style.setProperty(v, own); });
+      var lon = !!l.on && l.online !== false;
+      row.classList.toggle('on', lon);
+      sw.classList.toggle('on', lon);
+      sw.setAttribute('aria-checked', String(lon));
+      var name = row.querySelector('.bname');
+      var note = l.online !== false ? '' : l.on && !s.cut ? 'out of reach' : 'switched off';
+      // Under the name: why a bulb can't be heard, or else how strong its way to the hub is.
+      // Redrawn only when that changes, since this runs on every update.
+      var bars = !note && l.signal ? l.signal : 0;
+      var sub = note ? 'n' + note : bars ? 's' + bars + (l.via || '') : '';
+      if (name.getAttribute('data-sub') !== sub) {
+        name.setAttribute('data-sub', sub);
+        var old = name.querySelector('small');
+        if (old) { old.remove(); }
+        if (sub) { name.insertAdjacentHTML('beforeend', note ? '<small>' + note + '</small>' : signalHtml(bars, l.via)); }
+      }
+      setSlider(row.querySelector('.slider'), (l.brightness || 1) / 254, lon ? pct(l.brightness || 254) : 'Off', !lon);
+    });
+    paintFollow(el);
+  }
+
+  function render() {
+    if (!house || !access || opening || holding || batching) { return; }
+    // The phone's two screens are drawn from the floor plan's file: until it is in (or could not be fetched, and the
+    // phone gets the list instead) the placeholders stay, so the plan never drops in after the rest.
+    if (wholeHouse() && NARROW.matches && !flat && !flatFailed) { return; }
+    var link = house.link, up = link === 'CONNECTED';
+    status(link);
+    var list = targets();
+    if (list.length > 1) { list = [home()].concat(list); }
+    var key = JSON.stringify(list) + (speaker ? '|speaker' : '') + (sensor ? '|sensor' : '') +
+      (laundry ? '|' + laundry.map(function (m) { return m.id; }).join(',') : '') + (paged() ? '|paged' : '');
+    // Rebuilt only when the rooms change, never in the middle of a drag.
+    var dragging = document.querySelector('.slider.dragging');
+    if (key !== built && !dragging) { build(list); built = key; }
+    var anyOn = false;
+    cards.forEach(function (card) {
+      anyOn = anyOn || summary(card.target.members).on > 0;
+      paint(card.el, card.target, up);
+    });
+    paintSpeaker();
+    paintLaundry();
+    paintFollowAll();
+    paintPlan();
+    paintMenu();
+    var k = sheet && sheet.target.kind;
+    if (k === 'energy' || k === 'air' || k === 'sensor') {
+      if (!cards.length || (k !== 'energy' && !sensorCard)) { closeSheet(); }
+    } else if (k === 'machine') {
+      // A machine's sheet takes each report in place; it closes only if its machine is no longer listed.
+      if (!cards.length || !machine(sheet.target.id)) { closeSheet(); } else { paintMachine(); }
+    } else if (sheet) {
+      var still = list.filter(function (t) { return t.kind === sheet.target.kind && t.name === sheet.target.name; })[0];
+      if (still && settable(still)) { paint(sheet.el, sheet.target, up); } else { closeSheet(); }
+    }
+    var all = $('alloff');
+    // Shown only while any light is on: a tap puts the house dark, and with everything off it has nothing to do.
+    // On the phone's two screens the whole home's power button beside the plan does this, and switches on as well.
+    all.hidden = !up || !cards.length || !anyOn || upright;
+    paintAllOff(all, anyOn);
+    paintHomePower(up, anyOn);
+    if (!cards.length) {
+      $('rooms').innerHTML = link === 'CONNECTING' ? ghosts
+        : link === 'NOT_SET_UP'
+        ? '<div class="empty"><b>Not connected yet</b>The tunnel to the Pi at home isn’t set up, so the lights can’t be reached from here.</div>'
+        : up ? '<div class="empty"><b>No lights yet</b>Pair a bulb in Zigbee2MQTT and it appears here.</div>'
+        : '<div class="empty"><b>Waiting for home</b>The rooms appear once the Pi answers.</div>';
+      built = '';
+      energyCard = null;
+      speakerCard = null;
+      laundryCards = {};
+      sensorCard = null;
+      homeCard = null;
+      planEl = null;
+      pagerEl = null;
+      washCard = null;
+      upright = false;
+      // The placeholders stand as two screens for someone who sees the whole house; a message is a plain page.
+      setPaged(link === 'CONNECTING' && paged());
+      placePager();
+    }
+  }
+
+  // The line under the title only speaks up when something is wrong; connected needs no words.
+  function status(link) {
+    var p = $('phase');
+    var since = house.linkSince ? new Date(house.linkSince).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    var say = {
+      // With no rooms yet, the faint cards say it instead.
+      CONNECTING: cards.length ? 'Connecting to home…' : '',
+      UNREACHABLE: 'Can’t reach home since ' + since + '. The lights still work at home.',
+      HOME_OFFLINE: 'The Pi answers, but Zigbee2MQTT on it isn’t running.',
+      NOT_SET_UP: 'Not connected to home yet.'
+    }[link] || '';
+    $('say').innerHTML = say;
+    p.hidden = !say;
+    p.className = 'phase ' + (link === 'CONNECTING' ? 'wait' : link === 'NOT_SET_UP' ? '' : 'bad');
+    $('field').classList.toggle('fail', link === 'UNREACHABLE' || link === 'HOME_OFFLINE');
+  }
+
+  function home() {
+    return { kind: 'all', name: 'Whole home', members: house.lights.map(function (l) { return l.name; }) };
+  }
+
+  // All off is lit with what the house is giving off: every colour its lit bulbs show, pooled like a room's card, and
+  // glowing as bright as they are. Its mark turns pale on a deep colour so the house stays readable.
+  function paintAllOff(all, anyOn) {
+    if (!anyOn) { return; }
+    var s = summary(home().members);
+    litLook(all, s.shades.length ? s.shades : [miredHex(s.warmth)], s.brightness);
+  }
+
+  // A round button filled with the light it stands for (All off, the phone's whole-home button, a room's icon on the
+  // plan, the laundry square): every colour pooled like a room's card, glowing as bright as the bulbs are (0-254), and
+  // its mark pale on a deep colour so it stays readable.
+  function litLook(el, cs, brightness) {
+    var key = cs.join() + brightness;
+    if (el.litKey === key) { return; }
+    el.litKey = key;
+    el.style.setProperty('--c', cs[0]);
+    el.style.setProperty('--theme', cs.length > 1 ? pools(cs.slice(1).concat(cs[0]), 100) : 'none');
+    el.style.setProperty('--glow', (0.3 + 0.7 * brightness / 254).toFixed(2));
+    el.style.setProperty('--ink', inkOn(cs));
+  }
+
+  // What to draw with on top of these colours of light: dark on a pale light, pale on a deep one.
+  function inkOn(cs) {
+    var lum = cs.map(function (c) {
+      var v = rgb(c).map(function (x) { x /= 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+      return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    }).reduce(function (a, b) { return a + b; }, 0) / cs.length;
+    return lum < 0.28 ? '#FFF6F0' : '#1B1020';
+  }
+
+  // The phone's whole-home button, under the sensor's button beside the plan: lit with what the house gives off while any light
+  // is on (a tap puts everything out, as All off does), plain glass while all is dark (a tap switches every light on).
+  function paintHomePower(up, anyOn) {
+    var b = $('homepower');
+    if (!b) { return; }
+    b.classList.toggle('on', up && anyOn);
+    b.classList.toggle('shut', !up);
+    b.setAttribute('aria-label', anyOn ? 'Switch every light off' : 'Switch every light on');
+    if (up && anyOn) { paintAllOff(b, true); }
+  }
+
+  // Scrolled down the list, All off steps aside below the screen's edge so it never covers a room's buttons; scrolling
+  // back up, or reaching the top or the end (where the page leaves room for it), brings it back.
+  var awayY = 0;
+  $('page').addEventListener('scroll', function () {
+    var pg = $('page'), y = pg.scrollTop, end = pg.scrollHeight - pg.clientHeight;
+    var away = $('alloff').classList.contains('away');
+    if (y < 40 || y > end - 40) { away = false; awayY = y; }
+    else if (y - awayY > 12) { away = true; awayY = y; }
+    else if (awayY - y > 12) { away = false; awayY = y; }
+    else if (away ? y > awayY : y < awayY) { awayY = y; }
+    $('alloff').classList.toggle('away', away);
+  }, { passive: true });
+
+  // Every light off at once. No undo: turning lights back on is a tap on their room.
+  $('alloff').addEventListener('click', function () {
+    change(home(), { on: false });
+  });
+
+  // The phone's two dots: a tap on one slides to its screen.
+  Array.prototype.forEach.call($('dots').querySelectorAll('[data-screen]'), function (b) {
+    b.addEventListener('click', function () { goTo(+b.getAttribute('data-screen')); });
+  });
+
+  // ── The round hold menu ──
+  // Holding a finger on a room's button, or on the whole home's, opens a ring round it:
+  // the five scenes that room is given most, each wedge looking like its light, and power at the bottom. Sliding onto a
+  // wedge and letting go picks it in one movement; letting go in the middle leaves the ring open to tap. It is only a
+  // short way: everything in it is in the room's sheet too, which a plain tap still opens.
+
+  // Sizes in points: the ring's outer edge, the hole its middle disc sits in, the gap between wedges, how much the wedge
+  // under the finger grows, and how far out each wedge's name or sign sits.
+  var RING = 120, HOLE = 44, GAP = 3, GROW = 1.07, LABEL_AT = 82;
+  // A hold is a finger kept down this long within this many points. Very short on purpose (the phone's own long press
+  // is 500 ms): the ring is a quick-access panel for setting a room on the go. A slow tap can outlast it, so a finger that lifts in
+  // the middle within TAP_UP of landing, having aimed at nothing, still counts as the button's own tap.
+  var HOLD_FOR = 120, HOLD_SLOP = 10, TAP_UP = 280;
+  // A ring pushed in from the screen's edge, or opened from a wide button, can open with a wedge already under the
+  // finger. No wedge counts until the finger has been in the middle, or has moved this far from where it was then.
+  var MEANT = 24;
+  // How long the picked wedge stands out before the ring goes.
+  var TOOK_FOR = 110;
+  // The whole home's mark, as on All off: a house with a power sign.
+  var HOLD_HOUSE = '<svg viewBox="6 8 88 84" aria-hidden="true"><mask id="holdmark" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">' +
+    '<rect width="100" height="100" fill="#fff"/><path d="M41.5 56.5A13 13 0 1 0 58.5 56.5" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/>' +
+    '<path d="M50 50V65" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/></mask>' +
+    '<path mask="url(#holdmark)" d="M50 12L90 46H81V82Q81 88 75 88H25Q19 88 19 82V46H10Z" fill="currentColor" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/></svg>';
+  // The five scenes each room, and the whole home, is given most: { "Living room": [scene ids], … }, from the app.
+  var mostUsed = {};
+  // The one ring, built at its first use; a finger down on a button that has not yet become a hold; and until when a
+  // click is the tail of a finger the ring already dealt with.
+  var menu = null, pressed = null, quietUntil = 0;
+
+  // Asked when the page starts, and again once the app has counted a scene this page set.
+  function loadUsed(wait) {
+    fetch('/api/scenes/used', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('used ' + r.status)); })
+      .then(function (map) { mostUsed = map || {}; })
+      .catch(function () { if (wait) { setTimeout(function () { loadUsed(Math.min(wait * 2, 60000)); }, wait); } });
+  }
+
+  // The five scenes of a ring. A ring is muscle memory, so they sit in the scenes' own order, not by how often: a wedge
+  // only changes when a scene enters or leaves the five. Until the app has answered, the page's favourites fill in.
+  function fiveFor(t) {
+    var order = scenes.map(function (s) { return s.id; });
+    var ids = (mostUsed[t.name] || []).filter(function (id) { return order.indexOf(id) >= 0; });
+    FAVOURITES.concat(order).forEach(function (id) {
+      if (ids.length < 5 && ids.indexOf(id) < 0 && order.indexOf(id) >= 0) { ids.push(id); }
+    });
+    return ids.slice(0, 5).sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
+  }
+
+  // On the largest screens the whole page is drawn enlarged; a pointer's place is then in screen points, not the page's.
+  function zoomNow() { return parseFloat(getComputedStyle(document.documentElement).zoom) || 1; }
+
+  // A wedge's outline: the piece of the ring 30° either side of an angle (0 is up, clockwise), its straight sides
+  // pulled in by half the gap so the gaps between wedges are as wide at the rim as at the hole.
+  function wedgePath(mid, r0, r1, gap, ox, oy) {
+    var at = function (r, side) {
+      var a = (mid + side * 30) * Math.PI / 180 - side * Math.asin(gap / 2 / r);
+      return (RING + r * Math.sin(a) - ox).toFixed(2) + ' ' + (RING - r * Math.cos(a) - oy).toFixed(2);
+    };
+    return 'M' + at(r0, -1) + 'L' + at(r1, -1) + 'A' + r1 + ' ' + r1 + ' 0 0 1 ' + at(r1, 1) +
+      'L' + at(r0, 1) + 'A' + r0 + ' ' + r0 + ' 0 0 0 ' + at(r0, -1) + 'Z';
+  }
+
+  // The rectangle a wedge's button takes inside the ring.
+  function wedgeBox(mid) {
+    var xs = [], ys = [];
+    for (var d = -30; d <= 30; d += 5) {
+      var a = (mid + d) * Math.PI / 180;
+      xs.push(RING + HOLE * Math.sin(a), RING + RING * Math.sin(a));
+      ys.push(RING - HOLE * Math.cos(a), RING - RING * Math.cos(a));
+    }
+    var x = Math.floor(Math.min.apply(null, xs)), y = Math.floor(Math.min.apply(null, ys));
+    return { x: x, y: y, w: Math.ceil(Math.max.apply(null, xs)) - x, h: Math.ceil(Math.max.apply(null, ys)) - y };
+  }
+
+  // The ring is one layer over the whole screen, hung on the page's root so it reaches the screen's edges, and kept for
+  // every opening. Its wedges go round clockwise from the lower left: five scenes over the top, then power at the bottom.
+  function buildMenu() {
+    var layer = document.createElement('div');
+    layer.className = 'holdmenu';
+    var html = '<div class="hm-dim"></div><div class="hm-safe"></div><div class="hm-ring" role="menu">';
+    for (var i = 0; i < 6; i++) {
+      var mid = (240 + 60 * i) % 360, b = wedgeBox(mid), a = mid * Math.PI / 180;
+      var shape = wedgePath(mid, HOLE, RING, GAP, b.x, b.y);
+      html += '<button class="hm-w' + (i === 5 ? ' hm-power' : '') + '" type="button" role="menuitem" tabindex="-1" style="left:' + b.x + 'px;top:' + b.y +
+        'px;width:' + b.w + 'px;height:' + b.h + 'px;transform-origin:' + (RING - b.x) + 'px ' + (RING - b.y) + 'px;clip-path:path(\'' + shape + '\')">' +
+        // A band just inside the wedge's edge: it shows on the scene the room has on now.
+        '<i class="hm-rim" style="clip-path:path(evenodd,\'' + shape + wedgePath(mid, HOLE + 3, RING - 3, GAP + 6, b.x, b.y) + '\')"></i>' +
+        '<span class="hm-at" style="left:' + Math.round(RING + LABEL_AT * Math.sin(a) - b.x) + 'px;top:' + Math.round(RING - LABEL_AT * Math.cos(a) - b.y) + 'px">' +
+        (i === 5 ? POWER : '<span class="hm-name"></span>') + '</span></button>';
+    }
+    layer.innerHTML = html + '<button class="hm-disc" type="button" role="menuitem" tabindex="-1"></button></div>';
+    document.documentElement.appendChild(layer);
+    var m = { el: layer, ring: layer.querySelector('.hm-ring'), safe: layer.querySelector('.hm-safe'), disc: layer.querySelector('.hm-disc'),
+      items: [], open: false, pid: null, aim: -1 };
+    Array.prototype.forEach.call(layer.querySelectorAll('.hm-w'), function (el, i) {
+      m.items.push({ el: el, name: el.querySelector('.hm-name'), scene: null });
+      // Enter or Space on a wedge arrives as a click no pointer made. Fingers and the mouse pick where they let go.
+      el.addEventListener('click', function (e) { if (e.detail === 0 && m.open) { pickWedge(i); } });
+      el.addEventListener('focus', function () { if (m.open) { setAim(i); } });
+    });
+    // The middle from the keyboard: Enter or Space on it.
+    m.disc.addEventListener('click', function (e) { if (e.detail === 0 && m.open) { openFromMenu(); } });
+    m.disc.addEventListener('focus', function () { if (m.open) { setAim(-1); } });
+    // The ring left open: a press on a wedge picks it on letting go, a tap on the middle opens that room's sheet, or
+    // the whole home's, and a press anywhere else closes the ring.
+    layer.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      // A first finger or the mouse's main button; a second finger beside one that is down is not heard. (A new first
+      // finger also means the one followed before is gone, even if its lifting was never told.)
+      if (!m.open || !e.isPrimary || e.button !== 0) { return; }
+      m.pid = e.pointerId;
+      m.byHold = false;
+      m.ready = true;
+      m.z = zoomNow();
+      m.downMid = inMiddle(e);
+      m.disc.classList.toggle('hm-press', m.downMid);
+      try { layer.setPointerCapture(e.pointerId); } catch (err) {}
+      follow(true);
+      aimAt(e.clientX, e.clientY);
+    });
+    // A mouse shows which wedge it is over before it presses.
+    layer.addEventListener('pointermove', function (e) {
+      if (m.open && m.pid == null && e.pointerType === 'mouse') { m.ready = true; m.z = zoomNow(); aimAt(e.clientX, e.clientY); }
+    });
+    layer.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    layer.addEventListener('selectstart', function (e) { e.preventDefault(); });
+    return m;
+  }
+
+  // Makes an element open the ring when held. opts.target() gives what the ring sets right now (a room, the whole home
+  // or one light; nothing when there is nothing to set) and opts.icon is the drawing for the ring's middle. A plain tap
+  // stays the element's own. Safe to call again for the same element.
+  function holdMenu(el, opts) {
+    if (el.holdMenu) { return; }
+    el.holdMenu = opts;
+    // The class stops the page scrolling from this element and the phone selecting or calling out on a long press;
+    // both must be settled before the finger lands.
+    el.classList.add('holds');
+    el.addEventListener('pointerdown', function (e) {
+      if (!e.isPrimary || e.button !== 0 || pressed || (menu && menu.open)) { return; }
+      pressed = { el: el, opts: opts, id: e.pointerId, x: e.clientX, y: e.clientY, nowX: e.clientX, nowY: e.clientY, at: performance.now(),
+        box: el.getBoundingClientRect(), z: zoomNow(), timer: setTimeout(holdNow, HOLD_FOR) };
+      follow(true);
+      // Built while the finger waits, so the first opening grows as smoothly as every later one.
+      if (!menu) { menu = buildMenu(); }
+    });
+    // A right click, or the keyboard's menu key, opens it too. A phone that sends this for a long press is left to the
+    // hold above, which has already answered or been called off.
+    el.addEventListener('keydown', function (e) { if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { el.menuKeyAt = performance.now(); } });
+    el.addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+      if (e.pointerType === 'touch' || e.pointerType === 'pen' || pressed || (menu && menu.open)) { return; }
+      openMenu(el, opts, el.getBoundingClientRect(), e.button !== 2 || performance.now() - (el.menuKeyAt || -1e9) < 1000);
+    });
+    el.addEventListener('selectstart', function (e) { e.preventDefault(); });
+  }
+
+  // While a finger is being followed, its moves and its lifting are heard wherever they happen.
+  function follow(on) {
+    var f = on ? window.addEventListener : window.removeEventListener;
+    f.call(window, 'pointermove', holdMove, true);
+    f.call(window, 'pointerup', holdUp, true);
+    f.call(window, 'pointercancel', holdCancel, true);
+  }
+
+  function dropHold() {
+    clearTimeout(pressed.timer);
+    pressed = null;
+    follow(false);
+  }
+
+  // The finger stayed: the ring opens round the button as it stood when the finger landed (a pressed button may have
+  // shrunk since), and from here the finger belongs to the ring wherever it goes.
+  function holdNow() {
+    var h = pressed;
+    clearTimeout(h.timer);
+    pressed = null;
+    if (!openMenu(h.el, h.opts, h.box, false)) { follow(false); return; }
+    menu.pid = h.id;
+    menu.byHold = true;
+    menu.downAt = h.at;
+    menu.aimed = false;
+    menu.from = { x: h.nowX, y: h.nowY };
+    try { h.el.setPointerCapture(h.id); } catch (err) {}
+    aimAt(h.nowX, h.nowY);
+  }
+
+  function holdMove(e) {
+    if (pressed && e.pointerId === pressed.id) {
+      pressed.nowX = e.clientX;
+      pressed.nowY = e.clientY;
+      var dx = e.clientX - pressed.x, dy = e.clientY - pressed.y;
+      if (Math.sqrt(dx * dx + dy * dy) > HOLD_SLOP * pressed.z) { dropHold(); }
+    } else if (menu && menu.open && e.pointerId === menu.pid) {
+      aimAt(e.clientX, e.clientY);
+    }
+  }
+
+  function holdUp(e) {
+    // Up before the hold: a plain tap, and the element's own click goes ahead.
+    if (pressed && e.pointerId === pressed.id) { dropHold(); return; }
+    var m = menu;
+    if (!m || e.pointerId !== m.pid) { return; }
+    // The click this lifting makes is the ring's business, never the button's underneath.
+    quietUntil = performance.now() + 400;
+    if (!m.open) { m.pid = null; follow(false); return; }
+    aimAt(e.clientX, e.clientY);
+    var first = m.byHold, mid = inMiddle(e), tapped = !first && m.downMid && mid;
+    m.pid = null;
+    m.byHold = false;
+    m.downMid = false;
+    m.disc.classList.remove('hm-press');
+    follow(false);
+    if (m.aim >= 0) { pickWedge(m.aim); }
+    // A slow tap the ring caught: up in the middle soon after landing, never aimed anywhere. The ring goes and the
+    // button does what a tap on it does.
+    else if (first && (!m.ready || mid) && !m.aimed && performance.now() - m.downAt < TAP_UP) {
+      var el = m.trigger;
+      closeMenu();
+      el.click();
+    }
+    // The holding finger lifted in the middle, or without having gone anywhere: the ring stays open to tap.
+    else if (first && (!m.ready || mid)) { return; }
+    // A tap on the middle of a ring left open: every setting of what the ring is for.
+    else if (tapped) { openFromMenu(); }
+    else { closeMenu(); }
+  }
+
+  function inMiddle(e) {
+    var m = menu, dx = e.clientX / m.z - m.cx, dy = e.clientY / m.z - m.cy;
+    return Math.sqrt(dx * dx + dy * dy) < HOLE;
+  }
+
+  // The middle of the ring: the sheet of the room the ring is for, or the whole home's. For the whole home this is
+  // the only way to its sheet.
+  function openFromMenu() {
+    var t = menu.target;
+    closeMenu();
+    if (t) { openSheet(t); }
+  }
+
+  // The phone took the finger away (a call, a system gesture): nothing is picked and nothing is left waiting.
+  function holdCancel(e) {
+    if (pressed && e.pointerId === pressed.id) { dropHold(); return; }
+    if (!menu || e.pointerId !== menu.pid) { return; }
+    menu.pid = null;
+    menu.downMid = false;
+    menu.disc.classList.remove('hm-press');
+    follow(false);
+    closeMenu();
+  }
+
+  // Which wedge a point is on: none in the middle, and none at all until the finger has shown it means it (MEANT
+  // above). For the finger that opened the ring only the direction counts, however far it has slid: past the ring's
+  // edge it still aims at the wedge it points to, so a quick flick picks, even
+  // with the finger just outside the ring. Back in the middle it aims at nothing again. A tap or a mouse on a ring left open
+  // must be on a wedge as drawn (grown, for the one it is on): a press anywhere else closes the ring.
+  function aimAt(x, y) {
+    var m = menu, dx = x / m.z - m.cx, dy = y / m.z - m.cy, d = Math.sqrt(dx * dx + dy * dy);
+    if (!m.ready) {
+      var fx = x - m.from.x, fy = y - m.from.y;
+      if (d >= HOLE && Math.sqrt(fx * fx + fy * fy) <= MEANT * m.z) { return; }
+      m.ready = true;
+    }
+    var i = -1;
+    if (d >= HOLE) {
+      var k = Math.floor((((Math.atan2(dx, -dy) * 180 / Math.PI - 210) % 360 + 360) % 360) / 60);
+      if ((m.byHold || d <= RING * (k === m.aim ? GROW : 1)) && m.items[k].el.style.visibility !== 'hidden') { i = k; }
+    }
+    setAim(i);
+  }
+
+  function setAim(i) {
+    var m = menu;
+    if (m.aim === i) { return; }
+    if (m.aim >= 0) { m.items[m.aim].el.classList.remove('hm-on'); }
+    m.aim = i;
+    if (i >= 0) { m.items[i].el.classList.add('hm-on'); m.aimed = true; }
+    m.ring.classList.toggle('hm-aimed', i >= 0);
+  }
+
+  // Opens the ring round a button: centred on it, or as near as keeps the whole ring on the screen, clear of the
+  // status bar and the home indicator. It grows out of the button either way.
+  function openMenu(el, opts, box, keys) {
+    var t = opts.target();
+    if (!t || !settable(t) || !scenes.length || (menu && menu.open)) { return false; }
+    var m = menu || (menu = buildMenu());
+    clearTimeout(m.closing);
+    var z = zoomNow(), safe = m.safe.getBoundingClientRect();
+    var tx = (box.left + box.width / 2) / z, ty = (box.top + box.height / 2) / z;
+    var fit = function (v, lo, hi) { return Math.round(hi - lo < 2 * RING ? (lo + hi) / 2 : Math.max(lo + RING, Math.min(hi - RING, v))); };
+    m.cx = fit(tx, safe.left / z, safe.right / z);
+    m.cy = fit(ty, safe.top / z, safe.bottom / z);
+    m.ring.style.left = (m.cx - RING) + 'px';
+    m.ring.style.top = (m.cy - RING) + 'px';
+    m.ring.style.transformOrigin = (tx - m.cx + RING).toFixed(1) + 'px ' + (ty - m.cy + RING).toFixed(1) + 'px';
+    m.ring.setAttribute('aria-label', t.name);
+    m.ring.classList.remove('hm-aimed', 'hm-done');
+    m.disc.innerHTML = opts.icon;
+    m.disc.setAttribute('aria-label', t.name + ': every setting');
+    m.disc.classList.remove('hm-press');
+    m.downMid = false;
+    var five = fiveFor(t);
+    m.items.forEach(function (it, i) {
+      it.el.classList.remove('hm-on', 'hm-took');
+      if (i === 5) { return; }
+      var s = scene(five[i]) || null;
+      it.scene = s;
+      it.el.style.visibility = s ? '' : 'hidden';
+      if (!s) { return; }
+      it.el.style.background = sceneLook(s);
+      it.el.setAttribute('aria-label', s.name);
+      it.name.textContent = s.name;
+    });
+    m.opts = opts;
+    m.trigger = el;
+    m.z = z;
+    m.aim = -1;
+    m.pid = null;
+    m.byHold = false;
+    m.ready = false;
+    m.from = { x: 0, y: 0 };
+    m.open = true;
+    paintMenu();
+    // Read once so the ring starts small where it now stands, then grows.
+    void m.ring.offsetWidth;
+    m.el.classList.add('open');
+    // Opened from the keyboard, the keyboard is in it: arrows go round, Enter picks, Escape leaves.
+    if (keys) { m.items[0].el.focus(); }
+    return true;
+  }
+
+  // What changes while the ring is up: which scene the room has on now, and whether power will switch it off (lit in
+  // the room's own light, as its power button is) or on.
+  function paintMenu() {
+    var m = menu;
+    if (!m || !(m.open || m.el.classList.contains('open'))) { return; }
+    var t = m.opts.target();
+    if (!t || !settable(t)) { closeMenu(); return; }
+    m.target = t;
+    var now = showing(t), s = summary(t.members), power = m.items[5].el;
+    m.on = s.on > 0;
+    m.items.forEach(function (it, i) {
+      if (i === 5 || !it.scene) { return; }
+      var is = m.on && it.scene.id === now;
+      it.el.classList.toggle('hm-now', is);
+      if (is) { it.el.setAttribute('aria-current', 'true'); } else { it.el.removeAttribute('aria-current'); }
+    });
+    power.classList.toggle('hm-lit', m.on);
+    power.setAttribute('aria-label', m.on ? 'Switch off' : 'Switch on');
+    if (!m.on) { return; }
+    var cs = s.shades.length ? s.shades : [miredHex(s.warmth)];
+    power.style.setProperty('--c', cs[0]);
+    power.style.setProperty('--theme', cs.length > 1 ? pools(cs.slice(1).concat(cs[0]), 100) : 'none');
+    power.style.setProperty('--ink', inkOn(cs));
+  }
+
+  // The picked wedge stands out for a moment while the lights already change behind it, then the ring goes.
+  function pickWedge(i) {
+    var m = menu, it = m.items[i], t = m.target, on = m.on;
+    setAim(i);
+    it.el.classList.add('hm-took');
+    m.ring.classList.add('hm-done');
+    closeMenu(TOOK_FOR);
+    if (it.scene) { setScene(t, it.scene.id); } else { change(t, { on: !on }); }
+  }
+
+  function closeMenu(after) {
+    var m = menu;
+    if (!m || !m.open) { return; }
+    m.open = false;
+    // A finger still down when the ring goes (Escape, a call coming in) is followed until it lifts, so that lifting
+    // does not land on the button underneath.
+    if (m.pid == null) { follow(false); }
+    if (m.el.contains(document.activeElement)) { try { m.trigger.focus(); } catch (err) {} }
+    if (after) { m.closing = setTimeout(function () { m.el.classList.remove('open'); }, after); }
+    else { m.el.classList.remove('open'); }
+  }
+
+  // While the ring is up, and for a moment after a finger it followed has lifted, a click made by a pointer goes
+  // nowhere: the ring has already acted on that finger, and the button under it must not act on it again. The
+  // keyboard's own click (Enter on a wedge) goes through, but not one on the page under an open ring.
+  window.addEventListener('click', function (e) {
+    var up = menu && (menu.open || menu.el.classList.contains('open'));
+    if (e.detail === 0 ? !up || menu.el.contains(e.target) : !up && performance.now() >= quietUntil) { return; }
+    if (!up) { quietUntil = 0; }
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }, true);
+
+  window.addEventListener('keydown', function (e) {
+    var m = menu;
+    if (!m || !m.open) { return; }
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); closeMenu(); return; }
+    var step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) { return; }
+    e.preventDefault();
+    // Round the wedges that are there, then the middle (every setting).
+    var stops = m.items.filter(function (it) { return it.el.style.visibility !== 'hidden'; }).map(function (it) { return it.el; }).concat([m.disc]);
+    var at = stops.indexOf(document.activeElement);
+    stops[at < 0 ? (step > 0 ? 0 : stops.length - 2) : (at + step + stops.length) % stops.length].focus();
+  }, true);
+
+  // A scroll, a turned or resized screen, or the page going to the background takes the ring away, and a hold with it.
+  function leaveMenu() {
+    if (pressed) { dropHold(); }
+    closeMenu();
+  }
+  window.addEventListener('scroll', leaveMenu, true);
+  window.addEventListener('wheel', leaveMenu, { passive: true });
+  window.addEventListener('resize', leaveMenu);
+  window.addEventListener('pagehide', leaveMenu);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { leaveMenu(); } });
+
+  // Every room button and whole-home power button under an element gets the ring. Called whenever such buttons are
+  // (re)built; a button that already has it is left alone.
+  function attachHoldMenus(root) {
+    Array.prototype.forEach.call((root || document).querySelectorAll(HOLD_ROOMS), function (b) {
+      var name = b.getAttribute('data-room');
+      // The middle of the ring shows the room's own picture, the one on its button.
+      holdMenu(b, { icon: b.innerHTML, target: function () {
+        var card = cards.filter(function (c) { return c.target.kind === 'room' && c.target.name === name; })[0];
+        return card ? card.target : null;
+      } });
+    });
+    Array.prototype.forEach.call((root || document).querySelectorAll(HOLD_HOME), function (b) {
+      holdMenu(b, { icon: HOLD_HOUSE, target: function () { return house ? home() : null; } });
+    });
+  }
+  // The buttons the ring hangs on: the round room buttons on the phone's plan and its whole-home power button. The
+  // list of rooms that guests and wide screens see keeps its plain taps: there a finger on the plan must still scroll.
+  var HOLD_ROOMS = 'button.picon[data-room]';
+  var HOLD_HOME = '[data-home-power], #homepower';
+  attachHoldMenus(document);
+
+  // Notifications: only the home-screen app can get them on an iPhone. Once allowed, the phone signs
+  // up again on every open, so one that iOS quietly signed out comes back by itself.
+  function standalone() {
+    return window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  }
+
+  function setUpPush() {
+    if (!standalone() || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { return; }
+    navigator.serviceWorker.register('/sw.js').then(function (reg) {
+      if (Notification.permission === 'granted') { $('pushask').hidden = true; subscribe(reg); return; }
+      askForPush(reg, Notification.permission === 'denied');
+    }).catch(function () { $('pushask').hidden = true; });
+  }
+
+  function sayAsk(denied) {
+    $('pushsay').textContent = denied
+      ? 'Notifications are off for Home Control. Turn them on in Settings › Notifications › Home Control.'
+      : 'Get a notification when the air needs a window opened.';
+    $('pushon').hidden = denied;
+  }
+
+  // Whether this phone saw the whole house last time, so the ask can take its place before the cards, rather than
+  // arrive a second later and shove every card down by its height.
+  var WHOLE_KEY = 'home-control-whole-house';
+  function rememberWhole(whole) {
+    try { if (whole) { localStorage.setItem(WHOLE_KEY, '1'); } else { localStorage.removeItem(WHOLE_KEY); } } catch (e) {}
+  }
+  function remembersWhole() {
+    try { return localStorage.getItem(WHOLE_KEY) === '1'; } catch (e) { return false; }
+  }
+  function askEarly() {
+    if (!remembersWhole()) { return; }
+    if (!standalone() || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { return; }
+    if (Notification.permission === 'granted') { return; }
+    sayAsk(Notification.permission === 'denied');
+    $('pushask').hidden = false;
+    $('pushlater').onclick = function () { $('pushask').hidden = true; };
+  }
+
+  function askForPush(reg, denied) {
+    var box = $('pushask');
+    sayAsk(denied);
+    box.hidden = false;
+    $('pushlater').onclick = function () { box.hidden = true; };
+    $('pushon').onclick = function () {
+      // Straight from the tap, or iOS refuses to ask.
+      Notification.requestPermission().then(function (p) {
+        if (p === 'granted') { box.hidden = true; subscribe(reg); } else { askForPush(reg, p === 'denied'); }
+      });
+    };
+  }
+
+  function subscribe(reg) {
+    return fetch('/api/push/key', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('no key')); })
+      .then(function (answer) {
+        var key = bytes(answer.key);
+        return reg.pushManager.getSubscription().then(function (sub) {
+          // Signed up with another key (the server's was replaced): sign up again, or nothing arrives.
+          if (sub && sub.options.applicationServerKey && !same(new Uint8Array(sub.options.applicationServerKey), key)) {
+            return sub.unsubscribe().then(function () { return null; });
+          }
+          return sub;
+        }).then(function (sub) {
+          return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+        });
+      })
+      .then(function (sub) { return post('/api/push/subscription', sub.toJSON()); })
+      .catch(function () {});
+  }
+
+  function bytes(b64url) {
+    var s = atob(b64url.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((b64url.length + 3) % 4));
+    var out = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) { out[i] = s.charCodeAt(i); }
+    return out;
+  }
+
+  function same(a, b) {
+    if (a.length !== b.length) { return false; }
+    for (var i = 0; i < a.length; i++) { if (a[i] !== b[i]) { return false; } }
+    return true;
+  }
+
+  // Where the page was scrolled to, kept for this visit: when iOS drops the app in the background and loads it again,
+  // it opens where it was instead of back at the top. The faint cards take the place at once, the real ones as they are
+  // built, until the first touch or a few seconds have passed.
+  var SCROLL_KEY = 'page-scroll', keptScroll = 0, scrollSave = 0;
+  try { keptScroll = +sessionStorage.getItem(SCROLL_KEY) || 0; } catch (e) {}
+  if (keptScroll) { $('page').scrollTop = keptScroll; }
+  var dropKept = function () { keptScroll = 0; };
+  $('page').addEventListener('touchstart', dropKept, { passive: true, once: true });
+  $('page').addEventListener('wheel', dropKept, { passive: true, once: true });
+  setTimeout(dropKept, 5000);
+  $('page').addEventListener('scroll', function () {
+    if (scrollSave) { return; }
+    scrollSave = requestAnimationFrame(function () {
+      scrollSave = 0;
+      try { sessionStorage.setItem(SCROLL_KEY, String(Math.round($('page').scrollTop))); } catch (e) {}
+    });
+  }, { passive: true });
+
+  // The scenes first, so the cards can show them; the house follows on the live stream. Not read: ask again (5 s,
+  // then up to every minute), or the cards and sheets go without their scenes until the app is opened again.
+  // ── The last picture of the house, kept on the phone ──
+  // As the home-screen app the page keeps what the live stream last said, who this is, the scenes, the energy and where
+  // the sensor stands (osmosisSnap, the fleet's shared store), and draws that at once on the next open instead of
+  // waiting for the stream. The lights, the people and the air may have changed since, so it shows faded and can't be
+  // tapped until the fresh stream has spoken and the opening has played; then the fresh news is drawn in place.
+  var snap = window.osmosisSnap || null;
+  var KEPT_FOR = 3 * 864e5;
+  var STREAM_ORDER = ['house', 'speaker', 'laundry', 'sensor', 'reflex', 'follow', 'where', 'air', 'lefton', 'brightest', 'daylight'];
+  var lastSaid = {}, keepSoon = 0, keptScenes = null, wholeStarted = false;
+  var holding = false, batching = false, replaying = false, heldQ = [], meReady = false, freshIn = false, freshTimer = 0;
+  var mapIn = null;
+
+  function keepLater() {
+    if (!snap || holding) { return; }
+    clearTimeout(keepSoon);
+    keepSoon = setTimeout(keepNow, 1000);
+  }
+  function keepNow() {
+    clearTimeout(keepSoon);
+    if (!holding && lastSaid.house) { keepAs('stream', JSON.stringify(lastSaid)); }
+  }
+  // Nothing is kept again once this visitor was found signed out or shut out, until the page starts over.
+  var keptGone = false;
+  function keepAs(name, text) {
+    if (snap && !keptGone) { snap.keep(name, text); }
+  }
+  function keptJson(name) {
+    try { return JSON.parse(snap.get(name, KEPT_FOR) || 'null'); } catch (e) { return null; }
+  }
+
+  function drawKept() {
+    if (!snap) { return; }
+    var me = keptJson('me'), stream = keptJson('stream');
+    if (!me || !stream || !stream.house) { return; }
+    access = { whole: !!me.whole, kept: true };
+    keptScenes = snap.get('scenes', KEPT_FOR);
+    try { if (keptScenes) { scenes = JSON.parse(keptScenes); } } catch (e) { keptScenes = null; }
+    if (access.whole) {
+      energy = keptJson('energy');
+      placement = keptJson('placement');
+    } else {
+      Array.prototype.forEach.call($('rooms').querySelectorAll('[data-whole]'), function (g) { g.remove(); });
+      setPaged(false);
+      $('pushask').hidden = true;
+      ghosts = $('rooms').innerHTML;
+    }
+    replaying = true;
+    STREAM_ORDER.forEach(function (name) {
+      if (stream[name] == null) { return; }
+      try { HEARD[name](JSON.parse(stream[name])); lastSaid[name] = stream[name]; } catch (e) { /* drawn without it */ }
+    });
+    replaying = false;
+    document.documentElement.classList.add('kept');
+    opening = false;
+    render();
+    holding = true;
+    if (access.whole) {
+      // The opening waits for the floor plan's map too, so it never pops in mid-move (at most 1.8 s, the opening's own cap).
+      try { window.osmosisStartHold = new Promise(function (r) { mapIn = r; }); } catch (e) {}
+      startWholeHouse();
+    } else {
+      snap.drawn();
+    }
+  }
+
+  // Fresh news while the kept picture shows waits in line; the stream's opening has all arrived once the daylight plan
+  // (a guest's: the follow switches) is in, as when the page opens without one.
+  function holdNews(name, e) {
+    heldQ.push([name, e]);
+    if (name === 'daylight' || name === 'follow') { freshIn = true; letFreshIn(); }
+    if (name === 'house' && !freshTimer) { freshTimer = setTimeout(function () { freshIn = true; letFreshIn(); }, 400); }
+  }
+  // The fresh state goes in the moment it is all here, even while the opening still plays: the cards are updated in
+  // place, so nothing the opening moves is replaced. Waiting for the opening to finish first kept the faded picture up
+  // for half a second after the real one had arrived.
+  function letFreshIn() {
+    if (!holding || !freshIn || !meReady) { return; }
+    clearTimeout(freshTimer);
+    holding = false;
+    var q = heldQ;
+    heldQ = [];
+    batching = true;
+    q.forEach(function (p) { hear(p[0], p[1]); });
+    batching = false;
+    render();
+    paintEnergyCard();
+    paintMapSensor();
+    document.documentElement.classList.remove('kept');
+    keepNow();
+  }
+  // Signed out or no longer allowed: nothing kept stays on the phone or on the screen.
+  function forgetKept() {
+    keptGone = true;
+    if (snap) { snap.forget(); }
+    if (!holding) { return; }
+    holding = false;
+    heldQ = [];
+    document.documentElement.classList.remove('kept');
+    house = null;
+    cards = [];
+    built = '';
+    $('rooms').innerHTML = '';
+    pagerEl = null;
+    setPaged(false);
+    $('alloff').hidden = true;
+  }
+
+  function loadScenes(wait) {
+    (early('scenes') || fetch('/api/scenes', { credentials: 'same-origin' }))
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('scenes ' + r.status)); })
+      .then(function (list) {
+        var text = JSON.stringify(list);
+        keepAs('scenes', text);
+        scenes = list;
+        // The same as the kept list the page was drawn with: the cards stay as they are.
+        if (text === keptScenes) { return; }
+        built = '';
+        render();
+      })
+      .catch(function () { setTimeout(function () { loadScenes(Math.min(wait * 2, 60000)); }, wait); });
+  }
+  drawKept();
+  loadScenes(5000);
+  loadUsed(5000);
+  askEarly();
+  connect();
+  loadAccess();
+
+  // Everything past the lights, once the login service has said this person may see the whole house.
+  function startWholeHouse() {
+    if (wholeStarted) { return; }
+    wholeStarted = true;
+    rememberWhole(true);
+    loadFlat();
+    setUpPush();
+    loadEnergy();
+    setInterval(loadEnergy, 60000);
+    loadPlacement();
+    setInterval(loadPlacement, 60000);
+    // The lights' history, once the page is idle, so a room's sheet opens with its last change already in place.
+    (window.requestIdleCallback || function (f) { return setTimeout(f, 1500); })(loadLog);
+  }
+})();

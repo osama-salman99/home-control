@@ -1,0 +1,133 @@
+# home-control
+
+A web app for running a home's Zigbee lights from the phone, with a radar presence sensor that switches rooms on
+and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's home screen.
+
+What it does:
+
+- **Lights.** Every bulb and room your Zigbee2MQTT knows, with power, brightness, warmth, colour and scenes (seven
+  whites, a night light and fifteen colour scenes spread over a room's bulbs). A press-and-hold ring offers each
+  room's most used scenes. Changes show at once and are confirmed by the bulbs' own reports, streamed to the page.
+- **The lights follow the sensor.** With an ESPHome radar sensor (an LD2450 tracker, optionally an LD2412 range
+  radar) and a floor plan, the living room and the kitchen switch on when someone walks in and off a few seconds
+  after the last person leaves. Each room has its own "follow the sensor" switch. Someone sitting still is held by
+  the range radar, and a reading just past an inner wall is not taken for an arrival.
+- **Time of day.** A room the sensor switches on comes on at the level for the part of the day: full by day, less
+  in the evening, just enough to find your way at night. Day follows the sun when the home's location is known,
+  otherwise the clock.
+- **The sensor view.** The floor plan drawn to scale, in 3D, with each tracked person, the range radar's arc and a
+  day of recordings to scroll back through. The sensor places itself again after it is moved, by fitting the spots
+  people stay at to the spots they used before.
+- **Energy.** Each bulb's draw is estimated from how it is set and its model's figures, added up per day, and
+  shown with a cost per kWh. Good to about a quarter either way: nothing measures it.
+- **Light history.** One line per change, with what made it: the page, the sensor rule, the daylight rule, or
+  something outside the app (a wall switch, a remote).
+- **Alerts.** A light or the speaker left on in an empty home, CO2 too high, a wash or dry finished, the washer's
+  drum clean due. Sent as Web Push to the home-screen app, or to an [ntfy](https://ntfy.sh) topic when one is set.
+- **Speaker and laundry (optional).** A Bluetooth speaker's power and a Samsung washer and dryer (programs, your own
+  presets, start, pause, a rinse after each wash), each through a small bridge of your own that speaks MQTT.
+- **Guests.** The owner may do everything; a guest with the `home-control:lights` privilege sees the lights and
+  scenes only. Every other call needs `home-control:view` (to see) or `home-control:edit` (to change settings).
+
+There is no database: the app keeps its state in JSON files in `data/` next to the jar.
+
+## What it needs
+
+- **An MQTT broker with [Zigbee2MQTT](https://www.zigbee2mqtt.io/).** The app reads `<base>/bridge/devices`,
+  `<base>/bridge/groups` and each bulb's state, and writes only `<base>/<bulb or room>/set` and `/get`. Give its
+  MQTT login no more than that. Rooms are Zigbee2MQTT groups.
+- **The sign-in library** (auth-core, a git submodule) and a login
+  service that sets its signed cookie at `https://auth.<your domain>/`. The app refuses to start without the domain
+  and the owner's name.
+- **Optional, an ESPHome radar sensor** publishing over MQTT under one prefix (`sensor/` by default): an LD2450
+  tracker's targets, and if present an LD2412 range radar's gates, an SCD40's CO2 and an LTR390's light level.
+- **Optional, a speaker bridge** that publishes `speaker/state` (`{"available", "name", "on", "battery", "error"}`)
+  and takes `{"power": "on"|"off"}` on `speaker/set`.
+- **Optional, a laundry bridge** that publishes `laundry/<washer|dryer>/state` and takes commands on
+  `laundry/<id>/set`, in the machines' own attribute names (see `laundry/`).
+
+Cards for the sensor, speaker and machines appear only once they have reported.
+
+## Running it
+
+```bash
+git submodule update --init
+./gradlew clean build --parallel
+java -jar build/libs/home-control-*.jar
+```
+
+Without `HOME_MQTT_URL` the page says the house is not set up and sends nothing. `--home.gateway=demo` runs a made-up
+house of three rooms with a pretend sensor, speaker, washer and dryer, for working on the page without any hardware.
+
+The app listens on 127.0.0.1:8300 and its health check on 127.0.0.1:8301 (`SERVER_PORT`, `MANAGEMENT_SERVER_PORT`);
+put a reverse proxy with TLS in front of it.
+
+## Settings
+
+Set them as environment variables. Every other key under `home:` in `src/main/resources/application.yml` can be set
+the same way (upper case, dots and dashes as underscores).
+
+| Setting | Default | What it is |
+|---|---|---|
+| `BASE_DOMAIN` | *(required)* | The domain your apps live under; the sign-in cookie is shared across it. |
+| `ADMIN_USERNAME` | *(required)* | The owner's login name: the one user with every privilege. |
+| `SSO_SIGNING_KEY` | *(empty)* | The key the login service signs its cookie with. Empty: nobody can sign in. |
+| `HOME_FILE` | `data/home.json` | The home file (below). Missing: no floor plan, the server's time zone, no location. |
+| `HOME_LAUNDRY_PRESETS_FILE` | `data/laundry-presets.json` | Your own laundry shortcuts (below). Missing: the machines' own programs only. |
+| `HOME_SITE_URL` | `https://home-control.<BASE_DOMAIN>` | The app's own address, for links in notifications and as the push sender's contact. |
+| `HOME_MQTT_URL` | *(empty)* | The broker, e.g. `tcp://10.0.0.2:1883`. Empty: nothing is sent anywhere. |
+| `HOME_MQTT_USERNAME` | *(empty)* | The app's MQTT login. |
+| `HOME_MQTT_PASSWORD` | *(empty)* | Its password. |
+| `HOME_SENSOR_TOPIC` | `sensor/` | The radar sensor's ESPHome topic prefix. |
+| `HOME_PRICE_PER_KWH` | `0.30` | What a kWh costs, for the energy card. |
+| `HOME_SHARED_WITH` | *(empty)* | One other site (its origin) that may read the sensor and the lights with the visitor's login, such as a floor-plan app. Empty: none. |
+| `HOME_ALERTS_NTFY_URL` | *(empty)* | An ntfy topic's full address, used when the phone has no push sign-up. Empty: no ntfy. Anyone who knows a topic's name can read it, so pick a long random one. |
+| `HOME_STANDBY_OTHER` | *(empty)* | For zero-downtime deploys: the other copy's handover address (below). Empty: always the only copy. |
+
+## The home file
+
+Everything about your home lives in one JSON file, read once at start-up; edit it and restart.
+`src/test/resources/example/home.json` is a complete made-up example.
+
+| Field | What it is |
+|---|---|
+| `zone` | The home's time zone, e.g. `Europe/Madrid`. Missing: the server's. |
+| `location` | `{"latitude", "longitude"}`, to about a kilometre, for sunrise and sunset. Missing: day is 07:00 to 19:00. |
+| `plan` | The floor plan (below). Missing: the page lists the rooms, and the sensor rule follows nobody. |
+| `sensor` | `{"x", "z", "height", "facing"}`: where the sensor first stood, in floor metres, its height in metres and its facing in degrees. Missing: a corner of the plan, 2 m up. Once the sensor has placed itself, `data/sensor-placement.json` wins. |
+
+The plan is in metres from the corner at the window wall: `x` across, `z` into the home. The lights rule knows three
+areas: the living room and the bedroom side by side along the window wall, and the kitchen (with any hall) behind them.
+
+| Plan field | What it is |
+|---|---|
+| `width`, `depth` | The outside size, outer walls included. |
+| `inner` | `[x1, z1, x2, z2]`: the inside of the outer walls. |
+| `bedroomWall` | The `x` of the wall between the living room and the bedroom. |
+| `bedroomEnd` | The `z` where the bedroom ends and the kitchen side begins. |
+| `bathroomWall` | The `x` beyond which, on the kitchen side, is the bathroom (no area). |
+| `door` | `[from, to]` along `z`: the gap in the bedroom wall. |
+| `seenThroughWall` | Optional `{"at", "upTo"}`: from the window wall up to `z = upTo`, the bedroom starts at `x = at` instead. A radar reads someone lying in a bed against a wall as a little on the near side of it. |
+| `sharedFrom` | Optional `z` from which the living room's far end also lights the kitchen. |
+| `walls` | Drawing only: `[x1, z1, x2, z2, thickness]` centre lines, door gaps left out. |
+| `glazing` | Drawing only: windows, `[x1, z1, x2, z2]`. |
+| `areas` | Drawing only: `{"id": "LIVING_ROOM"|"BEDROOM"|"KITCHEN", "name", "at": [x, z], "icon": [x, z]}`, where each area's name and icon stand. |
+| `machines` | Drawing only: `[x, z]` of the washer and dryer. |
+| `otherRooms` | Drawing only: `[name, x, z, letter size]` for rooms that are no area, such as a bathroom. |
+
+The rooms the rule switches are the Zigbee2MQTT groups named `Living room` and `Kitchen`.
+
+## Laundry presets
+
+`src/test/resources/example/laundry-presets.json` is a made-up example: one list per machine (`washer`, `dryer`),
+each preset with an `id`, a `name` and an `icon`, the machine program's `code`, the settings it puts on (`uses`:
+`{"key", "value"}`), the most it takes (`load`), for the washer how much `detergent` and `softener`, a short `note`,
+and `more: true` to fold it away under "More".
+
+## Two copies during a deploy
+
+A deploy can run two copies side by side for a few seconds, so the page never goes down. Only one copy has the house
+at a time: it alone talks to the broker, runs the timers and writes `data/`. A copy that starts while the other has
+the house waits (`HOME_STANDBY_OTHER`); `POST /actuator/handover` on the local health port then moves the house
+across. If the other copy stops answering, the waiting one takes the house after about 6 seconds. A single copy
+needs none of this.

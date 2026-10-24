@@ -1,0 +1,111 @@
+spring:
+  application:
+    name: home-control
+  web:
+    error:
+      # Lets the page show why a change was refused ("That is not a phone's push subscription.").
+      # Spring Boot 4 moved this from server.error and ignores the old name.
+      include-message: always
+
+server:
+  port: 8300
+  address: 127.0.0.1
+  # Caddy terminates TLS; honour X-Forwarded-* so redirects use the external https host.
+  forward-headers-strategy: framework
+
+management:
+  server:
+    # Actuator on its own 127.0.0.1-only port, never proxied. The deployer polls it to decide
+    # rollback; on the main port the SSO wall's 302 would read as healthy.
+    port: 8301
+    address: 127.0.0.1
+  endpoints:
+    web:
+      exposure:
+        # handover: the deployer moves the house from the old copy to the new one (see Standby).
+        include: health,handover
+
+logging:
+  level:
+    work.osmosis.homecontrol: INFO
+    # Paho logs every reconnect attempt through java.util.logging; ours already says it once.
+    org.eclipse.paho: WARN
+
+osmosis:
+  auth:
+    # Every privilege here starts with this: a guest gets home-control:lights, the owner holds everything.
+    service: home-control
+    app-name: Home Control
+    public-paths: /sw.js,/favicon.svg,/manifest.json,/icon-192.png,/icon-512.png,/icon-maskable-512.png,/startup-dark.png
+    # The deployer's handover call has no form token; it only exists on the 127.0.0.1-only management port.
+    csrf-ignore-patterns: /actuator/handover
+
+home:
+  # What this home is like: where it is, its time zone, its floor plan and where the sensor first stood. Read
+  # once at start-up; with none, the page lists the rooms and the sensor rule follows nobody. See README.
+  file: ${HOME_FILE:data/home.json}
+  # The app's own address for links in notifications; empty: https://home-control.<the site's domain>.
+  site-url: ${HOME_SITE_URL:}
+  standby:
+    # During a deploy two copies run side by side; this is the other copy's handover address, from its slot
+    # file. A copy that starts while that one has the house waits for it. Empty: always the only copy.
+    other: ${HOME_STANDBY_OTHER:}
+  # Where the lights are: "mqtt" is the house itself, through the tunnel to the Pi; "demo" is a
+  # pretend house with the same rooms and bulbs, for working on the page without one.
+  gateway: mqtt
+  mqtt:
+    # The message hub on the Pi, seen from the VPS through the tunnel. Empty until the tunnel is up:
+    # the page then says the house is not connected yet, and nothing is sent anywhere.
+    url: ${HOME_MQTT_URL:}
+    username: ${HOME_MQTT_USERNAME:}
+    password: ${HOME_MQTT_PASSWORD:}
+    # Zigbee2MQTT's base topic on the Pi.
+    base-topic: zigbee2mqtt
+    # The radar sensor's ESPHome topic prefix.
+    sensor-topic: ${HOME_SENSOR_TOPIC:sensor/}
+  daylight:
+    # The share of the brightest daylight the living room is kept at, as picked on the page.
+    file: data/daylight.json
+  lights:
+    # Every change to the lights with what made it (the page, the sensor rule, the daylight rule, or the light
+    # itself), one line each, kept next to the jar for 400 days. Empty to keep none.
+    history-file: data/lights-history.jsonl
+  scenes:
+    # Which scenes each room is given most from the page, each pick with its time, kept next to the jar: the round
+    # menu under a held room offers the five most used of the last 90 days. Empty to keep them in memory only.
+    used-file: data/scene-use.json
+  energy:
+    # The lights' estimated use, per bulb per day, kept next to the jar so a restart keeps the history.
+    file: data/energy.json
+    # What a kWh costs, for the euro figures (HOME_PRICE_PER_KWH): an example price; set your own.
+    price-per-kwh: ${HOME_PRICE_PER_KWH:0.30}
+  # The most changes the page may send: a burst of this many, then this many a second. A slider
+  # sends a few a second while it is dragged; this only stops something running away.
+  rate:
+    burst: 30
+    per-second: 10
+  sensor:
+    # The one other site that may read the sensor, with the visitor's login (HOME_SHARED_WITH), such as a
+    # planner showing the home in 3D. Empty: none.
+    shared-with: ${HOME_SHARED_WITH:}
+    # Everything the sensor says, at full rate, kept next to the jar for record-keep-days and then deleted
+    # (a year, about 1 GB, to learn from). The page plays back and charts the last keep-days of it.
+    # Only on the VPS, and only shown to someone signed in. Empty to record nothing.
+    record-dir: data/sensor
+    record-keep-days: 365
+    keep-days: 7
+    # "I'm in the living room" / "I'm not": one line per tap with what the sensor saw, read later by hand.
+    feedback-file: data/feedback.jsonl
+  reflex:
+    # The lights rule's policy (follow the sensor or not, the wait before switching off), kept across restarts.
+    file: data/reflex.json
+  # Notifications to the phone: the push key and the phones signed up for it, and whether the CO2 alert has gone.
+  push:
+    file: data/push.json
+  alerts:
+    file: data/air-alert.json
+    # When the phone has no working push sign-up: an ntfy topic's address (HOME_ALERTS_NTFY_URL). Empty: none.
+    ntfy-url: ${HOME_ALERTS_NTFY_URL:}
+  # When the phone is told something is still on in an empty home, and whether it has been told this time.
+  left-on:
+    file: data/left-on.json

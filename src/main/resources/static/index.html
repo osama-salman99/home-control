@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Home Control</title>
+<meta name="color-scheme" content="light dark">
+<!-- The page's own background, before anything else arrives, so iOS never shows a blank light frame while it opens. -->
+<style>html{background:#150E0D}@media (prefers-color-scheme: light){html{background:#F8F2F1}}</style>
+<!-- The first data is asked for here, while the styles and the script still load, rather than once app.js has run: who
+     this is, the scenes, and the live stream of the house (what it says before app.js listens is kept for it), plus the
+     floor plan's drawing for someone who saw the whole house last time. app.js takes these over (window.__boot). -->
+<script>
+(function () {
+  var b = window.__boot = { q: [] };
+  try {
+    b.me = fetch('/osmosis/me', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
+    b.me.catch(function () {});
+    b.scenes = fetch('/api/scenes', { credentials: 'same-origin' });
+    b.scenes.catch(function () {});
+    var es = b.es = new EventSource('/api/events');
+    ['house', 'speaker', 'laundry', 'sensor', 'reflex', 'follow', 'air', 'daylight', 'brightest', 'lefton', 'where'].forEach(function (t) {
+      es.addEventListener(t, function (e) { if (b.q) { b.q.push(e); } });
+    });
+    es.addEventListener('error', function () { b.failed = true; });
+    if (localStorage.getItem('home-control-whole-house') === '1') {
+      b.flat = import('/flat.js?v=@OSMOSIS_VERSION@');
+      b.flat.catch(function () {});
+      /* Someone who sees the whole house gets two screens (app.css, html.paged), swiped on a phone and side by side from 720px wide: the
+         placeholders stand that way from the first frame. A guest keeps the list. */
+      document.documentElement.classList.add('paged');
+    }
+  } catch (e) {}
+})();
+</script>
+<!-- Opening from the home screen: the parts settle into place like iOS after unlocking; light mode fades up from dark. -->
+<!-- The shared scripts come from the site's main domain: this page's address without its first part
+     (app.example.org loads them from example.org). The page works without them. -->
+<script>window.osmosisRoot = 'https://' + location.hostname.replace(/^[^.]+\./, '');
+document.write('<script src="' + osmosisRoot + '/osmosis-start.js?2"><\/script>');</script>
+<script>
+/* In its first frame as a home-screen app, iOS reports no status bar (a top safe area of 0) and then
+   moves the whole page down by it. The page keeps the height this phone reported last time and uses
+   it from the first frame, so nothing jumps (the bar's padding takes the larger of the two). */
+(function () {
+  /* Looks for three seconds, counted in time: on some iPhones iOS reports no status bar for longer than
+     half a second; a shorter look remembers nothing and the top sits under iOS's frosted top blur. */
+  var root = document.documentElement, last = 0, until = performance.now() + 3000;
+  try { last = +localStorage.getItem('safe-top') || 0; } catch (e) {}
+  /* Nothing remembered yet (a first start, or a fresh install): use this screen size's usual status-bar height, so the
+     top starts below the blur; the real height replaces it once iOS reports one. */
+  var guess = { 874: 62, 956: 62, 852: 59, 932: 59, 912: 59, 844: 47, 926: 47, 896: 48, 812: 44 }[Math.max(screen.height, screen.width)] || 20;
+  root.style.setProperty('--safe-top-last', (last || guess) + 'px');
+  var probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:env(safe-area-inset-top);visibility:hidden;pointer-events:none';
+  root.appendChild(probe);
+  var app = matchMedia('(display-mode: standalone) and (orientation: portrait)');
+  /* iOS may not report the page as a home-screen app in its first frame either, so the page also
+     marks itself from navigator.standalone, which is set from the start, and the bar uses that. */
+  var upright = matchMedia('(orientation: portrait)');
+  function mark() { root.classList.toggle('ios-app', navigator.standalone === true && upright.matches); }
+  mark();
+  if (upright.addEventListener) { upright.addEventListener('change', mark); }
+  function look() {
+    var top = Math.round(probe.getBoundingClientRect().height);
+    if (top > 0 && (app.matches || (navigator.standalone === true && upright.matches))) {
+      if (top !== last) { try { localStorage.setItem('safe-top', top); } catch (e) {} }
+      probe.remove();
+    } else if (performance.now() < until) { requestAnimationFrame(look); } else { probe.remove(); }
+  }
+  look();
+})();
+</script>
+<meta name="theme-color" content="#F8F2F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#150E0D" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Home Control">
+<!-- The font comes from here, not Google, fetched with the page. "optional" with the preload: the first frame waits the moment it takes, and the text never swaps font (and shifts) once drawn. -->
+<link rel="preload" href="/fonts/manrope-v23-latin.woff2" as="font" type="font/woff2" crossorigin>
+<style>@font-face { font-family: 'Manrope'; src: url('/fonts/manrope-v23-latin.woff2') format('woff2'); font-weight: 200 800; font-display: optional; }
+:root { --logo: url(/favicon.svg?v=@OSMOSIS_VERSION@); }</style>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/favicon.svg?v=@OSMOSIS_VERSION@" type="image/svg+xml">
+<!-- The header logo is this file used as a stencil; fetched with the page rather than after the style sheet, it is drawn with the title instead of a moment later. With the release in its address it is kept for a year, so an open never waits for it. -->
+<link rel="preload" href="/favicon.svg?v=@OSMOSIS_VERSION@" as="image" type="image/svg+xml" crossorigin>
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<!-- What iOS shows while it starts the home-screen app: only the page's empty dark background, the same colour as its first frame. -->
+<link rel="apple-touch-startup-image" media="screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="/startup-dark.png">
+<link rel="stylesheet" href="/brand.css?v=@OSMOSIS_VERSION@">
+<link rel="stylesheet" href="/app.css?v=@OSMOSIS_VERSION@">
+</head>
+<body>
+<div class="field" id="field"></div>
+<div class="wrap">
+  <!-- Fixed above the page: the name and the connection never scroll away; only #page scrolls. -->
+  <header class="bar">
+    <div class="titlerow">
+      <h1><span class="logo" aria-hidden="true"></span>Home Control</h1>
+    </div>
+    <p class="phase" id="phase" hidden><span class="dot"></span><span id="say"></span></p>
+    <div id="problem" class="notice" hidden></div>
+    <div id="pushask" class="notice calm pushask" hidden>
+      <span id="pushsay">Get a notification when the air needs a window opened.</span>
+      <span class="askbtns"><button class="btn small" id="pushon" type="button">Turn on</button><button class="btn small" id="pushlater" type="button">Not now</button></span>
+    </div>
+  </header>
+  <main id="page"><div class="list" id="rooms">
+    <!-- Faint cards where the rooms will appear, until home first answers: three rooms, the speaker, the sensor, energy, then the whole house.
+         data-whole: only for someone who may see the whole house; a guest's page drops them. -->
+    <!-- Two columns on a wide screen: the home at a glance (plan and tiles), then the rooms; on a guest's phone one list. -->
+    <div class="col side" data-whole>
+      <section class="card plan ghost" aria-hidden="true" data-whole><i class="g-plan"></i></section>
+      <div class="minis ghost-minis" aria-hidden="true" data-whole><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section></div>
+    </div>
+    <div class="col main">
+      <section class="card ghost" aria-hidden="true"><span class="g-head"><span><i class="g-name" style="--w:100px"></i><span class="g-chips"><i></i><i style="--w:59px"></i></span></span><i class="g-power"></i></span><span class="g-strip"><i></i><i></i><i></i><i></i><i></i></span></section>
+      <section class="card ghost" aria-hidden="true"><span class="g-head"><span><i class="g-name" style="--w:138px"></i><span class="g-chips"><i></i><i style="--w:59px"></i></span></span><i class="g-power"></i></span><span class="g-strip"><i></i><i></i><i></i><i></i><i></i></span></section>
+      <section class="card ghost" aria-hidden="true"><span class="g-head"><span><i class="g-name" style="--w:118px"></i><span class="g-chips"><i></i><i style="--w:59px"></i></span></span><i class="g-power"></i></span><span class="g-strip"><i></i><i></i><i></i><i></i><i></i></span></section>
+      <section class="card home ghost" aria-hidden="true"><span class="g-head"><span><i class="g-name" style="--w:150px"></i><span class="g-chips"><i></i></span></span></span><span class="g-strip"><i></i><i></i><i></i><i></i><i></i></span><span class="g-follow" data-whole><i></i><i></i></span></section>
+    </div>
+    <!-- On a phone, for someone who sees the whole house: two screens side by side, the plan with its two round buttons, then the things. -->
+    <div class="pager" aria-hidden="true" data-whole>
+      <div class="pscreen plan"><div class="plan-box ghost"><i></i></div><div class="plan-side ghost"><i></i><i></i></div></div>
+      <div class="pscreen things"><div class="devs"><section class="card ghost"><i></i></section><section class="card ghost"><i></i></section></div><section class="card trio ghost"><i></i><i></i><i></i></section></div>
+    </div>
+  </div></main>
+  <!-- The phone's two screens: a dot each, the lit one moving with the finger; a tap goes to that screen. -->
+  <div class="pdots" id="dots" role="tablist" aria-label="Screens"><button type="button" role="tab" data-screen="0" aria-selected="true" aria-label="Home plan"></button><button type="button" role="tab" data-screen="1" aria-selected="false" aria-label="Things at home"></button><i class="plit" aria-hidden="true"></i></div>
+  <!-- Reopened on the second screen: the placeholders stand there before anything is drawn, so nothing slides. -->
+  <script>
+  (function () {
+    try {
+      if (sessionStorage.getItem('page-screen') !== '1' || !document.documentElement.classList.contains('paged') || !matchMedia('(max-width: 719.98px)').matches) { return; }
+      var p = document.querySelector('#rooms > .pager');
+      p.scrollLeft = p.clientWidth;
+      document.getElementById('dots').style.setProperty('--p', '1');
+    } catch (e) {}
+  })();
+  </script>
+  <!-- Floats over the bottom of the page, under the thumb, while any light is on. -->
+  <button class="alloff" id="alloff" type="button" aria-label="Switch every light off" title="Switch every light off" hidden><svg class="mark" viewBox="6 8 88 84" aria-hidden="true"><mask id="alloffmark" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><rect width="100" height="100" fill="#fff"/><path d="M41.5 56.5A13 13 0 1 0 58.5 56.5" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/><path d="M50 50V65" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/></mask><path mask="url(#alloffmark)" d="M50 12L90 46H81V82Q81 88 75 88H25Q19 88 19 82V46H10Z" fill="currentColor" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/></svg></button>
+</div>
+
+<!-- One room's panel, opened from its card. -->
+<div id="sheet" hidden><div id="scrim"></div><div id="panel" role="dialog" aria-modal="true" aria-labelledby="panel-title"></div></div>
+
+<div id="osmosis-ver">@OSMOSIS_VERSION@</div>
+<script>document.write('<script src="' + osmosisRoot + '/osmosis-badge.js"><\/script>');</script>
+<script>(function () { var s = document.createElement('script'); s.src = osmosisRoot + '/osmosis-fit.js?2'; s.defer = true; document.head.appendChild(s); })();</script>
+<script src="/app.js?v=@OSMOSIS_VERSION@"></script>
+</body>
+</html>

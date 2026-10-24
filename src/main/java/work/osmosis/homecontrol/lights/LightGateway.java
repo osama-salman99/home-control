@@ -1,0 +1,17 @@
+package work.osmosis.homecontrol.lights;
+
+/**
+ * The way to the house. The app does not care how it gets there: the real one talks MQTT through the
+ * tunnel to the Pi, the demo one keeps a pretend house in memory.
+ */
+public interface LightGateway {
+
+    /** The house as last heard. */
+    House house();
+
+    /** Sends a change to the bulb or room with this name. {@link Lights} has already checked both. */
+    void send(String name, Change change);
+
+    /** Called after anything in {@link #house()} changes, from whichever thread heard it. */
+    void listen(Runnable onChange);
+}
