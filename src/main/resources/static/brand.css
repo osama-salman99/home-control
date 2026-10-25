@@ -1,0 +1,4 @@
+/* home-control's colour. Generated from the shared colour list, along with the icons beside this file:
+   change it there, never here. */
+:root { --brand: #FF6F5E; --brand-ink: #FF6F5E; --brand-deep: #6A1E16; --home-control: #FF6F5E; --home-control-ink: #FF6F5E; }
+@media (prefers-color-scheme: light) { :root { --brand-ink: #B23A2C; --home-control-ink: #B23A2C; } }
