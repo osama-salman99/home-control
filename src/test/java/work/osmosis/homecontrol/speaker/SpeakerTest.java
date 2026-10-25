@@ -36,19 +36,37 @@ class SpeakerTest {
     @Test
     void readsTheBridgesReport() {
         Speaker s = read("{\"available\": true, \"name\": \"Speaker\", \"on\": true, \"battery\": 64, \"volume\": 35, \"error\": null}");
-        assertThat(s).isEqualTo(new Speaker(true, "Speaker", true, 64, 35, null));
+        assertThat(s).isEqualTo(new Speaker(true, "Speaker", true, false, 64, 35, null));
         // Its last will, said by the hub when the bridge goes away.
         assertThat(read("{\"available\": false}").available()).isFalse();
         assertThat(read("not json").available()).isFalse();
         // Off: nothing known about battery or volume; numbers out of range are held to 0-100.
         assertThat(read("{\"available\": true, \"on\": false, \"volume\": null, \"battery\": 140}"))
-                .isEqualTo(new Speaker(true, null, false, 100, null, null));
+                .isEqualTo(new Speaker(true, null, false, false, 100, null, null));
+    }
+
+    @Test
+    void playingFromAPhoneIsOnButItsVolumeIsThePhones() {
+        Speaker s = read("{\"available\": true, \"on\": true, \"elsewhere\": true, \"battery\": 63, \"volume\": null}");
+        assertThat(s).isEqualTo(new Speaker(true, null, true, true, 63, null, null));
+        // An older bridge says nothing about it; and an off speaker plays from nowhere.
+        assertThat(read("{\"available\": true, \"on\": true}").elsewhere()).isFalse();
+        assertThat(read("{\"available\": true, \"on\": false, \"elsewhere\": true}").elsewhere()).isFalse();
+
+        Fake f = new Fake();
+        f.speaker = s;
+        Speakers speakers = new Speakers(f);
+        assertThatThrownBy(() -> speakers.apply(new Speakers.Request(null, 40)))
+                .isInstanceOf(Speakers.Refused.class).hasMessageContaining("device that's playing");
+        // Switching off still works: the speaker takes that from the Pi whoever is playing.
+        speakers.apply(new Speakers.Request("off", null));
+        assertThat(f.sent).containsExactly("{\"power\":\"off\"}");
     }
 
     @Test
     void sendsOnlyWhatTheBridgeUnderstands() {
         Fake f = new Fake();
-        f.speaker = new Speaker(true, "Speaker", true, 64, 35, null);
+        f.speaker = new Speaker(true, "Speaker", true, false, 64, 35, null);
         Speakers speakers = new Speakers(f);
         speakers.apply(new Speakers.Request("off", null));
         speakers.apply(new Speakers.Request(null, 0));
@@ -63,7 +81,7 @@ class SpeakerTest {
         Fake f = new Fake();
         Speakers speakers = new Speakers(f);
         assertThatThrownBy(() -> speakers.apply(new Speakers.Request("on", null))).isInstanceOf(IllegalStateException.class);
-        f.speaker = new Speaker(true, "Speaker", true, 64, 35, null).unreachable();
+        f.speaker = new Speaker(true, "Speaker", true, false, 64, 35, null).unreachable();
         assertThatThrownBy(() -> speakers.apply(new Speakers.Request("on", null))).isInstanceOf(IllegalStateException.class);
         assertThat(f.sent).isEmpty();
     }
@@ -71,7 +89,7 @@ class SpeakerTest {
     @Test
     void aFloodOfCommandsIsCut() {
         Fake f = new Fake();
-        f.speaker = new Speaker(true, "Speaker", true, 64, 35, null);
+        f.speaker = new Speaker(true, "Speaker", true, false, 64, 35, null);
         Speakers speakers = new Speakers(f);
         for (int i = 0; i < Speakers.BURST; i++) {
             speakers.apply(new Speakers.Request(null, i));
