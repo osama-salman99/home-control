@@ -64,6 +64,23 @@ class SpeakerTest {
     }
 
     @Test
+    void itCanBeToldWhereToPlayFrom() {
+        Fake f = new Fake();
+        f.speaker = new Speaker(true, "Speaker", false, false, 64, null, null);
+        Speakers speakers = new Speakers(f);
+        speakers.apply(new Speakers.Request("on", null, "pi"));
+        speakers.apply(new Speakers.Request(null, null, "phone"));
+        speakers.apply(new Speakers.Request("on", null, null));
+        assertThat(f.sent).containsExactly("{\"power\":\"on\",\"to\":\"pi\"}", "{\"to\":\"phone\"}", "{\"power\":\"on\"}");
+        // Nowhere else, never with switching off or a volume, and never nothing at all.
+        assertThatThrownBy(() -> speakers.apply(new Speakers.Request(null, null, "tv\"}"))).isInstanceOf(Speakers.Refused.class);
+        assertThatThrownBy(() -> speakers.apply(new Speakers.Request("off", null, "pi"))).isInstanceOf(Speakers.Refused.class);
+        assertThatThrownBy(() -> speakers.apply(new Speakers.Request(null, 20, "pi"))).isInstanceOf(Speakers.Refused.class);
+        assertThatThrownBy(() -> speakers.apply(new Speakers.Request(null, null, null))).isInstanceOf(Speakers.Refused.class);
+        assertThat(f.sent).hasSize(3);
+    }
+
+    @Test
     void sendsOnlyWhatTheBridgeUnderstands() {
         Fake f = new Fake();
         f.speaker = new Speaker(true, "Speaker", true, false, 64, 35, null);
