@@ -106,6 +106,10 @@ public final class LivingSensor {
                 default -> 3;
             };
             Double metres = v == null ? null : v / 1000;
+            // The tracker counts x the other way round from how it looks facing the way the sensor faces.
+            if (metres != null && field == 0) {
+                metres = -metres;
+            }
             if (metres != null && Math.abs(metres) > FAR) {
                 metres = null;
             }

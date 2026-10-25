@@ -7,7 +7,7 @@ import java.util.List;
  * What the radar sensor last said, in metres, metres a second and percent.
  *
  * <p>It carries two radars. The tracker (LD2450) gives up to three people's positions on the floor, seen from
- * the sensor: {@code x} to the side, {@code y} straight ahead. It sees no height and filters out anything that
+ * the sensor: {@code x} to the right as you face the way it faces, {@code y} straight ahead. It sees no height and filters out anything that
  * never moves. The range radar (LD2412) gives no direction at all, only how strongly something reflects at
  * each distance band ("gate") ahead, split into moving and still; that is what notices someone lying still.
  *
