@@ -19,7 +19,9 @@ import org.springframework.test.web.servlet.MockMvc;
 @SpringBootTest(properties = {
         "SSO_SIGNING_KEY=test-signing-key",
         "management.server.port=0",
-        "home.mqtt.url="
+        "home.mqtt.url=",
+        // Totals in memory only, so a test run leaves no file behind.
+        "home.energy.file="
 })
 @AutoConfigureMockMvc
 class NotSetUpTest {
