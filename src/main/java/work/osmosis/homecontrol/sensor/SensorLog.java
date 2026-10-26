@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -77,6 +78,46 @@ public final class SensorLog {
         return v;
     }
 
+    /** A row of values back as a reading, as it stood when last heard at {@code heardAt}. */
+    public static Reading unflatten(float[] v, Instant heardAt) {
+        List<Reading.Target> targets = new ArrayList<>();
+        for (int n = 1; n <= LivingSensor.TARGETS; n++) {
+            int at = TARGETS + (n - 1) * 4;
+            if (!Float.isNaN(v[at]) && !Float.isNaN(v[at + 1])) {
+                targets.add(new Reading.Target(n, round(v[at]), round(v[at + 1]),
+                        Float.isNaN(v[at + 2]) ? 0 : round(v[at + 2]), decimal(v[at + 3])));
+            }
+        }
+        List<Integer> move = new ArrayList<>(), still = new ArrayList<>();
+        for (int i = 0; i < LivingSensor.GATES; i++) {
+            move.add(whole(v[MOVE_GATES + i]));
+            still.add(whole(v[STILL_GATES + i]));
+        }
+        return new Reading(on(v[ONLINE]), heardAt,
+                new Reading.Tracker(on(v[TRACKER_PRESENCE]), on(v[TRACKER_MOVING]), on(v[TRACKER_STILL]), targets),
+                new Reading.Range(on(v[RANGE_PRESENCE]), on(v[RANGE_MOVING]), on(v[RANGE_STILL]),
+                        decimal(v[MOVING_DISTANCE]), decimal(v[STILL_DISTANCE]), whole(v[MOVE_ENERGY]), whole(v[STILL_ENERGY]),
+                        Float.isNaN(v[GATE]) ? 0.75 : round(v[GATE]), move, still),
+                new Reading.Air(decimal(v[CO2]), decimal(v[TEMPERATURE]), decimal(v[HUMIDITY]), decimal(v[LIGHT])));
+    }
+
+    private static boolean on(float f) {
+        return f == 1;
+    }
+
+    /** To the millimetre: a float kept as a double would otherwise come back as 0.7879999876. */
+    private static double round(float f) {
+        return Math.round(f * 1000d) / 1000d;
+    }
+
+    private static Double decimal(float f) {
+        return Float.isNaN(f) ? null : round(f);
+    }
+
+    private static Integer whole(float f) {
+        return Float.isNaN(f) ? null : Math.round(f);
+    }
+
     /** True if the two values differ, counting NaN as equal to itself. */
     static boolean differ(float a, float b) {
         return Float.floatToIntBits(a) != Float.floatToIntBits(b);
@@ -138,11 +179,31 @@ public final class SensorLog {
     public record Recording(long start, float[] values, List<Change> changes) {
     }
 
+    /** Told the values a file starts with, then each change in turn, as it is read. */
+    @FunctionalInterface
+    public interface Changes {
+        default void start(long at, float[] values) {
+        }
+
+        void change(long at, int field, float value);
+    }
+
     /**
      * Reads a file, plain or compressed. A file cut short (the app stopped mid-write) gives everything before the
      * cut.
      */
     public static Recording read(Path file) throws IOException {
+        List<Change> changes = new ArrayList<>();
+        Header h = read(file, (at, field, value) -> changes.add(new Change(at, field, value)));
+        return new Recording(h.start(), h.values(), changes);
+    }
+
+    /** When a file starts and every value as it stood then. */
+    public record Header(long start, float[] values) {
+    }
+
+    /** Reads a file change by change, without holding them all, for the hours that are only summed up. */
+    public static Header read(Path file, Changes each) throws IOException {
         try (InputStream raw = new BufferedInputStream(Files.newInputStream(file), 1 << 16);
              DataInputStream in = new DataInputStream(file.toString().endsWith(".gz") ? new GZIPInputStream(raw) : raw)) {
             if (in.readInt() != TAG || in.readUnsignedByte() != VERSION) {
@@ -153,7 +214,7 @@ public final class SensorLog {
             for (int i = 0; i < values.length; i++) {
                 values[i] = in.readFloat();
             }
-            List<Change> changes = new ArrayList<>();
+            each.start(start, values);
             long at = start;
             try {
                 while (true) {
@@ -167,12 +228,15 @@ public final class SensorLog {
                     int field = in.readUnsignedByte();
                     float value = in.readFloat();
                     at += gap;
-                    changes.add(new Change(at, field, value));
+                    // A field this version doesn't know (a newer file) is skipped, not mistaken for another.
+                    if (field < values.length) {
+                        each.change(at, field, value);
+                    }
                 }
             } catch (EOFException end) {
                 // the end of the file, or a record cut short by a stop
             }
-            return new Recording(start, values, changes);
+            return new Header(start, values);
         }
     }
 }

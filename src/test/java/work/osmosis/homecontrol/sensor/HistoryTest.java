@@ -1,0 +1,164 @@
+package work.osmosis.homecontrol.sensor;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static work.osmosis.homecontrol.sensor.LivingSensorTest.say;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class HistoryTest {
+
+    /** 2026-10-26 13:00:00 UTC. */
+    private static final Instant ONE_PM = Instant.parse("2026-10-26T13:00:00Z");
+    private static final long T0 = ONE_PM.toEpochMilli();
+
+    private final AtomicReference<Instant> now = new AtomicReference<>(ONE_PM);
+    private final LivingSensor sensor = new LivingSensor(now::get);
+
+    private void hear(Recorder r, long ms, String topic, String value) {
+        now.set(now.get().plusMillis(ms));
+        if (say(sensor, topic, value)) {
+            r.capture();
+        }
+    }
+
+    private void walkIn(Recorder r, long ms, String x, String y) {
+        hear(r, ms, "sensor/ld2450_target-1_x/state", x);
+        hear(r, 0, "sensor/ld2450_target-1_y/state", y);
+    }
+
+    private History history(Path dir) {
+        return new History(dir, Duration.ofDays(7), now::get);
+    }
+
+    @Test
+    void aMomentPlaysBackAsTheSensorSaidIt(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "binary_sensor/ld2450_presence/state", "ON");
+        hear(r, 0, "sensor/co2/state", "612");
+        walkIn(r, 1000, "-788", "1620");
+        hear(r, 35, "sensor/ld2412_g03_move_energy/state", "42");
+        float[] then = SensorLog.flatten(sensor.reading());
+        walkIn(r, 2000, "-300", "2400");
+        r.flush();
+
+        List<History.Frame> one = history(dir).frames(T0 + 1500, 0);
+        assertThat(one).hasSize(1);
+        Reading back = one.get(0).reading();
+        assertThat(SensorLog.flatten(back)).containsExactly(then);
+        // Positions to the millimetre, not as the float they were kept in.
+        assertThat(back.tracker().targets().get(0).x()).isEqualTo(0.788);
+        assertThat(back.heardAt()).isEqualTo(Instant.ofEpochMilli(T0 + 1035));
+    }
+
+    @Test
+    void aStretchPlaysFiveTimesASecond(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "binary_sensor/ld2450_presence/state", "ON");
+        walkIn(r, 1000, "-788", "1620");
+        walkIn(r, 1000, "-300", "2400");
+        hear(r, 5000, "sensor/co2/state", "612");
+        r.flush();
+
+        List<History.Frame> frames = history(dir).frames(T0 + 600, 2);
+        assertThat(frames).extracting(History.Frame::at)
+                .containsExactly(T0 + 600, T0 + 800, T0 + 1000, T0 + 1200, T0 + 1400, T0 + 1600, T0 + 1800, T0 + 2000, T0 + 2200,
+                        T0 + 2400, T0 + 2600);
+        assertThat(frames).extracting(f -> f.reading().tracker().targets().size())
+                .containsExactly(0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+        assertThat(frames.get(6).reading().tracker().targets().get(0).y()).isEqualTo(1.62);
+        assertThat(frames.get(7).reading().tracker().targets().get(0).y()).isEqualTo(2.4);
+    }
+
+    @Test
+    void playingOnCarriesIntoTheNextHourAndStopsAtNow(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "sensor/co2/state", "600");
+        hear(r, Duration.ofMinutes(59).plusSeconds(59).toMillis(), "sensor/co2/state", "610");
+        hear(r, 2000, "sensor/co2/state", "620");
+        hear(r, 500, "sensor/co2/state", "630");
+        r.flush();
+
+        long end = now.get().toEpochMilli();
+        List<History.Frame> frames = history(dir).frames(end - 3000, 30);
+        assertThat(frames).extracting(History.Frame::at).last().isEqualTo(end);
+        assertThat(frames).extracting(f -> f.reading() == null ? null : f.reading().air().co2())
+                .containsExactly(600.0, 600.0, 600.0, 610.0, 610.0, 610.0, 610.0, 610.0,
+                        // a new hour, a new file: nothing between the hour turning and its first change
+                        null, null, null, null, null,
+                        620.0, 620.0, 630.0);
+    }
+
+    @Test
+    void afterTheRecordingStoppedThereIsNothingToShow(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "sensor/co2/state", "600");
+        hear(r, 1000, "sensor/co2/state", "610");
+        r.stop();
+        now.set(ONE_PM.plus(Duration.ofMinutes(30)));
+
+        History h = history(dir);
+        assertThat(h.frames(T0 + 30_000, 0).get(0).reading().air().co2()).isEqualTo(610.0);
+        assertThat(h.frames(T0 + 120_000, 0).get(0).reading()).isNull();
+        assertThat(h.frames(T0 - 1, 0).get(0).reading()).isNull();
+        assertThat(h.frames(T0 + 3_600_000, 0)).isEmpty();
+    }
+
+    @Test
+    void theOutlineSaysWhoWasThereEachMinute(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "sensor/co2/state", "600");
+        // Minute 1: someone the tracker can't place. Minute 2: one person for a moment, then gone.
+        hear(r, 60_000, "binary_sensor/ld2412_presence/state", "ON");
+        walkIn(r, 60_000, "-788", "1620");
+        hear(r, 10_000, "sensor/ld2450_target-1_x/state", "unknown");
+        hear(r, 0, "binary_sensor/ld2412_presence/state", "OFF");
+        // Minutes 3-4 hold that, then two people in minute 5.
+        walkIn(r, 3 * 60_000, "-788", "1620");
+        hear(r, 0, "sensor/ld2450_target-2_x/state", "500");
+        hear(r, 0, "sensor/ld2450_target-2_y/state", "900");
+        r.flush();
+
+        History.Outline o = history(dir).outline();
+        assertThat(o.step()).isEqualTo(60_000);
+        assertThat(o.from()).isEqualTo(T0 + 5 * 60_000 - Duration.ofDays(7).toMillis());
+        int at = (int) ((T0 - o.from()) / 60_000);
+        assertThat(o.minutes()).hasSize(at + 6);
+        assertThat(o.minutes().substring(0, at)).matches("\\.*");
+        assertThat(o.minutes().substring(at)).isEqualTo("0s1002");
+    }
+
+    @Test
+    void theHourBeingWrittenRunsUpToNowThroughAQuietSpell(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "binary_sensor/ld2412_presence/state", "ON");
+        r.flush();
+        now.set(ONE_PM.plus(Duration.ofMinutes(10)));
+
+        History h = history(dir);
+        // Eleven minutes of someone still, though only the first said anything.
+        assertThat(h.outline().minutes()).endsWith("." + "s".repeat(11));
+        assertThat(h.frames(T0 + 9 * 60_000, 0).get(0).reading().range().presence()).isTrue();
+    }
+
+    @Test
+    void aFinishedHourKeepsItsOutline(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "binary_sensor/ld2412_presence/state", "ON");
+        hear(r, 59 * 60_000, "binary_sensor/ld2412_presence/state", "OFF");
+        hear(r, 2 * 60_000, "sensor/co2/state", "600");
+        hear(r, 58 * 60_000, "binary_sensor/ld2412_presence/state", "ON");
+        r.flush();
+
+        History h = history(dir);
+        String first = h.outline().minutes();
+        // The first hour someone still throughout, a minute with no recording, then nobody until the last minute.
+        assertThat(first.substring(first.length() - 120)).isEqualTo("s".repeat(60) + "." + "0".repeat(58) + "s");
+        assertThat(h.outline().minutes()).isEqualTo(first);
+    }
+}
