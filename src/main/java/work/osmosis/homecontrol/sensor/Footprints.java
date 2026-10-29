@@ -34,6 +34,10 @@ public final class Footprints {
         }
     }
 
+    public synchronized void clear() {
+        seconds.clear();
+    }
+
     public synchronized List<Cell> cells() {
         List<Cell> list = new ArrayList<>(seconds.size());
         seconds.forEach((k, s) -> list.add(new Cell(((int) (k >> 32) + 0.5) * CELL, ((int) (long) k + 0.5) * CELL, s)));
