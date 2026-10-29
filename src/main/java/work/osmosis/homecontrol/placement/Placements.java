@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.handover.Handover;
 
 /**
  * Where the living room's sensor stands now, and every time it placed itself again: the one place the rule for the
@@ -21,7 +22,7 @@ import tools.jackson.databind.ObjectMapper;
  * it was first fitted ({@link Placement#FIRST}).
  */
 @Service
-public class Placements {
+public class Placements implements Handover {
 
     private static final Logger log = LoggerFactory.getLogger(Placements.class);
     /** The most recalibrations kept, newest first. */
@@ -62,6 +63,15 @@ public class Placements {
         this.json = json;
         this.file = file.isBlank() ? null : Path.of(file);
         this.state = load();
+    }
+
+    /** Where the sensor stands now, as the other copy last placed it. */
+    @Override
+    public void take() {
+        synchronized (this) {
+            state = load();
+        }
+        listeners.forEach(Runnable::run);
     }
 
     /** Where the sensor stands now. */
