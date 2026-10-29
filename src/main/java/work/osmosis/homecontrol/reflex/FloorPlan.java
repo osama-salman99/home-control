@@ -1,0 +1,155 @@
+package work.osmosis.homecontrol.reflex;
+
+import work.osmosis.homecontrol.home.Home;
+
+/**
+ * The home's floor plan, for the rules: which area a spot on the floor is in. Floor metres as in the home file
+ * ({@link Home.Plan}): x from the left wall rightwards, z from the window wall. Nothing here knows where any sensor stands:
+ * the sensor's placement turns what it sees into a spot on this floor
+ * ({@link work.osmosis.homecontrol.placement.Placement#floor}), and the rules ask this which area the spot is in.
+ * So the rules read the same whichever wall the sensor is on, and moving it changes nothing here.
+ *
+ * <p>Three areas only, to keep it easy: the living room and the bedroom, side by side up
+ * to the bedroom's end, and the kitchen beyond that line, the hall included. The bathroom is no area, like the
+ * bedroom doorway: a spot there says nothing about which area someone is in. Where the plan says so, the bedroom is
+ * taken to begin short of its wall near the window ({@link Home.Seen}), where a radar reads someone lying in a bed
+ * against the wall. With no plan every spot is in no area, so the rule follows nobody.
+ */
+public final class FloorPlan {
+    /**
+     * An area the rules can follow, or none: a doorway, within the margin of a line between areas, or outside. A
+     * person's own word on where they are ({@link Reflex#told}) uses the same four: none there means none of the
+     * three, or out of the house.
+     */
+    public enum Room { LIVING_ROOM, KITCHEN, BEDROOM, NONE }
+
+    /**
+     * How far beyond an outer wall a reading still counts as someone against that wall. The tracker's positions
+     * wander a few decimetres, and someone sitting against an outer wall can have a good share of their readings
+     * fall inside the wall. Further out than this is the neighbours' or nothing.
+     */
+    static final double SLACK = 0.5;
+
+    /**
+     * How far either side of the bedroom wall a reading in the door's gap counts as in the doorway rather than in
+     * either room. Only the gap: someone sitting just past the door, beside the wall's far piece, is in the room.
+     */
+    static final double DOOR_NEAR = 0.6;
+
+    /**
+     * How far inside every wall, door and line between areas someone must be seen before they count as having
+     * come into an area. The tracker's positions wander a few decimetres, and the radar sees through inner walls:
+     * a single reading a few centimetres on the wrong side of one would otherwise light the room. Someone already in
+     * an area stays in it right up to the line, so the margin only ever delays an arrival by a step, never an exit.
+     * The outer walls are no way out, so they get no margin: someone may sit right against one.
+     */
+    static final double MARGIN = 0.3;
+
+    private FloorPlan() {
+    }
+
+    private static Home.Plan plan() {
+        return Home.get().plan();
+    }
+
+    /** Whether there is a plan at all. */
+    public static boolean planned() {
+        return plan() != null;
+    }
+
+    /** The inside faces of the outer walls, {x0, z0, x1, z1}, or null with no plan. */
+    public static double[] inner() {
+        Home.Plan p = plan();
+        return p == null ? null : p.inner().clone();
+    }
+
+    /**
+     * Where the living room's end begins that the kitchen's rule counts as its own too, or past the bedroom's end
+     * (nowhere) when the plan names none.
+     */
+    static double sharedFrom() {
+        Home.Plan p = plan();
+        if (p == null) {
+            return Double.MAX_VALUE;
+        }
+        return p.sharedFrom() == null ? p.bedroomEnd() + 1 : p.sharedFrom();
+    }
+
+    /** The area a spot is in. */
+    static Room room(double[] spot) {
+        return room(spot[0], spot[1], 0);
+    }
+
+    /** The area a spot is clearly in: {@link #MARGIN} inside every wall, door and line it shares with another. */
+    static Room clearlyIn(double[] spot) {
+        return room(spot[0], spot[1], MARGIN);
+    }
+
+    /**
+     * Whether a spot counts for an area, for someone already taken to be in it: in the area, or, for the kitchen, in
+     * the end of the living room it shares ({@link #sharedFrom}).
+     */
+    static boolean counts(Room area, double[] spot) {
+        return counts(area, spot, 0);
+    }
+
+    /** Whether someone at a spot counts as coming into an area: {@link #MARGIN} inside it, the shared end included. */
+    static boolean clearlyCounts(Room area, double[] spot) {
+        return counts(area, spot, MARGIN);
+    }
+
+    private static boolean counts(Room area, double[] spot, double margin) {
+        Room r = room(spot[0], spot[1], margin);
+        return r == area || area == Room.KITCHEN && r == Room.LIVING_ROOM && spot[1] >= sharedFrom() + margin;
+    }
+
+    /**
+     * Whether someone taken to be in the living room is at its end the kitchen shares: anywhere short of a step back
+     * from its line, as leaving it for the kitchen's rule needs ({@link #clearlyAway}).
+     */
+    static boolean atSharedEnd(double[] spot) {
+        return room(spot) == Room.LIVING_ROOM && spot[1] > sharedFrom() - MARGIN;
+    }
+
+    /**
+     * Whether a spot is clearly in an area that does not count for this one: a step inside it, as an arrival there
+     * needs. For the kitchen the living room only counts once a step short of its shared end.
+     */
+    static boolean clearlyAway(Room area, double[] spot) {
+        Room r = clearlyIn(spot);
+        if (r == Room.NONE || r == area) {
+            return false;
+        }
+        return !(area == Room.KITCHEN && r == Room.LIVING_ROOM && spot[1] > sharedFrom() - MARGIN);
+    }
+
+    static Room room(double x, double z, double margin) {
+        Home.Plan p = plan();
+        if (p == null) {
+            return Room.NONE;
+        }
+        double x0 = p.inner()[0], z0 = p.inner()[1], x1 = p.inner()[2], z1 = p.inner()[3];
+        if (x < x0 - SLACK || x > x1 + SLACK || z < z0 - SLACK || z > z1 + SLACK) {
+            return Room.NONE;
+        }
+        x = Math.clamp(x, x0, x1);
+        z = Math.clamp(z, z0, z1);
+        double[] door = p.door();
+        if (door != null && Math.abs(x - p.bedroomWall()) < DOOR_NEAR + margin && z > door[0] - margin
+                && z < door[1] + margin) {
+            return Room.NONE;
+        }
+        if (Math.abs(z - p.bedroomEnd()) < margin) {
+            return Room.NONE;
+        }
+        if (z < p.bedroomEnd()) {
+            Home.Seen seen = p.seenThroughWall();
+            double wall = seen != null && z < seen.upTo() ? seen.at() : p.bedroomWall();
+            if (Math.abs(x - wall) < margin) {
+                return Room.NONE;
+            }
+            return x > wall ? Room.BEDROOM : Room.LIVING_ROOM;
+        }
+        return x > p.bathroomWall() - margin ? Room.NONE : Room.KITCHEN;
+    }
+}
