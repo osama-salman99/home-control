@@ -1,6 +1,5 @@
 package work.osmosis.homecontrol.web;
 
-import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
@@ -9,6 +8,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -84,7 +85,13 @@ public class PlannerLights {
         return emitter;
     }
 
-    @PreDestroy
+    /**
+     * Ends the open streams as soon as shutdown begins. The web server waits for every running request before
+     * it stops, and a stream never finishes by itself, so ending them only when the beans are destroyed held
+     * every restart for the server's full 30 seconds; the deploy gave up on it and rolled back. Pages reconnect
+     * by themselves.
+     */
+    @EventListener(ContextClosedEvent.class)
     void stop() {
         timer.shutdownNow();
         streams.forEach(SseEmitter::complete);
