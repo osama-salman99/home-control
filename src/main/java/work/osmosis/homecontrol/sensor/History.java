@@ -53,7 +53,8 @@ public class History {
 
     /** What a chart can show. */
     public enum Air {
-        CO2(SensorLog.CO2);
+        CO2(SensorLog.CO2),
+        LIGHT(SensorLog.LIGHT);
 
         final int field;
 

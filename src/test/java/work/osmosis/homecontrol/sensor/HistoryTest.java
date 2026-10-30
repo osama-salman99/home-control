@@ -231,4 +231,21 @@ class HistoryTest {
             assertThat(s.mean()[s.mean().length - 1]).isEqualTo(800f);
         }
     }
+
+    @Test
+    void theLightHasItsOwnLineBesideTheCo2(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "sensor/co2/state", "600");
+        hear(r, 0, "sensor/ltr390_light/state", "2.5");
+        hear(r, 15_000, "sensor/ltr390_light/state", "40");
+        hear(r, 15_000, "sensor/ld2412_g03_move_energy/state", "42");
+        r.flush();
+
+        History h = history(dir);
+        History.Series light = h.series(History.Air.LIGHT, History.Span.HOUR);
+        int at = point(light, T0);
+        assertThat(light.mean()[at]).isEqualTo(2.5f);
+        assertThat(light.mean()[at + 1]).isEqualTo(40f);
+        assertThat(h.series(History.Air.CO2, History.Span.HOUR).mean()[at + 1]).isEqualTo(600f);
+    }
 }
