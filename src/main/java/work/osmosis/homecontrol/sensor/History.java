@@ -6,6 +6,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -206,27 +207,7 @@ public class History {
         float[] low = new float[count], high = new float[count];
         Arrays.fill(low, Float.NaN);
         Arrays.fill(high, Float.NaN);
-        TreeMap<Long, Path> files = files();
-        summed.keySet().retainAll(files.values());
-        Path latest = files.isEmpty() ? null : files.lastEntry().getValue();
-        for (Path f : files.values()) {
-            Long start = Recorder.startOf(f);
-            if (start / HOUR * HOUR + HOUR <= from) {
-                continue;
-            }
-            boolean done = f.toString().endsWith(".gz");
-            Slots s = summed.get(f);
-            if (s == null) {
-                try {
-                    s = slots(f, f.equals(latest) && !done ? now : Long.MAX_VALUE);
-                } catch (IOException e) {
-                    log.debug("Skipping the sensor recording {}: {}", f.getFileName(), e.getMessage());
-                    continue;
-                }
-                if (done) {
-                    summed.put(f, s);
-                }
-            }
+        for (Slots s : hours(from, now)) {
             int k = what.ordinal();
             for (int i = 0; i < SLOTS; i++) {
                 int d = s.ms[k][i];
@@ -253,6 +234,70 @@ public class History {
             }
         }
         return new Series(from, span.step, mean, lo, hi);
+    }
+
+    /**
+     * The most it held for a whole minute in the days kept: over every four slots in a row that were all heard
+     * throughout, the lowest it fell to; then the highest of those. A passing flash or a lamp switched on for a few
+     * seconds doesn't count. Empty when no minute was heard whole.
+     */
+    public synchronized Float heldMax(Air what) {
+        long now = clock.get().toEpochMilli();
+        int k = what.ordinal();
+        TreeMap<Long, Float> lows = new TreeMap<>();
+        for (Slots s : hours(0, now)) {
+            for (int i = 0; i < SLOTS; i++) {
+                if (s.ms[k][i] >= SLOT) {
+                    lows.merge(s.hour + i * SLOT, s.low[k][i], Math::min);
+                }
+            }
+        }
+        int run = (int) (MINUTE / SLOT);
+        Float best = null;
+        ArrayDeque<Map.Entry<Long, Float>> window = new ArrayDeque<>();
+        for (Map.Entry<Long, Float> e : lows.entrySet()) {
+            if (!window.isEmpty() && e.getKey() - window.peekLast().getKey() != SLOT) {
+                window.clear();
+            }
+            window.addLast(e);
+            if (window.size() > run) {
+                window.removeFirst();
+            }
+            if (window.size() == run) {
+                float held = window.stream().map(Map.Entry::getValue).min(Float::compare).orElseThrow();
+                best = best == null ? held : Math.max(best, held);
+            }
+        }
+        return best;
+    }
+
+    /** Every recorded hour that reaches past {@code from}, summed; finished ones are kept, the one being written is read again. */
+    private List<Slots> hours(long from, long now) {
+        TreeMap<Long, Path> files = files();
+        summed.keySet().retainAll(files.values());
+        Path latest = files.isEmpty() ? null : files.lastEntry().getValue();
+        List<Slots> out = new ArrayList<>();
+        for (Path f : files.values()) {
+            Long start = Recorder.startOf(f);
+            if (start / HOUR * HOUR + HOUR <= from) {
+                continue;
+            }
+            boolean done = f.toString().endsWith(".gz");
+            Slots s = summed.get(f);
+            if (s == null) {
+                try {
+                    s = slots(f, f.equals(latest) && !done ? now : Long.MAX_VALUE);
+                } catch (IOException e) {
+                    log.debug("Skipping the sensor recording {}: {}", f.getFileName(), e.getMessage());
+                    continue;
+                }
+                if (done) {
+                    summed.put(f, s);
+                }
+            }
+            out.add(s);
+        }
+        return out;
     }
 
     /** One file's air: for each slot of its hour, how long anything was heard, and the average, lowest and highest. */

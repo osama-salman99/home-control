@@ -248,4 +248,28 @@ class HistoryTest {
         assertThat(light.mean()[at + 1]).isEqualTo(40f);
         assertThat(h.series(History.Air.CO2, History.Span.HOUR).mean()[at + 1]).isEqualTo(600f);
     }
+
+    @Test
+    void theBrightestIsWhatHeldForAWholeMinuteNotAFlash(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "sensor/ltr390_light/state", "2");
+        hear(r, 15_000, "sensor/ltr390_light/state", "50");
+        hear(r, 30_000, "sensor/ltr390_light/state", "10");
+        hear(r, 90_000, "sensor/ltr390_light/state", "3");
+        hear(r, 60_000, "sensor/ld2412_g03_move_energy/state", "42");
+        r.flush();
+
+        History h = history(dir);
+        assertThat(h.heldMax(History.Air.LIGHT)).isEqualTo(10f);
+    }
+
+    @Test
+    void nothingHeldForAMinuteMeansNoBrightest(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "sensor/ltr390_light/state", "2");
+        hear(r, 30_000, "sensor/ld2412_g03_move_energy/state", "42");
+        r.flush();
+
+        assertThat(history(dir).heldMax(History.Air.LIGHT)).isNull();
+    }
 }
