@@ -1,0 +1,209 @@
+package work.osmosis.homecontrol.notify;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import work.osmosis.homecontrol.sensor.LivingSensor;
+import work.osmosis.homecontrol.sensor.Reading;
+import work.osmosis.homecontrol.sensor.SensorGateway;
+import work.osmosis.homecontrol.sensor.Sensors;
+
+/** The CO2 alert: once per stuffy spell, only after a whole minute above the line, and never twice across a restart. */
+class AirAlertTest {
+
+    @TempDir
+    Path dir;
+
+    final FakeSensor radar = new FakeSensor();
+    final Sensors sensors = new Sensors(radar);
+    final WebPush push = mock(WebPush.class);
+    final Ntfy ntfy = mock(Ntfy.class);
+    // 10:00 in the home's time zone (UTC+1): the day, when the phone is told at once.
+    Instant now = Instant.parse("2026-10-30T09:00:00Z");
+
+    AirAlert alert() {
+        // Sends right away, on the test's thread.
+        return new AirAlert(sensors, push, ntfy, dir.resolve("air-alert.json"), () -> now, Runnable::run);
+    }
+
+    void after(Duration d, int co2) {
+        now = now.plus(d);
+        radar.co2(co2);
+    }
+
+    @Test
+    void atNightItWaitsForTheMorning() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        now = Instant.parse("2026-11-12T23:30:00Z"); // 00:30 in the home's time
+        AirAlert alert = alert();
+        after(Duration.ZERO, 900);
+        after(Duration.ofMinutes(5), 950);
+        after(Duration.ofHours(5), 1000); // 05:35
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+
+        now = Instant.parse("2026-11-13T06:00:30Z"); // 07:00 in the home's time, still high
+        radar.co2(980);
+        verify(push).send("CO₂ above 800 ppm", "The living room is at 980 ppm. A window open for a few minutes clears it.", "/", "co2");
+        assertThat(alert.told()).isTrue();
+    }
+
+    @Test
+    void airThatClearsInTheNightIsNeverMentioned() {
+        now = Instant.parse("2026-11-12T23:30:00Z");
+        alert();
+        after(Duration.ZERO, 900);
+        after(Duration.ofMinutes(30), 900);
+        after(Duration.ofHours(2), 600);
+        now = Instant.parse("2026-11-13T06:30:00Z");
+        radar.co2(620);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+        verify(ntfy, never()).send(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void tellsOnceTheLevelHasStayedHighForAMinute() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        AirAlert alert = alert();
+
+        after(Duration.ZERO, 820);
+        after(Duration.ofSeconds(30), 830);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+
+        after(Duration.ofSeconds(31), 840);
+        verify(push).send("CO₂ above 800 ppm", "The living room is at 840 ppm. A window open for a few minutes clears it.", "/", "co2");
+        verify(ntfy, never()).send(anyString(), anyString(), anyString());
+        assertThat(alert.told()).isTrue();
+    }
+
+    @Test
+    void aBriefRiseIsNotTold() {
+        alert();
+        after(Duration.ZERO, 850);
+        after(Duration.ofSeconds(40), 790);
+        after(Duration.ofSeconds(40), 810);
+        after(Duration.ofSeconds(40), 805);
+
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void hoveringAroundTheLineSendsOneNotificationNotMany() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        alert();
+        after(Duration.ZERO, 810);
+        after(Duration.ofMinutes(2), 820);
+        // Dips under 800 but not under 750, then up again for minutes: still the same stuffy spell.
+        after(Duration.ofMinutes(1), 780);
+        after(Duration.ofMinutes(1), 815);
+        after(Duration.ofMinutes(3), 830);
+        verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
+
+        // Aired: below 750, then stuffy again for a minute — a new spell, told again.
+        after(Duration.ofMinutes(5), 700);
+        after(Duration.ofMinutes(30), 805);
+        after(Duration.ofMinutes(2), 820);
+        verify(push, times(2)).send(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void aRestartDuringTheSameSpellSaysNothingNew() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        alert();
+        after(Duration.ZERO, 900);
+        after(Duration.ofMinutes(2), 910);
+        verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
+
+        // The new copy after a deploy reads the file and listens too.
+        AirAlert again = alert();
+        assertThat(again.told()).isTrue();
+        after(Duration.ofMinutes(2), 920);
+        after(Duration.ofMinutes(2), 930);
+        verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void ntfyCarriesItUntilThePhoneHasSignedUp() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(false);
+        alert();
+        after(Duration.ZERO, 900);
+        after(Duration.ofMinutes(2), 900);
+
+        // ntfy topics can be read by anyone who guesses the name: no reading and no room go there.
+        verify(ntfy).send(eq("Home Control"), eq("Open the app to see an alert."), anyString());
+    }
+
+    @Test
+    void aLevelPickedOnThePageMovesTheLineAndIsKept() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        AirAlert alert = alert();
+        List<AirAlert.Levels> heard = new ArrayList<>();
+        alert.listen(() -> heard.add(alert.levels()));
+        alert.set(new AirAlert.Request(1000, 1200));
+        assertThat(heard).containsExactly(new AirAlert.Levels(1000, 1200));
+
+        after(Duration.ZERO, 900);
+        after(Duration.ofSeconds(70), 950);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+        after(Duration.ofSeconds(1), 1010);
+        after(Duration.ofSeconds(61), 1020);
+        verify(push).send("CO₂ above 1000 ppm", "The living room is at 1020 ppm. A window open for a few minutes clears it.", "/", "co2");
+
+        assertThat(alert().levels()).as("after a restart").isEqualTo(new AirAlert.Levels(1000, 1200));
+        assertThatThrownBy(() -> alert.set(new AirAlert.Request(100, null))).isInstanceOf(AirAlert.Refused.class);
+        assertThatThrownBy(() -> alert.set(new AirAlert.Request(null, null))).isInstanceOf(AirAlert.Refused.class);
+        assertThat(alert.levels()).isEqualTo(new AirAlert.Levels(1000, 1200));
+    }
+
+    @Test
+    void anOfflineSensorCountsForNothing() {
+        alert();
+        after(Duration.ZERO, 900);
+        radar.offline();
+        // Still holding its last 900 five minutes on, but the sensor is gone: that figure is stale.
+        now = now.plus(Duration.ofMinutes(5));
+        radar.offline();
+
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+        verify(ntfy, never()).send(anyString(), anyString(), anyString());
+    }
+
+    static class FakeSensor implements SensorGateway {
+        final LivingSensor sensor = new LivingSensor();
+        final List<Runnable> watchers = new ArrayList<>();
+
+        @Override
+        public Reading sensor() {
+            return sensor.reading();
+        }
+
+        @Override
+        public void watch(Runnable onReading) {
+            watchers.add(onReading);
+        }
+
+        void co2(int ppm) {
+            sensor.accept("sensor/co2/state", String.valueOf(ppm).getBytes(StandardCharsets.UTF_8));
+            watchers.forEach(Runnable::run);
+        }
+
+        void offline() {
+            sensor.accept("status", "offline".getBytes(StandardCharsets.UTF_8));
+            watchers.forEach(Runnable::run);
+        }
+    }
+}
