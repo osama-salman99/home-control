@@ -20,7 +20,8 @@ import java.util.regex.Pattern;
 public final class LivingSensor {
 
     public static final int GATES = 14;
-    static final int TARGETS = 3;
+    /** How many people the tracker follows at most. */
+    public static final int TARGETS = 3;
     private static final Pattern TARGET = Pattern.compile("ld2450_target-([1-3])_(x|y|speed|resolution)");
     private static final Pattern GATE = Pattern.compile("ld2412_g(\\d\\d)_(move|still)_energy");
     /** Further than either radar reaches; anything beyond is a misreading. */
