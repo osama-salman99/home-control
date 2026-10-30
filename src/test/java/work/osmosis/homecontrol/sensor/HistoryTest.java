@@ -161,4 +161,74 @@ class HistoryTest {
         assertThat(first.substring(first.length() - 120)).isEqualTo("s".repeat(60) + "." + "0".repeat(58) + "s");
         assertThat(h.outline().minutes()).isEqualTo(first);
     }
+
+    /** The point of the series holding {@code at}. */
+    private static int point(History.Series s, long at) {
+        return (int) ((at - s.from()) / s.step());
+    }
+
+    @Test
+    void theAirIsAveragedOverEachPointAsItStood(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "sensor/co2/state", "600");
+        hear(r, 30_000, "sensor/co2/state", "800");
+        hear(r, 10_000, "sensor/co2/state", "900");
+        hear(r, 15_000, "sensor/ld2412_g03_move_energy/state", "42");
+        r.flush();
+
+        History.Series s = history(dir).series(History.Air.CO2, History.Span.HOUR);
+        assertThat(s.step()).isEqualTo(15_000);
+        assertThat(s.mean()).hasSize(240);
+        int at = point(s, T0);
+        assertThat(at).isEqualTo(236);
+        assertThat(s.mean()[at - 1]).isNull();
+        assertThat(s.mean()[at]).isEqualTo(600f);
+        assertThat(s.mean()[at + 1]).isEqualTo(600f);
+        // 800 for ten seconds, then 900 for five
+        assertThat(s.mean()[at + 2]).isCloseTo(833.33f, org.assertj.core.data.Offset.offset(0.01f));
+        assertThat(s.low()[at + 2]).isEqualTo(800f);
+        assertThat(s.high()[at + 2]).isEqualTo(900f);
+        // the last point is the one holding now, and things stand as last said
+        assertThat(s.mean()[239]).isEqualTo(900f);
+    }
+
+    @Test
+    void theFirstReadingsAfterTheSensorComesBackAreLeftOut(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "sensor/co2/state", "600");
+        hear(r, 10_000, "status", "offline");
+        hear(r, 10_000, "sensor/co2/state", "1500");
+        hear(r, 10_000, "sensor/co2/state", "640");
+        hear(r, 30_000, "sensor/ld2412_g03_move_energy/state", "42");
+        r.flush();
+
+        History.Series s = history(dir).series(History.Air.CO2, History.Span.HOUR);
+        int at = point(s, T0);
+        assertThat(s.mean()[at]).isEqualTo(600f);
+        assertThat(s.mean()[at + 1]).isNull();
+        assertThat(s.mean()[at + 2]).isEqualTo(640f);
+        assertThat(s.high()).doesNotContain(1500f);
+    }
+
+    @Test
+    void aWeekCountsAFinishedHourOnlyWhileItWasHeard(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "sensor/co2/state", "600");
+        hear(r, Duration.ofMinutes(10).toMillis(), "sensor/co2/state", "700");
+        hear(r, Duration.ofMinutes(80).toMillis(), "sensor/co2/state", "800");
+        hear(r, Duration.ofMinutes(10).toMillis(), "sensor/ld2412_g03_move_energy/state", "42");
+        r.flush();
+
+        History h = history(dir);
+        for (int twice = 0; twice < 2; twice++) {
+            History.Series s = h.series(History.Air.CO2, History.Span.WEEK);
+            assertThat(s.step()).isEqualTo(Duration.ofMinutes(30).toMillis());
+            int at = point(s, T0);
+            // 600 for ten minutes, 700 for the minute after the hour fell quiet
+            assertThat(s.mean()[at]).isCloseTo((600f * 600 + 700f * 60) / 660, org.assertj.core.data.Offset.offset(0.01f));
+            assertThat(s.mean()[at + 1]).isNull();
+            assertThat(s.mean()[at + 3]).isEqualTo(800f);
+            assertThat(s.mean()[s.mean().length - 1]).isEqualTo(800f);
+        }
+    }
 }

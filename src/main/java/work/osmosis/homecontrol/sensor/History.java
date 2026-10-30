@@ -26,6 +26,9 @@ import org.springframework.stereotype.Service;
  *
  * <p>Only reads the files. An hour that is finished never changes, so its outline is worked out once; the hour
  * being written is read again each time. One hour is kept in memory in full, since a slider tends to stay in one.
+ *
+ * <p>The air is charted too: each hour's CO2 level summed into short slots once, so a week's chart adds up a few
+ * thousand slots rather than reading every change again.
  */
 @Service
 public class History {
@@ -42,6 +45,44 @@ public class History {
     /** Per minute: nothing recorded or the sensor away, nobody, someone the tracker can't place, or 1-3 people. */
     static final char NO_DATA = '.', NOBODY = '0', UNPLACED = 's';
 
+    /** The air is summed in slots this long; a chart's step is a whole number of them. */
+    static final long SLOT = 15_000;
+    private static final int SLOTS = (int) (HOUR / SLOT);
+    /** Just after the sensor comes back its first readings are off (the light read 620 lux in the dark for 5 s). */
+    static final long SETTLE_MS = 15_000;
+
+    /** What a chart can show. */
+    public enum Air {
+        CO2(SensorLog.CO2);
+
+        final int field;
+
+        Air(int field) {
+            this.field = field;
+        }
+    }
+
+    /** How far back a chart reaches, and how long each of its points covers. */
+    public enum Span {
+        HOUR(Duration.ofHours(1), Duration.ofSeconds(15)),
+        DAY(Duration.ofDays(1), Duration.ofMinutes(5)),
+        WEEK(Duration.ofDays(7), Duration.ofMinutes(30));
+
+        final long span, step;
+
+        Span(Duration span, Duration step) {
+            this.span = span.toMillis();
+            this.step = step.toMillis();
+        }
+    }
+
+    /**
+     * A chart's line: when its first point starts, how long each covers, and the average, lowest and highest value
+     * in each; null where nothing was heard. The last point is the one holding now.
+     */
+    public record Series(long from, long step, Float[] mean, Float[] low, Float[] high) {
+    }
+
     /** When the outline starts, how long each letter covers, and one letter per minute ({@code .0s123}). */
     public record Outline(long from, long step, String minutes) {
     }
@@ -54,6 +95,7 @@ public class History {
     private final Duration keep;
     private final Supplier<Instant> clock;
     private final Map<Path, Minutes> finished = new HashMap<>();
+    private final Map<Path, Slots> summed = new HashMap<>();
     private Hour hour;
 
     @Autowired
@@ -151,6 +193,151 @@ public class History {
             out.add(new Frame(t, quiet ? null : SensorLog.unflatten(v, Instant.ofEpochMilli(heard))));
         }
         return out;
+    }
+
+    /** The air over the given span, as it stood moment by moment, summed into the span's steps. */
+    public synchronized Series series(Air what, Span span) {
+        long now = clock.get().toEpochMilli();
+        int count = (int) (span.span / span.step);
+        long from = (now / span.step + 1) * span.step - count * span.step;
+        double[] sum = new double[count];
+        long[] ms = new long[count];
+        float[] low = new float[count], high = new float[count];
+        Arrays.fill(low, Float.NaN);
+        Arrays.fill(high, Float.NaN);
+        TreeMap<Long, Path> files = files();
+        summed.keySet().retainAll(files.values());
+        Path latest = files.isEmpty() ? null : files.lastEntry().getValue();
+        for (Path f : files.values()) {
+            Long start = Recorder.startOf(f);
+            if (start / HOUR * HOUR + HOUR <= from) {
+                continue;
+            }
+            boolean done = f.toString().endsWith(".gz");
+            Slots s = summed.get(f);
+            if (s == null) {
+                try {
+                    s = slots(f, f.equals(latest) && !done ? now : Long.MAX_VALUE);
+                } catch (IOException e) {
+                    log.debug("Skipping the sensor recording {}: {}", f.getFileName(), e.getMessage());
+                    continue;
+                }
+                if (done) {
+                    summed.put(f, s);
+                }
+            }
+            int k = what.ordinal();
+            for (int i = 0; i < SLOTS; i++) {
+                int d = s.ms[k][i];
+                long at = s.hour + i * SLOT;
+                if (d == 0 || at < from) {
+                    continue;
+                }
+                int b = (int) ((at - from) / span.step);
+                if (b >= count) {
+                    break;
+                }
+                sum[b] += (double) s.mean[k][i] * d;
+                ms[b] += d;
+                low[b] = Float.isNaN(low[b]) ? s.low[k][i] : Math.min(low[b], s.low[k][i]);
+                high[b] = Float.isNaN(high[b]) ? s.high[k][i] : Math.max(high[b], s.high[k][i]);
+            }
+        }
+        Float[] mean = new Float[count], lo = new Float[count], hi = new Float[count];
+        for (int b = 0; b < count; b++) {
+            if (ms[b] > 0) {
+                mean[b] = (float) (sum[b] / ms[b]);
+                lo[b] = low[b];
+                hi[b] = high[b];
+            }
+        }
+        return new Series(from, span.step, mean, lo, hi);
+    }
+
+    /** One file's air: for each slot of its hour, how long anything was heard, and the average, lowest and highest. */
+    record Slots(long hour, int[][] ms, float[][] mean, float[][] low, float[][] high) {
+    }
+
+    /**
+     * Sums one file. A finished one counts up to its last change and a little beyond, as {@link #frames} plays it;
+     * the one being written counts up to {@code now}.
+     */
+    static Slots slots(Path f, long now) throws IOException {
+        final Air[] air = Air.values();
+        final class Summer implements SensorLog.Changes {
+            long hour;
+            float[] v;
+            long since;
+            long heard;
+            long settled;
+            final double[][] sum = new double[air.length][SLOTS];
+            final int[][] ms = new int[air.length][SLOTS];
+            final float[][] low = new float[air.length][SLOTS], high = new float[air.length][SLOTS];
+
+            @Override
+            public void start(long at, float[] values) {
+                hour = at / HOUR * HOUR;
+                v = values.clone();
+                since = heard = settled = at;
+                for (int k = 0; k < air.length; k++) {
+                    Arrays.fill(low[k], Float.NaN);
+                    Arrays.fill(high[k], Float.NaN);
+                }
+            }
+
+            @Override
+            public void change(long at, int field, float value) {
+                heard = at;
+                if (field != SensorLog.ONLINE && Arrays.stream(air).noneMatch(a -> a.field == field)) {
+                    return;
+                }
+                add(since, at);
+                since = at;
+                if (field == SensorLog.ONLINE && value == 1 && v[field] != 1) {
+                    settled = at + SETTLE_MS;
+                }
+                v[field] = value;
+            }
+
+            /** The values as they stood from one moment to the next, while the sensor was there and had settled. */
+            void add(long from, long to) {
+                if (v[SensorLog.ONLINE] != 1) {
+                    return;
+                }
+                for (int k = 0; k < air.length; k++) {
+                    float x = v[air[k].field];
+                    if (Float.isNaN(x)) {
+                        continue;
+                    }
+                    for (long t = Math.max(from, settled); t < to; ) {
+                        int i = (int) ((t - hour) / SLOT);
+                        if (i >= SLOTS) {
+                            break;
+                        }
+                        long end = Math.min(to, hour + (i + 1) * SLOT);
+                        int d = (int) (end - t);
+                        sum[k][i] += (double) x * d;
+                        ms[k][i] += d;
+                        low[k][i] = Float.isNaN(low[k][i]) ? x : Math.min(low[k][i], x);
+                        high[k][i] = Float.isNaN(high[k][i]) ? x : Math.max(high[k][i], x);
+                        t = end;
+                    }
+                }
+            }
+        }
+        Summer s = new Summer();
+        SensorLog.read(f, s);
+        if (s.v == null) {
+            throw new IOException("empty");
+        }
+        s.add(s.since, Math.min(s.hour + HOUR, now == Long.MAX_VALUE ? s.heard + QUIET_MS : now));
+        float[][] mean = new float[air.length][SLOTS];
+        for (int k = 0; k < air.length; k++) {
+            for (int i = 0; i < SLOTS; i++) {
+                mean[k][i] = s.ms[k][i] == 0 ? Float.NaN : (float) (s.sum[k][i] / s.ms[k][i]);
+            }
+        }
+        return new Slots(s.hour, s.ms, mean, s.low, s.high);
     }
 
     /** The hour holding {@code t}, from memory if it's the one read last and hasn't grown since. */
