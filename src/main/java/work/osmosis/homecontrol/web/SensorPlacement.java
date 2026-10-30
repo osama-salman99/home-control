@@ -16,8 +16,8 @@ import work.osmosis.homecontrol.sensor.Sensors;
 
 /**
  * Where the living room's sensor stands, for the sensor view to draw it there, and every time it placed itself
- * again; the Home app reads it too, to draw the person where they were. The Recalibrate button tells it it has
- * been moved.
+ * again; the Home app reads it too, to draw the person where they were. The Recalibrate button tells it that it
+ * has been moved.
  */
 @RestController
 public class SensorPlacement {
