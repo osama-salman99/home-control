@@ -1,0 +1,335 @@
+package work.osmosis.homecontrol.notify;
+
+import jakarta.annotation.PreDestroy;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.handover.Handover;
+import work.osmosis.homecontrol.handover.Standby;
+import work.osmosis.homecontrol.lights.House;
+import work.osmosis.homecontrol.lights.Light;
+import work.osmosis.homecontrol.lights.Lights;
+import work.osmosis.homecontrol.lights.Room;
+import work.osmosis.homecontrol.sensor.Sensors;
+import work.osmosis.homecontrol.speaker.Speaker;
+import work.osmosis.homecontrol.speaker.Speakers;
+
+/**
+ * Tells the phone when something is still on in an empty home: once a light or the speaker has been on for
+ * {@link #AFTER_MINUTES} minutes (or what the owner picks on the page) with nobody seen at all. The wait counts from
+ * the later of the two: the home going empty, or that thing coming on, so a lamp switched on from the phone while
+ * away gets the whole wait rather than being told about at once. Whether
+ * the lights follow the sensor makes no difference; a light it could not switch off, or one outside its rooms, is
+ * exactly what this is for.
+ *
+ * <p>Once per empty spell: it is told again only after the sensor has seen someone, or after everything has been
+ * off. While the sensor itself is not answering nobody can be ruled out, so the count starts over. Since when the
+ * home has been empty and whether the phone has been told are kept next to the jar, so a deploy neither restarts
+ * the hour nor sends it twice; so is since when each thing has been on.
+ */
+@Service
+public class LeftOnAlert implements Handover {
+
+    private static final Logger log = LoggerFactory.getLogger(LeftOnAlert.class);
+    /** Minutes with nobody seen before the phone is told, until the owner picks another wait. */
+    static final int AFTER_MINUTES = 60;
+    /** The waits the owner can pick lie in this range; 0 turns the alert off. */
+    static final int SHORTEST = 5, LONGEST = 24 * 60;
+    /** How often it looks, besides each reading: the lights can stay on with no reading changing. */
+    static final long LOOK_SECONDS = 30;
+
+    /** What the page shows and sets. */
+    public record Settings(int afterMinutes) {
+    }
+
+    public record Request(Integer afterMinutes) {
+    }
+
+    /** A wait that was refused, with the reason the page shows. */
+    public static class Refused extends RuntimeException {
+        Refused(String reason) {
+            super(reason);
+        }
+    }
+
+    private final Sensors sensors;
+    private final Lights lights;
+    private final Speakers speakers;
+    private final WebPush push;
+    private final Ntfy ntfy;
+    private final Path file;
+    private final Supplier<Instant> clock;
+    private final Executor sender;
+    private final ObjectMapper json = new ObjectMapper();
+    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private ScheduledExecutorService timer;
+    private Standby standby = Standby.alone();
+
+    private Instant emptySince;
+    /** Since when each thing still on (a room, a loose bulb, the speaker) has been seen on in this empty spell. */
+    private final Map<String, Instant> onSince = new LinkedHashMap<>();
+    /**
+     * Whether what is on now was already on when the home went empty: true on the spell's first look, and after
+     * reading a file kept before these times were.
+     */
+    private boolean firstLook;
+    private boolean told;
+    private int afterMinutes = AFTER_MINUTES;
+
+    @Autowired
+    public LeftOnAlert(Sensors sensors, Lights lights, Speakers speakers, WebPush push, Ntfy ntfy,
+                       @Value("${home.left-on.file:data/left-on.json}") String file, Standby standby) {
+        this(sensors, lights, speakers, push, ntfy, file.isBlank() ? null : Path.of(file), Instant::now,
+                Executors.newSingleThreadExecutor(r -> daemon(r, "left-on-alert")));
+        this.standby = standby;
+        timer = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "left-on-look"));
+        timer.scheduleWithFixedDelay(this::check, LOOK_SECONDS, LOOK_SECONDS, TimeUnit.SECONDS);
+    }
+
+    LeftOnAlert(Sensors sensors, Lights lights, Speakers speakers, WebPush push, Ntfy ntfy, Path file,
+                Supplier<Instant> clock, Executor sender) {
+        this.sensors = sensors;
+        this.lights = lights;
+        this.speakers = speakers;
+        this.push = push;
+        this.ntfy = ntfy;
+        this.file = file;
+        this.clock = clock;
+        this.sender = sender;
+        load();
+        sensors.watch(this::check);
+    }
+
+    private static Thread daemon(Runnable r, String name) {
+        Thread t = new Thread(r, name);
+        t.setDaemon(true);
+        return t;
+    }
+
+    @PreDestroy
+    void stop() {
+        if (timer != null) {
+            timer.shutdownNow();
+        }
+    }
+
+    public synchronized Settings settings() {
+        return new Settings(afterMinutes);
+    }
+
+    public void listen(Runnable listener) {
+        listeners.add(listener);
+    }
+
+    /** Sets the wait; 0 means never tell. A new wait counts from when the home went empty, as before. */
+    public void set(Request r) {
+        Integer v = r.afterMinutes();
+        if (v == null) {
+            throw new Refused("Say how long to wait");
+        }
+        if (v != 0 && (v < SHORTEST || v > LONGEST)) {
+            throw new Refused("The wait lies between " + SHORTEST + " minutes and a day");
+        }
+        synchronized (this) {
+            if (v == afterMinutes) {
+                return;
+            }
+            afterMinutes = v;
+            save();
+        }
+        log.info(v == 0 ? "The phone is no longer told about things left on" : "The phone is told when something is on after {} minutes with nobody seen", v);
+        listeners.forEach(Runnable::run);
+        check();
+    }
+
+    synchronized boolean told() {
+        return told;
+    }
+
+    @Override
+    public synchronized void take() {
+        load();
+    }
+
+    void check() {
+        try {
+            look();
+        } catch (RuntimeException e) {
+            log.warn("Could not check for things left on: {}", e.getMessage());
+        }
+    }
+
+    private void look() {
+        if (!standby.active()) {
+            return;
+        }
+        Sensors.Summary s = sensors.summary();
+        Instant now = clock.get();
+        List<String> on;
+        long minutes;
+        synchronized (this) {
+            if (s == null || !s.online() || s.present()) {
+                // Someone is home, or nobody can be ruled out: the next empty spell starts afresh.
+                if (emptySince != null || told || !onSince.isEmpty()) {
+                    emptySince = null;
+                    onSince.clear();
+                    told = false;
+                    save();
+                }
+                return;
+            }
+            if (emptySince == null) {
+                emptySince = now;
+                firstLook = true;
+                save();
+            }
+            on = stillOn();
+            boolean changed = onSince.keySet().retainAll(on);
+            for (String o : on) {
+                if (!onSince.containsKey(o)) {
+                    // Already on when the home went empty: the wait counts from then. Switched on later: from now.
+                    onSince.put(o, firstLook ? emptySince : now);
+                    changed = true;
+                }
+            }
+            if (firstLook) {
+                firstLook = false;
+                changed = true;
+            }
+            if (on.isEmpty()) {
+                if (told || changed) {
+                    told = false;
+                    save();
+                }
+                return;
+            }
+            if (changed) {
+                save();
+            }
+            minutes = Duration.between(emptySince, now).toMinutes();
+            if (told || afterMinutes == 0) {
+                return;
+            }
+            Instant cut = now.minus(Duration.ofMinutes(afterMinutes));
+            on = on.stream().filter(o -> !onSince.get(o).isAfter(cut)).toList();
+            if (on.isEmpty()) {
+                return;
+            }
+            told = true;
+            save();
+        }
+        log.info("Nobody seen for {} minutes and {} still on; telling the phone", minutes, on);
+        long m = minutes;
+        List<String> told = on;
+        sender.execute(() -> tell(told, m));
+    }
+
+    /** The rooms with a light on (a room's name for any of its bulbs), loose bulbs by name, then the speaker. */
+    private List<String> stillOn() {
+        List<String> on = new ArrayList<>();
+        House h = lights.house();
+        if (h != null && h.lights() != null) {
+            List<String> lit = h.lights().stream()
+                    .filter(l -> Boolean.TRUE.equals(l.on()) && !Boolean.FALSE.equals(l.online()))
+                    .map(Light::name).toList();
+            List<String> inRooms = new ArrayList<>();
+            for (Room r : h.rooms()) {
+                if (r.lights().stream().anyMatch(lit::contains)) {
+                    on.add(r.name());
+                }
+                inRooms.addAll(r.lights());
+            }
+            lit.stream().filter(n -> !inRooms.contains(n)).forEach(on::add);
+        }
+        Speaker sp = speakers.speaker();
+        if (sp != null && sp.available() && sp.on()) {
+            on.add("the speaker");
+        }
+        return on;
+    }
+
+    private void tell(List<String> on, long minutes) {
+        String what = on.size() == 1 ? on.get(0) : String.join(", ", on.subList(0, on.size() - 1)) + " and " + on.get(on.size() - 1);
+        String title = Character.toUpperCase(what.charAt(0)) + what.substring(1) + (on.size() == 1 ? " is" : " are") + " still on";
+        String body = "Nobody has been seen at home for " + span(minutes) + ".";
+        // The ntfy topic is public to anyone who guesses its name, so it never says what is on or that the home is empty.
+        if (!push.send(title, body, "/", "left-on")
+                && !ntfy.send("Home Control", "Open the app to see an alert.", SiteAddress.url())) {
+            log.warn("Could not tell the phone something is left on");
+        }
+    }
+
+    static String span(long minutes) {
+        if (minutes < 60) {
+            return minutes + " minutes";
+        }
+        long h = minutes / 60, m = minutes % 60;
+        String hours = h == 1 ? "an hour" : h + " hours";
+        return m == 0 ? hours : hours + " and " + m + " minutes";
+    }
+
+    private void load() {
+        if (file == null || !Files.exists(file)) {
+            return;
+        }
+        try {
+            JsonNode n = json.readTree(Files.readString(file, StandardCharsets.UTF_8));
+            told = n.path("told").asBoolean(false);
+            String since = n.path("emptySince").asString(null);
+            emptySince = since == null || since.isBlank() ? null : Instant.parse(since);
+            onSince.clear();
+            JsonNode kept = n.path("onSince");
+            kept.propertyNames().forEach(k -> onSince.put(k, Instant.parse(kept.path(k).asString())));
+            firstLook = emptySince != null && kept.isMissingNode();
+            int after = n.path("afterMinutes").asInt(AFTER_MINUTES);
+            afterMinutes = after == 0 || (after >= SHORTEST && after <= LONGEST) ? after : AFTER_MINUTES;
+        } catch (IOException | JacksonException | java.time.format.DateTimeParseException e) {
+            log.warn("Could not read {}: {}", file, e.getMessage());
+        }
+    }
+
+    /** Called with the lock held. */
+    private void save() {
+        if (file == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(file.toAbsolutePath().getParent());
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("emptySince", Objects.toString(emptySince, ""));
+            m.put("told", told);
+            Map<String, String> since = new LinkedHashMap<>();
+            onSince.forEach((k, v) -> since.put(k, v.toString()));
+            m.put("onSince", since);
+            m.put("afterMinutes", afterMinutes);
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.writeString(tmp, json.writeValueAsString(m), StandardCharsets.UTF_8);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | JacksonException e) {
+            log.warn("Could not keep the left-on alert in {}: {}", file, e.getMessage());
+        }
+    }
+}

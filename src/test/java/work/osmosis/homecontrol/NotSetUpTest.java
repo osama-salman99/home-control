@@ -22,7 +22,8 @@ import org.springframework.test.web.servlet.MockMvc;
         "home.mqtt.url=",
         // Totals in memory only, so a test run leaves no file behind.
         "home.energy.file=",
-        "home.sensor.record-dir="
+        "home.sensor.record-dir=",
+        "home.left-on.file="
 })
 @AutoConfigureMockMvc
 class NotSetUpTest {
