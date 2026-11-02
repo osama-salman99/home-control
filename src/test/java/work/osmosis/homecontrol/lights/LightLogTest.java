@@ -131,6 +131,19 @@ class LightLogTest {
     }
 
     @Test
+    void aBulbsFirstReportIsNotAChange() {
+        // After a restart the bulbs are known before their states are: off arriving after "not reported yet" is not news.
+        house.set(0, null, null, true);
+        house.set(1, null, null, null);
+        LightLog fresh = new LightLog(house, dir.resolve("fresh.jsonl"), () -> now);
+        fresh.hear();
+        house.set(0, false, 254, true);
+        house.set(1, false, 254, true);
+        fresh.hear();
+        assertThat(fresh.between(0, Long.MAX_VALUE)).isEmpty();
+    }
+
+    @Test
     void aBulbThatStopsAnsweringIsKept() {
         house.set(1, false, 100, false);
         log.hear();
