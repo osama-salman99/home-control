@@ -272,4 +272,19 @@ class HistoryTest {
 
         assertThat(history(dir).heldMax(History.Air.LIGHT)).isNull();
     }
+
+    @Test
+    void theBrightestCanBeTakenOverPartOfTheTimeOnly(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(r, 0, "sensor/ltr390_light/state", "200");
+        hear(r, 60_000, "sensor/ltr390_light/state", "30");
+        hear(r, 60_000, "sensor/ld2412_g03_move_energy/state", "42");
+        r.flush();
+
+        History h = history(dir);
+        long split = T0 + 60_000;
+        assertThat(h.heldMax(History.Air.LIGHT, at -> at < split)).isEqualTo(200f);
+        assertThat(h.heldMax(History.Air.LIGHT, at -> at >= split)).isEqualTo(30f);
+        assertThat(h.heldMax(History.Air.LIGHT)).isEqualTo(200f);
+    }
 }

@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.LongPredicate;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -241,13 +242,18 @@ public class History {
      * throughout, the lowest it fell to; then the highest of those. A passing flash or a lamp switched on for a few
      * seconds doesn't count. Empty when no minute was heard whole.
      */
-    public synchronized Float heldMax(Air what) {
+    public Float heldMax(Air what) {
+        return heldMax(what, at -> true);
+    }
+
+    /** As {@link #heldMax(Air)}, over only the slots whose start {@code when} takes (all daytime, say). */
+    public synchronized Float heldMax(Air what, LongPredicate when) {
         long now = clock.get().toEpochMilli();
         int k = what.ordinal();
         TreeMap<Long, Float> lows = new TreeMap<>();
         for (Slots s : hours(0, now)) {
             for (int i = 0; i < SLOTS; i++) {
-                if (s.ms[k][i] >= SLOT) {
+                if (s.ms[k][i] >= SLOT && when.test(s.hour + i * SLOT)) {
                     lows.merge(s.hour + i * SLOT, s.low[k][i], Math::min);
                 }
             }
