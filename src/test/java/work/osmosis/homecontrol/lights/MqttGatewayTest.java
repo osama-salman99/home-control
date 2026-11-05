@@ -1,0 +1,225 @@
+package work.osmosis.homecontrol.lights;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.eclipse.paho.client.mqttv3.IMqttToken;
+import org.eclipse.paho.client.mqttv3.MqttAsyncClient;
+import org.eclipse.paho.client.mqttv3.MqttException;
+import org.eclipse.paho.client.mqttv3.MqttMessage;
+import org.junit.jupiter.api.Test;
+import work.osmosis.homecontrol.handover.Standby;
+
+class MqttGatewayTest {
+
+    /**
+     * A connect that lands after the house was handed over is let go of. The client refuses a disconnect made from
+     * its own callback thread (where connectComplete runs), so it has to happen elsewhere or the copy stays connected.
+     */
+    @Test
+    void aConnectLandingAfterTheHandoverIsLetGoOf() throws Exception {
+        Standby standby = mock(Standby.class);
+        when(standby.active()).thenReturn(false);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", standby);
+        MqttAsyncClient client = mock(MqttAsyncClient.class);
+        Thread callback = Thread.currentThread();
+        AtomicBoolean letGo = new AtomicBoolean();
+        when(client.isConnected()).thenReturn(true);
+        when(client.disconnect(anyLong())).thenAnswer(i -> {
+            if (Thread.currentThread() == callback) {
+                throw new MqttException(MqttException.REASON_CODE_CLIENT_DISCONNECT_PROHIBITED);
+            }
+            letGo.set(true);
+            return mock(IMqttToken.class);
+        });
+        Field f = MqttGateway.class.getDeclaredField("client");
+        f.setAccessible(true);
+        f.set(gw, client);
+
+        gw.connectComplete(false, "tcp://127.0.0.1:1");
+
+        verify(client, timeout(2000).times(1)).disconnect(anyLong());
+        Thread.sleep(50);
+        assertThat(letGo).as("disconnected from a thread the client allows").isTrue();
+    }
+
+    static final String FAILED_SET = "{\"level\":\"error\",\"message\":\"z2m: Publish 'set' 'color' to 'Kitchen 1' failed: "
+            + "'Error: ZCL command 0x0000000000a00005/1 lightingColorCtrl.moveToColor failed (Timeout)'\"}";
+
+    /**
+     * A room could light up again by itself right after it was switched off: a bulb on a weak link
+     * failed its messages, every order sent it meanwhile waited in Zigbee2MQTT, and they landed late, after the off.
+     * Now nothing more goes to it until it answers; then only its newest order, which the room's off is part of.
+     */
+    @Test
+    void aBulbThatCannotBeReachedGetsOnlyItsNewestOrderOnceItAnswers() throws Exception {
+        Standby standby = mock(Standby.class);
+        when(standby.active()).thenReturn(true);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", standby);
+        MqttAsyncClient client = mock(MqttAsyncClient.class);
+        when(client.isConnected()).thenReturn(true);
+        when(client.disconnect(anyLong())).thenReturn(mock(IMqttToken.class));
+        List<String> sent = new ArrayList<>();
+        when(client.publish(anyString(), any(byte[].class), anyInt(), anyBoolean())).thenAnswer(i -> {
+            String topic = i.getArgument(0);
+            if (topic.endsWith("/set")) {
+                sent.add(topic + " " + new String((byte[]) i.getArgument(1), StandardCharsets.UTF_8));
+            }
+            return null;
+        });
+        Field f = MqttGateway.class.getDeclaredField("client");
+        f.setAccessible(true);
+        f.set(gw, client);
+        try {
+            hear(gw, "bridge/devices", Zigbee2MqttTest.DEVICES);
+            hear(gw, "bridge/groups", Zigbee2MqttTest.GROUPS);
+            hear(gw, "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
+
+            gw.send("Kitchen 1", new Change(null, null, null, "#ff0000", 0.5));
+            assertThat(sent).hasSize(1);
+            hear(gw, "bridge/logging", FAILED_SET);
+            assertThat(gw.busy("Kitchen 1")).isTrue();
+
+            // Taps while it cannot be reached: none of them is sent to it.
+            gw.send("Kitchen 1", new Change(null, null, null, "#0000ff", 0.5));
+            gw.send("Kitchen 1", new Change(null, 120, null, null, 0.5));
+            assertThat(sent).hasSize(1);
+            // The room is switched off: that goes to the room at once.
+            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
+            assertThat(sent).hasSize(2).last().asString().startsWith("zigbee2mqtt/Kitchen/set").contains("OFF");
+            // Zigbee2MQTT repeats the room's off as the bulb's state right away: that is not the bulb answering.
+            hear(gw, "Kitchen 1", "{\"state\":\"OFF\"}");
+            assertThat(sent).hasSize(2);
+            assertThat(gw.busy("Kitchen 1")).isTrue();
+
+            Thread.sleep(MqttGateway.ECHO_MS + 100);
+            // An older order lands late and the bulb lights up: it answers, and gets the newest order, the off.
+            hear(gw, "Kitchen 1", "{\"state\":\"ON\"}");
+            assertThat(gw.busy("Kitchen 1")).isFalse();
+            assertThat(sent).hasSize(3).last().asString().startsWith("zigbee2mqtt/Kitchen 1/set").contains("\"state\":\"OFF\"");
+        } finally {
+            gw.stop();
+        }
+    }
+
+    static final String FAILED_GET = "{\"level\":\"error\",\"message\":\"z2m: Publish 'get' 'state' to 'Kitchen 1' failed: "
+            + "'Error: ZCL command 0x0000000000a00005/1 genOnOff.read([\\\"onOff\\\"]) failed (Timeout)'\"}";
+
+    /**
+     * A bulb could light up by itself: it was off the network as its room was switched off, so it
+     * missed the room's off without a word, and only the check after it failed. When it came back it was on, and
+     * nothing told it off again. Now the order it missed goes to it once it answers.
+     */
+    @Test
+    void aBulbThatMissedItsRoomsOrderGetsItWhenItAnswers() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        try {
+            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
+            assertThat(sent).hasSize(1).last().asString().startsWith("zigbee2mqtt/Kitchen/set");
+            // The check after the off cannot reach it.
+            hear(gw, "bridge/logging", FAILED_GET);
+            assertThat(gw.busy("Kitchen 1")).isTrue();
+            Thread.sleep(MqttGateway.ECHO_MS + 100);
+            // It comes back on the network, on.
+            hear(gw, "Kitchen 1", "{\"state\":\"ON\"}");
+            assertThat(sent).hasSize(2).last().asString().startsWith("zigbee2mqtt/Kitchen 1/set").contains("\"state\":\"OFF\"");
+        } finally {
+            gw.stop();
+        }
+    }
+
+    /** Silent past the hold: the missed order goes then, and once more the moment the bulb is heard from. */
+    @Test
+    void aBulbSilentPastTheHoldGetsItsOrderAgainWhenHeardFrom() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        gw.holdMs = 200;
+        try {
+            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
+            hear(gw, "bridge/logging", FAILED_GET);
+            Thread.sleep(600);
+            assertThat(gw.busy("Kitchen 1")).isFalse();
+            assertThat(sent).hasSize(2).last().asString().startsWith("zigbee2mqtt/Kitchen 1/set").contains("OFF");
+            Thread.sleep(MqttGateway.ECHO_MS);
+            hear(gw, "Kitchen 1", "{\"state\":\"ON\"}");
+            assertThat(sent).hasSize(3).last().asString().startsWith("zigbee2mqtt/Kitchen 1/set").contains("OFF");
+            // Only once.
+            hear(gw, "Kitchen 1", "{\"state\":\"OFF\"}");
+            assertThat(sent).hasSize(3);
+        } finally {
+            gw.stop();
+        }
+    }
+
+    /** A newer order replaces what the bulb is owed: an old off never follows a later on. */
+    @Test
+    void aNewerOrderReplacesWhatTheBulbIsOwed() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        gw.holdMs = 200;
+        try {
+            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
+            hear(gw, "bridge/logging", FAILED_GET);
+            Thread.sleep(600);
+            gw.send("Kitchen", new Change(true, 200, null, null, 0.5));
+            int n = sent.size();
+            Thread.sleep(MqttGateway.ECHO_MS + 100);
+            hear(gw, "Kitchen 1", "{\"state\":\"ON\"}");
+            assertThat(sent).hasSize(n);
+        } finally {
+            gw.stop();
+        }
+    }
+
+    private static MqttGateway wired(List<String> sent) throws Exception {
+        Standby standby = mock(Standby.class);
+        when(standby.active()).thenReturn(true);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", standby);
+        MqttAsyncClient client = mock(MqttAsyncClient.class);
+        when(client.isConnected()).thenReturn(true);
+        when(client.disconnect(anyLong())).thenReturn(mock(IMqttToken.class));
+        when(client.publish(anyString(), any(byte[].class), anyInt(), anyBoolean())).thenAnswer(i -> {
+            String topic = i.getArgument(0);
+            if (topic.endsWith("/set")) {
+                sent.add(topic + " " + new String((byte[]) i.getArgument(1), StandardCharsets.UTF_8));
+            }
+            return null;
+        });
+        Field f = MqttGateway.class.getDeclaredField("client");
+        f.setAccessible(true);
+        f.set(gw, client);
+        hear(gw, "bridge/devices", Zigbee2MqttTest.DEVICES);
+        hear(gw, "bridge/groups", Zigbee2MqttTest.GROUPS);
+        hear(gw, "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
+        return gw;
+    }
+
+    @Test
+    void ordersHeldForABulbAddUpAsItWouldHaveTakenThem() {
+        Change c = MqttGateway.then(new Change(true, 200, null, "#ff0000", 0.5), new Change(null, 120, null, null, 0.5));
+        assertThat(c).isEqualTo(new Change(true, 120, null, "#ff0000", 0.5));
+        c = MqttGateway.then(c, new Change(null, null, 300, null, 0.5));
+        assertThat(c).isEqualTo(new Change(true, 120, 300, null, 0.5));
+        assertThat(MqttGateway.then(c, new Change(false, null, null, null, 0.5))).isEqualTo(new Change(false, null, null, null, 0.5));
+        assertThat(MqttGateway.then(new Change(false, null, null, null, 0.5), new Change(null, 80, null, null, 0.5)))
+                .isEqualTo(new Change(null, 80, null, null, 0.5));
+    }
+
+    private static void hear(MqttGateway gw, String topic, String payload) {
+        gw.messageArrived("zigbee2mqtt/" + topic, new MqttMessage(payload.getBytes(StandardCharsets.UTF_8)));
+    }
+}
