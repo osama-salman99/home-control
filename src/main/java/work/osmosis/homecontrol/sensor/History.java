@@ -420,20 +420,31 @@ public class History {
         if (dir == null || !Files.isDirectory(dir)) {
             return files;
         }
-        try (Stream<Path> all = Files.walk(dir, 2)) {
-            all.filter(p -> {
-                String n = p.getFileName().toString();
-                return n.endsWith(".rec") || n.endsWith(".rec.gz");
-            }).forEach(p -> {
-                Long start = Recorder.startOf(p);
-                if (start != null) {
-                    files.merge(start, p, (a, b) -> a.toString().endsWith(".gz") ? a : b);
+        // The recording reaches back a year; only the day folders the days shown reach into are read, a day
+        // either side for the hours that straddle midnight, so a year of files is not listed on every look.
+        String first = clock.get().minus(keep).minus(Duration.ofDays(1)).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString();
+        try (Stream<Path> top = Files.list(dir)) {
+            for (Path p : top.toList()) {
+                if (!Files.isDirectory(p)) {
+                    add(files, p);
+                } else if (p.getFileName().toString().compareTo(first) >= 0) {
+                    try (Stream<Path> day = Files.list(p)) {
+                        day.forEach(f -> add(files, f));
+                    }
                 }
-            });
+            }
         } catch (IOException | java.io.UncheckedIOException e) {
             log.debug("Could not list the sensor recordings in {}: {}", dir, e.getMessage());
         }
         return files;
+    }
+
+    private static void add(TreeMap<Long, Path> files, Path p) {
+        String n = p.getFileName().toString();
+        Long start = n.endsWith(".rec") || n.endsWith(".rec.gz") ? Recorder.startOf(p) : null;
+        if (start != null) {
+            files.merge(start, p, (a, b) -> a.toString().endsWith(".gz") ? a : b);
+        }
     }
 
     /** One file's minutes: the busiest moment of each, from its first minute to its last change, and how it ended. */
