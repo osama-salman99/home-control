@@ -61,6 +61,26 @@ class StandbyTest {
         }
     }
 
+    /** Letting go of the link fires whatever listens to it: nothing may act on that as the copy with the house. */
+    @Test
+    void aCopyHandingOverNoLongerActsWhileItsPartsLetGo() {
+        java.util.concurrent.atomic.AtomicReference<Standby> s = new java.util.concurrent.atomic.AtomicReference<>();
+        Handover link = new Handover() {
+            @Override
+            public void release() {
+                said.add("acting " + s.get().active());
+            }
+
+            @Override
+            public boolean link() {
+                return true;
+            }
+        };
+        s.set(new Standby(() -> List.of(link), ""));
+        s.get().release();
+        assertThat(said).containsExactly("acting false");
+    }
+
     @Test
     void theOnlyCopyHasTheHouse() {
         assertThat(new Standby(this::parts, "").active()).isTrue();

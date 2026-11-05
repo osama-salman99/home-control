@@ -117,9 +117,11 @@ public class Standby {
             return;
         }
         log.info("Handing the house over to the other copy");
-        parts.get().stream().sorted(Comparator.comparing(Handover::link).reversed()).forEach(Handover::release);
+        // Not acting first: letting go of the link makes the sensor look gone, and a part still acting on that would
+        // put it on the disk for the other copy (the left-on alert forgot the empty spell on every deploy).
         active = false;
         missed = 0;
+        parts.get().stream().sorted(Comparator.comparing(Handover::link).reversed()).forEach(Handover::release);
     }
 
     /** While waiting: take the house if the other copy has gone, or let go of it and nobody took over. */
