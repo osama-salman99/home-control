@@ -56,6 +56,19 @@ class HistoryTest {
         assertThat(back.heardAt()).isEqualTo(Instant.ofEpochMilli(T0 + 1035));
     }
 
+    /** The shadow model learns from moments older than the week the page shows. */
+    @Test
+    void aMomentOlderThanTheDaysShownStillPlaysBack(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(365), now::get);
+        hear(r, 0, "binary_sensor/ld2450_presence/state", "ON");
+        walkIn(r, 1000, "-788", "1620");
+        r.flush();
+        now.set(now.get().plus(Duration.ofDays(30)));
+
+        List<History.Frame> one = history(dir).frames(T0 + 1500, 0);
+        assertThat(one).singleElement().extracting(History.Frame::reading).isNotNull();
+    }
+
     @Test
     void aStretchPlaysFiveTimesASecond(@TempDir Path dir) throws Exception {
         Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);

@@ -174,7 +174,8 @@ public class History {
             }
             if (h == null || !h.covers(t)) {
                 if (files == null) {
-                    files = files();
+                    // Any moment of the year kept, not only the days shown: what the shadow model learns from.
+                    files = files(Instant.ofEpochMilli(at).minus(Duration.ofDays(1)));
                 }
                 h = load(files, t);
                 if (h == null) {
@@ -416,13 +417,18 @@ public class History {
 
     /** The recordings by when they start; while an hour is being compressed, the compressed copy wins. */
     private TreeMap<Long, Path> files() {
+        return files(clock.get().minus(keep).minus(Duration.ofDays(1)));
+    }
+
+    /** The recordings from the day {@code from} falls on. */
+    private TreeMap<Long, Path> files(Instant from) {
         TreeMap<Long, Path> files = new TreeMap<>();
         if (dir == null || !Files.isDirectory(dir)) {
             return files;
         }
         // The recording reaches back a year; only the day folders the days shown reach into are read, a day
         // either side for the hours that straddle midnight, so a year of files is not listed on every look.
-        String first = clock.get().minus(keep).minus(Duration.ofDays(1)).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString();
+        String first = from.atZone(java.time.ZoneOffset.UTC).toLocalDate().toString();
         try (Stream<Path> top = Files.list(dir)) {
             for (Path p : top.toList()) {
                 if (!Files.isDirectory(p)) {
