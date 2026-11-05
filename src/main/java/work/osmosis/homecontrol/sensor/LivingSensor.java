@@ -52,16 +52,27 @@ public final class LivingSensor {
 
     /** Takes one message, its topic without the sensor's prefix; true if it changed anything kept. */
     public synchronized boolean accept(String topic, byte[] payload) {
+        return accept(topic, payload, false);
+    }
+
+    /**
+     * As above; {@code kept} when the hub is replaying what it stored (on connecting), not passing on something just
+     * said. A stored value is the last one known, so it is taken, but it is no sign the sensor is there now: the hub
+     * stores the "offline" notice too, and replays it first.
+     */
+    public synchronized boolean accept(String topic, byte[] payload, boolean kept) {
         String value = new String(payload, StandardCharsets.UTF_8).trim();
+        boolean wasHeard = heard, wasLive = heard && online;
         boolean changed = topic.equals("status") ? status(value) : reading(topic, value);
         if (changed || topic.startsWith("sensor/") || topic.startsWith("binary_sensor/")) {
             heard = true;
             heardAt = clock.get();
-            if (!topic.equals("status")) {
+            if (!topic.equals("status") && !kept) {
                 online = true;
             }
         }
-        return changed;
+        // Heard from again after being taken for offline is news, even when no value changed.
+        return changed || wasHeard && wasLive != online;
     }
 
     private boolean status(String value) {
