@@ -1,0 +1,276 @@
+package work.osmosis.homecontrol.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import jakarta.servlet.http.Cookie;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Through the real login wall, with a stand-in for the login service: a guest given the lights sees and switches
+ * them and is refused everything else; the owner gets every endpoint as before; someone given nothing here gets
+ * nothing at all.
+ */
+@SpringBootTest(properties = {
+        "SSO_SIGNING_KEY=" + FakeLogin.KEY,
+        "management.server.port=0",
+        // The pretend house and sensor: nothing leaves the machine.
+        "home.gateway=demo",
+        "home.rate.burst=1000",
+        "home.alerts.ntfy-url=",
+        "home.energy.file=",
+        "home.sensor.record-dir=",
+        "home.left-on.file=",
+        "home.reflex.file=",
+        "home.lights.history-file=build/guest-access-test-history.jsonl",
+        "home.sensor.feedback-file=build/guest-access-test-feedback.jsonl",
+        "home.events.recheck-seconds=1"
+})
+@AutoConfigureMockMvc
+class GuestAccessTest {
+
+    static final FakeLogin LOGIN = new FakeLogin();
+
+    static {
+        try {
+            Files.deleteIfExists(Path.of("build/guest-access-test-history.jsonl"));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void login(DynamicPropertyRegistry registry) {
+        registry.add("osmosis.auth.lookup-url", LOGIN::url);
+    }
+
+    @AfterAll
+    static void stopLogin() {
+        LOGIN.close();
+    }
+
+    /** Every endpoint the app has, with what a guest given the lights may do there: "lights", or "view"/"edit". */
+    static final Map<String, String> NEEDS = new LinkedHashMap<>();
+
+    static {
+        for (String lights : List.of("GET /api/csrf", "GET /api/house", "GET /api/scenes", "GET /api/events",
+                "POST /api/set", "POST /api/scene")) {
+            NEEDS.put(lights, "lights");
+        }
+        for (String view : List.of("GET /api/energy", "GET /api/speaker", "GET /api/reflex", "GET /api/labels",
+                "GET /api/occupancy", "GET /api/air/levels", "GET /api/daylight/plan", "GET /api/left-on",
+                "GET /api/where-ask", "GET /api/lights/history", "GET /api/planner/lights",
+                "GET /api/planner/lights/live", "GET /api/push/key", "GET /api/sensor", "GET /api/sensor/footprints",
+                "GET /api/sensor/live", "GET /api/sensor/history", "GET /api/sensor/history/frames",
+                "GET /api/sensor/air", "GET /api/sensor/brightest", "GET /api/sensor/placement")) {
+            NEEDS.put(view, "view");
+        }
+        for (String edit : List.of("POST /api/speaker", "POST /api/reflex", "POST /api/air/levels",
+                "POST /api/daylight/plan", "POST /api/left-on", "POST /api/where-ask", "POST /api/feedback",
+                "POST /api/sensor/spot", "POST /api/push/subscription", "POST /api/sensor/recalibrate")) {
+            NEEDS.put(edit, "edit");
+        }
+    }
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    @Autowired
+    MockMvc mvc;
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    RequestMappingHandlerMapping mappings;
+
+    /** Every endpoint this app's own controllers serve, as "METHOD /path". */
+    private Set<String> endpoints() {
+        Set<String> out = new TreeSet<>();
+        for (Map.Entry<RequestMappingInfo, HandlerMethod> e : mappings.getHandlerMethods().entrySet()) {
+            if (!e.getValue().getBeanType().getPackageName().startsWith("work.osmosis.homecontrol")) {
+                continue;
+            }
+            for (String path : e.getKey().getPatternValues()) {
+                e.getKey().getMethodsCondition().getMethods().forEach(m -> out.add(m.name() + " " + path));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The request for an endpoint. A change is sent with a body that cannot be read, so nothing changes: a
+     * refusal comes before the body is read, and anyone let through gets a 400.
+     */
+    private static MockHttpServletRequestBuilder ask(String endpoint, Cookie who) {
+        String[] mp = endpoint.split(" ");
+        if (mp[0].equals("GET")) {
+            return get(mp[1]).cookie(who).accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM);
+        }
+        return post(mp[1]).cookie(who).with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{")
+                .accept(MediaType.APPLICATION_JSON);
+    }
+
+    private final List<MvcResult> streams = new ArrayList<>();
+
+    private int answer(String endpoint, Cookie who) throws Exception {
+        MvcResult r = mvc.perform(ask(endpoint, who)).andReturn();
+        if (r.getRequest().isAsyncStarted()) {
+            streams.add(r);
+        }
+        return r.getResponse().getStatus();
+    }
+
+    @Test
+    void everyEndpointIsInTheTable() {
+        assertThat(endpoints()).as("endpoints with no line in this test's table").isEqualTo(new TreeSet<>(NEEDS.keySet()));
+    }
+
+    @Test
+    void aGuestGetsTheLightsAndIsRefusedEverythingElse() throws Exception {
+        LOGIN.give("alice", "home-control:lights");
+        Cookie alice = FakeLogin.guest("alice");
+        for (Map.Entry<String, String> e : NEEDS.entrySet()) {
+            MvcResult r = mvc.perform(ask(e.getKey(), alice)).andReturn();
+            if (r.getRequest().isAsyncStarted()) {
+                streams.add(r);
+            }
+            if (e.getValue().equals("lights")) {
+                assertThat(r.getResponse().getStatus()).as(e.getKey()).isNotEqualTo(403).isLessThan(500);
+            } else {
+                assertThat(r.getResponse().getStatus()).as(e.getKey()).isEqualTo(403);
+                assertThat(r.getResponse().getContentAsString()).as(e.getKey()).contains("forbidden");
+            }
+        }
+    }
+
+    @Test
+    void someoneWhoMaySeeButNotChangeIsRefusedTheSettings() throws Exception {
+        LOGIN.give("vera", "home-control:view");
+        Cookie vera = FakeLogin.guest("vera");
+        for (Map.Entry<String, String> e : NEEDS.entrySet()) {
+            boolean lightsChange = e.getKey().equals("POST /api/set") || e.getKey().equals("POST /api/scene");
+            int s = answer(e.getKey(), vera);
+            if (e.getValue().equals("edit") || lightsChange) {
+                assertThat(s).as(e.getKey()).isEqualTo(403);
+            } else {
+                assertThat(s).as(e.getKey()).isNotEqualTo(403).isLessThan(500);
+            }
+        }
+    }
+
+    @Test
+    void theOwnerGetsEveryEndpointAsBefore() throws Exception {
+        for (String endpoint : NEEDS.keySet()) {
+            assertThat(answer(endpoint, FakeLogin.owner())).as(endpoint).isNotEqualTo(403).isNotEqualTo(401).isLessThan(500);
+        }
+    }
+
+    @Test
+    void someoneGivenNothingHereGetsNothing() throws Exception {
+        LOGIN.give("carol", "cart:use");
+        Cookie carol = FakeLogin.guest("carol");
+        for (String endpoint : NEEDS.keySet()) {
+            MvcResult r = mvc.perform(ask(endpoint, carol)).andReturn();
+            assertThat(r.getResponse().getStatus()).as(endpoint).isEqualTo(403);
+            assertThat(r.getResponse().getContentAsString()).as(endpoint).contains("no access");
+        }
+        mvc.perform(get("/").cookie(carol)).andExpect(status().isForbidden());
+        mvc.perform(get("/flat.js").cookie(carol)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aGuestGetsThePageAndIsToldTheyHoldTheLights() throws Exception {
+        LOGIN.give("gina", "home-control:lights");
+        Cookie gina = FakeLogin.guest("gina");
+        mvc.perform(get("/").cookie(gina)).andExpect(status().isOk());
+        mvc.perform(get("/flat.js").cookie(gina)).andExpect(status().isOk());
+        JsonNode me = JSON.readTree(mvc.perform(get("/osmosis/me").cookie(gina)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        assertThat(me.path("user").stringValue()).isEqualTo("gina");
+        assertThat(me.path("owner").booleanValue()).isFalse();
+        assertThat(me.path("privileges").toString()).isEqualTo("[\"home-control:lights\"]");
+        JsonNode owner = JSON.readTree(mvc.perform(get("/osmosis/me").cookie(FakeLogin.owner()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(owner.path("owner").booleanValue()).isTrue();
+        assertThat(owner.path("privileges").toString()).isEqualTo("[\"*\"]");
+    }
+
+    @Test
+    void aGuestsChangeIsKeptWithTheirNameAndTheOwnersAsBefore() throws Exception {
+        LOGIN.give("hana", "home-control:lights");
+        mvc.perform(post("/api/set").cookie(FakeLogin.guest("hana")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"target\":\"Kitchen\",\"kind\":\"room\",\"on\":true,\"brightness\":17}")).andExpect(status().isOk());
+        mvc.perform(post("/api/set").cookie(FakeLogin.owner()).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"target\":\"Living room\",\"kind\":\"room\",\"on\":true,\"brightness\":23}")).andExpect(status().isOk());
+
+        JsonNode lines = JSON.readTree(mvc.perform(get("/api/lights/history").cookie(FakeLogin.owner()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        JsonNode guests = null, owners = null;
+        for (JsonNode line : lines) {
+            if ("page".equals(line.path("source").stringValue()) && line.path("brightness").intValue() == 17) {
+                guests = line;
+            }
+            if ("page".equals(line.path("source").stringValue()) && line.path("brightness").intValue() == 23) {
+                owners = line;
+            }
+        }
+        assertThat(guests).as("the guest's change in the history").isNotNull();
+        assertThat(guests.has("user")).as("the guest's line names them").isTrue();
+        assertThat(guests.path("user").stringValue()).isEqualTo("hana");
+        assertThat(owners).as("the owner's change in the history").isNotNull();
+        assertThat(owners.has("user")).as("the owner's line names nobody").isFalse();
+    }
+
+    @Test
+    void aGuestsStreamEndsOnceTheOwnerTakesTheLightsAway() throws Exception {
+        LOGIN.give("ivan", "home-control:lights");
+        MvcResult stream = mvc.perform(get("/api/events").cookie(FakeLogin.guest("ivan")))
+                .andExpect(request().asyncStarted()).andReturn();
+        MvcResult owners = mvc.perform(get("/api/events").cookie(FakeLogin.owner()))
+                .andExpect(request().asyncStarted()).andReturn();
+        streams.add(owners);
+        Thread.sleep(1500);
+        assertThat(closed(stream, 10)).as("the guest's stream while they hold the lights").isFalse();
+
+        LOGIN.remove("ivan");
+        // The login service's answer is kept 15 seconds, then the stream is asked about every second.
+        assertThat(closed(stream, 20_000)).as("the guest's stream after the owner took the lights away").isTrue();
+        assertThat(closed(owners, 10)).as("the owner's stream").isFalse();
+        mvc.perform(get("/api/house").cookie(FakeLogin.guest("ivan"))).andExpect(status().isForbidden());
+    }
+
+    private static boolean closed(MvcResult r, long waitMs) {
+        try {
+            r.getAsyncResult(waitMs);
+            return true;
+        } catch (IllegalStateException e) {
+            return false;
+        }
+    }
+}

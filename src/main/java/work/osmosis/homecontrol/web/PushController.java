@@ -1,5 +1,6 @@
 package work.osmosis.homecontrol.web;
 
+import eu.osmosis.auth.core.RequiresPrivilege;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -11,6 +12,7 @@ import work.osmosis.homecontrol.notify.WebPush;
 
 /** The home-screen app signing up for notifications: it fetches the key, the phone subscribes, the page reports back. */
 @RestController
+@RequiresPrivilege(Access.VIEW)
 public class PushController {
 
     private final WebPush push;
@@ -28,6 +30,7 @@ public class PushController {
      * The phone's subscription as the browser gives it ({endpoint, keys: {p256dh, auth}}). Sent on every open, so a
      * phone that iOS quietly signed out comes back by itself. A new one gets a first notification at once.
      */
+    @RequiresPrivilege(Access.EDIT)
     @PostMapping("/api/push/subscription")
     public Map<String, Object> subscribe(@RequestBody Map<String, Object> body) {
         String endpoint = String.valueOf(body.get("endpoint"));

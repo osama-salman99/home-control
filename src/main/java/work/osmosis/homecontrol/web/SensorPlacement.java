@@ -1,5 +1,6 @@
 package work.osmosis.homecontrol.web;
 
+import eu.osmosis.auth.core.RequiresPrivilege;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -20,6 +21,7 @@ import work.osmosis.homecontrol.sensor.Sensors;
  * has been moved.
  */
 @RestController
+@RequiresPrivilege(Access.VIEW)
 public class SensorPlacement {
 
     /** The recalibrations the page lists, newest first. */
@@ -59,6 +61,7 @@ public class SensorPlacement {
                 s.recalibrations().stream().limit(SHOWN).toList());
     }
 
+    @RequiresPrivilege(Access.EDIT)
     @PostMapping("/api/sensor/recalibrate")
     public View recalibrate() {
         synchronized (this) {

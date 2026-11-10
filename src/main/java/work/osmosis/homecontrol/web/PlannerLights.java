@@ -1,5 +1,6 @@
 package work.osmosis.homecontrol.web;
 
+import eu.osmosis.auth.core.RequiresPrivilege;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
@@ -31,6 +32,7 @@ import work.osmosis.homecontrol.lights.Room;
  * moment the way {@code /api/events} gathers them.
  */
 @RestController
+@RequiresPrivilege(Access.VIEW)
 public class PlannerLights {
 
     /** One view per phone or computer is plenty; past it something is wrong. */

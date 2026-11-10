@@ -160,4 +160,31 @@ class LightLogTest {
         assertThat(LightLog.Source.device("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/141")).isEqualTo("Mac");
         assertThat(LightLog.Source.device(null)).isNull();
     }
+
+    @Test
+    void aGuestsChangeIsKeptWithTheirNameAndTheOwnersLineIsAsBefore() throws Exception {
+        lights.apply(new Lights.Request("Kitchen", "room", true, 40, null, null, null), LightLog.Source.page("iPhone", "alice"));
+        log.hear();
+        later(Duration.ofSeconds(5));
+        lights.apply(new Lights.Request("Kitchen", "room", true, 40, null, null, null), LightLog.Source.page("iPhone"));
+        log.hear();
+        later(Duration.ofSeconds(5));
+
+        assertThat(all()).extracting(LightLog.Event::user).containsExactly(null, "alice");
+        List<String> lines = Files.readAllLines(dir.resolve("history.jsonl"));
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(0)).contains("\"user\":\"alice\"");
+        assertThat(lines.get(1)).doesNotContain("user")
+                .isEqualTo("{\"at\":" + now.minusSeconds(5).toEpochMilli()
+                        + ",\"source\":\"page\",\"detail\":\"iPhone\",\"target\":\"Kitchen\",\"kind\":\"room\",\"on\":true,\"brightness\":40}");
+    }
+
+    @Test
+    void aGuestsAskIsNeverMergedIntoTheOwners() {
+        lights.apply(new Lights.Request("Kitchen", "room", null, 30, null, null, null), LightLog.Source.page("iPhone"));
+        lights.apply(new Lights.Request("Kitchen", "room", null, 60, null, null, null), LightLog.Source.page("iPhone", "alice"));
+        later(Duration.ofSeconds(5));
+        assertThat(all()).extracting(LightLog.Event::user, LightLog.Event::brightness)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("alice", 60), org.assertj.core.groups.Tuple.tuple(null, 30));
+    }
 }
