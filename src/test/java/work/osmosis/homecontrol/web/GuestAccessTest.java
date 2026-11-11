@@ -82,7 +82,7 @@ class GuestAccessTest {
 
     static {
         for (String lights : List.of("GET /api/csrf", "GET /api/house", "GET /api/scenes", "GET /api/events",
-                "POST /api/set", "POST /api/scene")) {
+                "POST /api/set", "POST /api/scene", "POST /api/reflex")) {
             NEEDS.put(lights, "lights");
         }
         for (String view : List.of("GET /api/energy", "GET /api/speaker", "GET /api/reflex", "GET /api/labels",
@@ -93,7 +93,7 @@ class GuestAccessTest {
                 "GET /api/sensor/air", "GET /api/sensor/brightest", "GET /api/sensor/placement")) {
             NEEDS.put(view, "view");
         }
-        for (String edit : List.of("POST /api/speaker", "POST /api/reflex", "POST /api/air/levels",
+        for (String edit : List.of("POST /api/speaker", "POST /api/air/levels",
                 "POST /api/daylight/plan", "POST /api/left-on", "POST /api/where-ask", "POST /api/feedback",
                 "POST /api/sensor/spot", "POST /api/push/subscription", "POST /api/sensor/recalibrate")) {
             NEEDS.put(edit, "edit");
@@ -174,7 +174,7 @@ class GuestAccessTest {
         LOGIN.give("vera", "home-control:view");
         Cookie vera = FakeLogin.guest("vera");
         for (Map.Entry<String, String> e : NEEDS.entrySet()) {
-            boolean lightsChange = e.getKey().equals("POST /api/set") || e.getKey().equals("POST /api/scene");
+            boolean lightsChange = e.getKey().startsWith("POST ");
             int s = answer(e.getKey(), vera);
             if (e.getValue().equals("edit") || lightsChange) {
                 assertThat(s).as(e.getKey()).isEqualTo(403);
@@ -202,6 +202,40 @@ class GuestAccessTest {
         }
         mvc.perform(get("/").cookie(carol)).andExpect(status().isForbidden());
         mvc.perform(get("/flat.js").cookie(carol)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void aGuestSwitchesWhetherTheRoomsFollowTheSensorButNotHowLongTheLightsWait() throws Exception {
+        LOGIN.give("finn", "home-control:lights");
+        Cookie finn = FakeLogin.guest("finn");
+        JsonNode before = rule();
+        boolean was = before.path("follow").booleanValue();
+        int wait = before.path("offAfter").intValue();
+
+        mvc.perform(reflex(finn, "{\"room\":\"All\",\"follow\":" + !was + "}")).andExpect(status().isOk());
+        assertThat(rule().path("follow").booleanValue()).as("the living room after the guest's switch").isEqualTo(!was);
+        assertThat(rule().path("kitchen").booleanValue()).as("the kitchen after the guest's switch").isEqualTo(!was);
+
+        int other = wait == 120 ? 180 : 120;
+        mvc.perform(reflex(finn, "{\"offAfter\":" + other + "}")).andExpect(status().isForbidden());
+        mvc.perform(reflex(finn, "{\"room\":\"All\",\"follow\":" + was + ",\"offAfter\":" + other + "}"))
+                .andExpect(status().isForbidden());
+        assertThat(rule().path("offAfter").intValue()).as("the wait, which stays the owner's").isEqualTo(wait);
+        assertThat(rule().path("follow").booleanValue()).as("nothing of a refused request was kept").isEqualTo(!was);
+
+        mvc.perform(reflex(FakeLogin.owner(), "{\"room\":\"All\",\"follow\":" + was + ",\"offAfter\":" + wait + "}"))
+                .andExpect(status().isOk());
+        assertThat(rule().path("follow").booleanValue()).isEqualTo(was);
+    }
+
+    private static MockHttpServletRequestBuilder reflex(Cookie who, String body) {
+        return post("/api/reflex").cookie(who).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    /** The lights rule as the owner sees it. */
+    private JsonNode rule() throws Exception {
+        return JSON.readTree(mvc.perform(get("/api/reflex").cookie(FakeLogin.owner())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
     }
 
     @Test
