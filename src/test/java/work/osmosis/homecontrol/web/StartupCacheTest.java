@@ -1,0 +1,42 @@
+package work.osmosis.homecontrol.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+
+/**
+ * The page's stylesheets and script may be kept only when asked for under the running release; everything
+ * else keeps the no-store that Spring Security writes after the filter has run.
+ */
+class StartupCacheTest {
+
+    private static String cacheControl(String path, String v) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
+        request.setRequestURI(path);
+        if (v != null) {
+            request.setParameter("v", v);
+        }
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        new StartupCacheConfig.StartupCacheFilter("v152").doFilter(request, response,
+                (req, res) -> ((jakarta.servlet.http.HttpServletResponse) res)
+                        .setHeader("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate"));
+        return response.getHeader("Cache-Control");
+    }
+
+    @Test
+    void theRunningReleaseIsKept() throws Exception {
+        assertThat(cacheControl("/app.css", "v152")).isEqualTo("public, max-age=31536000, immutable");
+        assertThat(cacheControl("/brand.css", "v152")).isEqualTo("public, max-age=31536000, immutable");
+        assertThat(cacheControl("/app.js", "v152")).isEqualTo("public, max-age=31536000, immutable");
+    }
+
+    @Test
+    void anythingElseKeepsNoStore() throws Exception {
+        assertThat(cacheControl("/app.css", null)).contains("no-store");
+        assertThat(cacheControl("/app.css", "v151")).contains("no-store");
+        assertThat(cacheControl("/", "v152")).contains("no-store");
+        assertThat(cacheControl("/api/rooms", "v152")).contains("no-store");
+    }
+}
