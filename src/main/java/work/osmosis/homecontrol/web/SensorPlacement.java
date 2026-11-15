@@ -75,6 +75,14 @@ public class SensorPlacement {
         return placement();
     }
 
+    /** It hasn't moved after all: it stays where it stands and stops placing itself. */
+    @RequiresPrivilege(Access.EDIT)
+    @PostMapping("/api/sensor/recalibrate/stop")
+    public View stop() {
+        calibrator.stopRelearning();
+        return placement();
+    }
+
     @ExceptionHandler(TooSoon.class)
     ResponseEntity<Map<String, String>> tooSoon(TooSoon e) {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of("error", e.getMessage()));
