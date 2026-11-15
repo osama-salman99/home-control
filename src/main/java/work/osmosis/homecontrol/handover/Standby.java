@@ -25,7 +25,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Whether this copy has the house. The deployer runs two copies for a few seconds while it switches traffic (see
- * vps-health's deployer/slots.go); a copy that starts while the other one has the house waits, and the deployer
+ * the deployer repo's deployer/slots.go); a copy that starts while the other one has the house waits, and the deployer
  * then asks the old copy to let go and this one to take over, on the management port: {@code POST
  * /actuator/handover {"action": "release"|"take"}}. A copy that starts alone (a reboot, a restart) has the house at
  * once.
