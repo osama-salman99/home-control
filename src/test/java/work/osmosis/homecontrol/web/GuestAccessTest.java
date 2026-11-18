@@ -229,6 +229,21 @@ class GuestAccessTest {
         assertThat(rule().path("follow").booleanValue()).isEqualTo(was);
     }
 
+    @Test
+    void aGuestSwitchesOneRoomsFollowOnItsOwn() throws Exception {
+        LOGIN.give("finn", "home-control:lights");
+        Cookie finn = FakeLogin.guest("finn");
+        JsonNode before = rule();
+        boolean living = before.path("follow").booleanValue(), kitchen = before.path("kitchen").booleanValue();
+
+        mvc.perform(reflex(finn, "{\"room\":\"Kitchen\",\"follow\":" + !kitchen + "}")).andExpect(status().isOk());
+        assertThat(rule().path("kitchen").booleanValue()).as("the kitchen after the guest's switch").isEqualTo(!kitchen);
+        assertThat(rule().path("follow").booleanValue()).as("the living room, untouched").isEqualTo(living);
+
+        mvc.perform(reflex(finn, "{\"room\":\"Kitchen\",\"follow\":" + kitchen + "}")).andExpect(status().isOk());
+        assertThat(rule().path("kitchen").booleanValue()).isEqualTo(kitchen);
+    }
+
     private static MockHttpServletRequestBuilder reflex(Cookie who, String body) {
         return post("/api/reflex").cookie(who).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body);
     }
