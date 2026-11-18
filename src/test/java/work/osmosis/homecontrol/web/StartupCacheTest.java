@@ -30,6 +30,15 @@ class StartupCacheTest {
         assertThat(cacheControl("/app.css", "v152")).isEqualTo("public, max-age=31536000, immutable");
         assertThat(cacheControl("/brand.css", "v152")).isEqualTo("public, max-age=31536000, immutable");
         assertThat(cacheControl("/app.js", "v152")).isEqualTo("public, max-age=31536000, immutable");
+        assertThat(cacheControl("/sensor-view.js", "v152")).isEqualTo("public, max-age=31536000, immutable");
+        assertThat(cacheControl("/flat.js", "v152")).isEqualTo("public, max-age=31536000, immutable");
+    }
+
+    @Test
+    void aLibraryNamedForItsVersionIsKept() throws Exception {
+        assertThat(cacheControl("/vendor/three-0.170.0.module.min.js", null)).isEqualTo("public, max-age=31536000, immutable");
+        assertThat(cacheControl("/vendor/three-LICENSE.txt", null)).contains("no-store");
+        assertThat(cacheControl("/vendor/../app.js", null)).contains("no-store");
     }
 
     @Test
@@ -38,5 +47,7 @@ class StartupCacheTest {
         assertThat(cacheControl("/app.css", "v151")).contains("no-store");
         assertThat(cacheControl("/", "v152")).contains("no-store");
         assertThat(cacheControl("/api/rooms", "v152")).contains("no-store");
+        assertThat(cacheControl("/sensor-view.js", "v151")).contains("no-store");
+        assertThat(cacheControl("/flat.js", null)).contains("no-store");
     }
 }
