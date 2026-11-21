@@ -206,6 +206,22 @@ class HistoryTest {
     }
 
     @Test
+    void theLastLiveMomentIsFoundAcrossHoursOfSilence(@TempDir Path dir) throws Exception {
+        Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        assertThat(history(dir).lastLive()).as("nothing recorded").isNull();
+        hear(r, 0, "status", "online");
+        hear(r, 0, "sensor/co2/state", "600");
+        hear(r, 5_000, "sensor/co2/state", "610");
+        hear(r, 60_000, "status", "offline");
+        // Hours later a restart writes a new hour that starts, and stays, offline.
+        hear(r, 3 * 3_600_000, "status", "offline");
+        r.capture();
+        r.flush();
+        now.set(now.get().plus(Duration.ofDays(2)));
+        assertThat(history(dir).lastLive()).isEqualTo(Instant.ofEpochMilli(T0 + 65_000));
+    }
+
+    @Test
     void theFirstReadingsAfterTheSensorComesBackAreLeftOut(@TempDir Path dir) throws Exception {
         Recorder r = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
         hear(r, 0, "sensor/co2/state", "600");

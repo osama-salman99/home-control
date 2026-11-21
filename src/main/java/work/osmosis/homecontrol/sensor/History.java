@@ -420,6 +420,48 @@ public class History {
         return files(clock.get().minus(keep).minus(Duration.ofDays(1)));
     }
 
+    /**
+     * When the sensor was last heard live, looking back up to a month: the sensor itself only knows since the app
+     * last started, which after a deploy would make a week-old silence look a minute old. Null when no recording
+     * holds a live moment.
+     */
+    public synchronized Instant lastLive() {
+        TreeMap<Long, Path> files = files(clock.get().minus(Duration.ofDays(31)));
+        for (Path f : files.descendingMap().values()) {
+            final long[] last = {-1};
+            try {
+                SensorLog.read(f, new SensorLog.Changes() {
+                    boolean on;
+
+                    @Override
+                    public void start(long at, float[] values) {
+                        on = values[SensorLog.ONLINE] == 1;
+                        if (on) {
+                            last[0] = at;
+                        }
+                    }
+
+                    @Override
+                    public void change(long at, int field, float value) {
+                        if (on) {
+                            last[0] = at;
+                        }
+                        if (field == SensorLog.ONLINE) {
+                            on = value == 1;
+                        }
+                    }
+                });
+            } catch (IOException e) {
+                log.debug("Skipping the sensor recording {}: {}", f.getFileName(), e.getMessage());
+                continue;
+            }
+            if (last[0] >= 0) {
+                return Instant.ofEpochMilli(last[0]);
+            }
+        }
+        return null;
+    }
+
     /** The recordings from the day {@code from} falls on. */
     private TreeMap<Long, Path> files(Instant from) {
         TreeMap<Long, Path> files = new TreeMap<>();
