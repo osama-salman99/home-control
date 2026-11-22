@@ -32,6 +32,7 @@ class StartupCacheTest {
         assertThat(cacheControl("/app.js", "v152")).isEqualTo("public, max-age=31536000, immutable");
         assertThat(cacheControl("/sensor-view.js", "v152")).isEqualTo("public, max-age=31536000, immutable");
         assertThat(cacheControl("/flat.js", "v152")).isEqualTo("public, max-age=31536000, immutable");
+        assertThat(cacheControl("/favicon.svg", "v152")).isEqualTo("public, max-age=31536000, immutable");
     }
 
     @Test
@@ -49,5 +50,6 @@ class StartupCacheTest {
         assertThat(cacheControl("/api/rooms", "v152")).contains("no-store");
         assertThat(cacheControl("/sensor-view.js", "v151")).contains("no-store");
         assertThat(cacheControl("/flat.js", null)).contains("no-store");
+        assertThat(cacheControl("/favicon.svg", null)).contains("no-store");
     }
 }
