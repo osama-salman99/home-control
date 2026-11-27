@@ -155,6 +155,22 @@ class LightLogTest {
     }
 
     @Test
+    void aBulbThatStopsAnsweringSaysWhetherItWasLit() {
+        house.set(0, true, 254, true);
+        house.set(1, false, 100, true);
+        log.hear();
+        house.set(0, true, 254, false);
+        log.hear();
+        now = now.plusSeconds(30);
+        house.set(1, false, 100, false);
+        log.hear();
+        assertThat(all().stream().filter(e -> e.source().equals("light")).toList())
+                .extracting(LightLog.Event::detail, LightLog.Event::on)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("stopped answering", false),
+                        org.assertj.core.groups.Tuple.tuple("stopped answering", true));
+    }
+
+    @Test
     void theDeviceIsReadFromTheBrowser() {
         assertThat(LightLog.Source.device("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) CriOS/141")).isEqualTo("iPhone");
         assertThat(LightLog.Source.device("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/141")).isEqualTo("Mac");
