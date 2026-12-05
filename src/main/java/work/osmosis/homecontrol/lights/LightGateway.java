@@ -12,6 +12,14 @@ public interface LightGateway {
     /** Sends a change to the bulb or room with this name. {@link Lights} has already checked both. */
     void send(String name, Change change);
 
+    /**
+     * Whether {@code name} is a bulb a message could not reach lately: it is sent nothing more until it answers, and
+     * its newest order then (see {@link MqttGateway#HOLD_MS}).
+     */
+    default boolean busy(String name) {
+        return false;
+    }
+
     /** Called after anything in {@link #house()} changes, from whichever thread heard it. */
     void listen(Runnable onChange);
 }
