@@ -85,7 +85,7 @@ class GuestAccessTest {
                 "POST /api/set", "POST /api/scene", "POST /api/reflex")) {
             NEEDS.put(lights, "lights");
         }
-        for (String view : List.of("GET /api/energy", "GET /api/speaker", "GET /api/reflex", "GET /api/labels",
+        for (String view : List.of("GET /api/energy", "GET /api/speaker", "GET /api/laundry", "GET /api/reflex", "GET /api/labels",
                 "GET /api/occupancy", "GET /api/air/levels", "GET /api/daylight/plan", "GET /api/left-on",
                 "GET /api/where-ask", "GET /api/lights/history", "GET /api/planner/lights",
                 "GET /api/planner/lights/live", "GET /api/push/key", "GET /api/sensor", "GET /api/sensor/footprints",
@@ -93,7 +93,7 @@ class GuestAccessTest {
                 "GET /api/sensor/air", "GET /api/sensor/brightest", "GET /api/sensor/placement")) {
             NEEDS.put(view, "view");
         }
-        for (String edit : List.of("POST /api/speaker", "POST /api/air/levels",
+        for (String edit : List.of("POST /api/speaker", "POST /api/laundry/{id}", "POST /api/air/levels",
                 "POST /api/daylight/plan", "POST /api/left-on", "POST /api/where-ask", "POST /api/feedback",
                 "POST /api/sensor/spot", "POST /api/push/subscription", "POST /api/sensor/recalibrate",
                 "POST /api/sensor/recalibrate/stop")) {
@@ -129,7 +129,7 @@ class GuestAccessTest {
      * refusal comes before the body is read, and anyone let through gets a 400.
      */
     private static MockHttpServletRequestBuilder ask(String endpoint, Cookie who) {
-        String[] mp = endpoint.split(" ");
+        String[] mp = endpoint.replace("{id}", "washer").split(" ");
         if (mp[0].equals("GET")) {
             return get(mp[1]).cookie(who).accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM);
         }
