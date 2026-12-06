@@ -52,6 +52,8 @@ import tools.jackson.databind.ObjectMapper;
         "home.reflex.file=",
         "home.lights.history-file=build/guest-access-test-history.jsonl",
         "home.sensor.feedback-file=build/guest-access-test-feedback.jsonl",
+        // The most used scenes in memory only, so each run starts from none.
+        "home.scenes.used-file=",
         "home.events.recheck-seconds=1"
 })
 @AutoConfigureMockMvc
@@ -81,7 +83,7 @@ class GuestAccessTest {
     static final Map<String, String> NEEDS = new LinkedHashMap<>();
 
     static {
-        for (String lights : List.of("GET /api/csrf", "GET /api/house", "GET /api/scenes", "GET /api/events",
+        for (String lights : List.of("GET /api/csrf", "GET /api/house", "GET /api/scenes", "GET /api/scenes/used", "GET /api/events",
                 "POST /api/set", "POST /api/scene", "POST /api/reflex")) {
             NEEDS.put(lights, "lights");
         }
@@ -295,6 +297,49 @@ class GuestAccessTest {
         assertThat(guests.path("user").stringValue()).isEqualTo("hana");
         assertThat(owners).as("the owner's change in the history").isNotNull();
         assertThat(owners.has("user")).as("the owner's line names nobody").isFalse();
+    }
+
+    /** The round menu's five scenes: a guest is told them for exactly the rooms and bulbs the house already shows them. */
+    @Test
+    void aGuestIsToldTheMostUsedScenesOfWhatTheySeeAndNothingElse() throws Exception {
+        LOGIN.give("jade", "home-control:lights");
+        Cookie jade = FakeLogin.guest("jade");
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/scene").cookie(jade).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"target\":\"Kitchen\",\"kind\":\"room\",\"scene\":\"tokyo\"}")).andExpect(status().isOk());
+        }
+        mvc.perform(post("/api/scene").cookie(jade).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"target\":\"Kitchen\",\"kind\":\"room\",\"scene\":\"no such scene\"}")).andExpect(status().isBadRequest());
+
+        JsonNode house = JSON.readTree(mvc.perform(get("/api/house").cookie(jade)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        Set<String> seen = new TreeSet<>(Set.of("Whole home"));
+        Set<String> inRoom = new TreeSet<>();
+        for (JsonNode room : house.path("rooms")) {
+            seen.add(room.path("name").stringValue());
+            room.path("lights").forEach(l -> inRoom.add(l.stringValue()));
+        }
+        for (JsonNode light : house.path("lights")) {
+            if (!inRoom.contains(light.path("name").stringValue())) {
+                seen.add(light.path("name").stringValue());
+            }
+        }
+        assertThat(seen).as("the pretend house has rooms").contains("Kitchen", "Living room");
+
+        JsonNode used = JSON.readTree(mvc.perform(get("/api/scenes/used").cookie(jade)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        assertThat(new TreeSet<>(used.propertyNames())).as("named: what the house shows this guest, no more").isEqualTo(seen);
+        for (String name : seen) {
+            assertThat(used.path(name).size()).as(name + " always has five").isEqualTo(5);
+        }
+        assertThat(used.path("Kitchen").get(0).stringValue()).as("the scene just picked twice leads its room").isEqualTo("tokyo");
+        assertThat(used.path("Living room").toString()).as("and only its room").doesNotContain("tokyo");
+
+        JsonNode owners = JSON.readTree(mvc.perform(get("/api/scenes/used").cookie(FakeLogin.owner())).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        assertThat(owners).as("the owner is told the same").isEqualTo(used);
+        LOGIN.give("kim", "cart:use");
+        mvc.perform(get("/api/scenes/used").cookie(FakeLogin.guest("kim"))).andExpect(status().isForbidden());
     }
 
     @Test
