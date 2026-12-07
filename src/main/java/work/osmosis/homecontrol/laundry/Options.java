@@ -10,7 +10,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * The switches a machine keeps whatever program is on its dial: whether Smart Control stays on after a cycle
  * ("Stay connected" in Samsung's app), its sounds, its reminder to take the laundry out, the dryer's drum light
- * and damp alert, the washer's bubble soak, pre-wash and intensive wash.
+ * and damp alert and its welcome lighting, the washer's bubble soak, pre-wash and intensive wash.
  *
  * <p>Most of them live in the machine's list of loose words ("SeamlessControl_Enable", "LaundryOutTime_30") and
  * are changed by sending the new word; the two sounds have a place of their own. Only what was tried on the real
@@ -33,12 +33,15 @@ public final class Options {
             new Kind("melody", "setFinishSound", words("1", "FinishSound_1", "2", "FinishSound_2", "3", "FinishSound_3"), true),
             new Kind("dampAlert", "MixedLoadBell", words("Off", "Disable", "On", "Enable"), false),
             new Kind("drumLight", "DrumLight", words("Off", "Off", "On", "On"), false),
+            // The light show when the dryer is switched on. It offers styles 0, 1 and 2: 0 is off, and 2 is the one
+            // Samsung's app calls Dynamic. What it calls 1 hasn't been seen, so 1 isn't offered.
+            new Kind("welcome", "WelcomeLighting", words("Off", "0", "Dynamic", "2"), false),
             new Kind("bubbleSoak", "BubbleSoak", words("Off", "Off", "On", "On"), false),
             new Kind("preWash", "PreWashSetting", words("Off", "Off", "On", "On"), false),
             new Kind("intensive", "IntensiveSetting", words("Off", "Off", "On", "On"), false));
     /** What each machine was seen to take, on the machine itself. */
     private static final Map<String, Set<String>> TAKES = Map.of(
-            "dryer", Set.of("stayConnect", "takeOut", "sound", "melody", "dampAlert", "drumLight"),
+            "dryer", Set.of("stayConnect", "takeOut", "sound", "melody", "dampAlert", "drumLight", "welcome"),
             "washer", Set.of("stayConnect", "takeOut", "sound", "melody", "bubbleSoak", "preWash", "intensive"));
     /** The machines that can be switched on and off from afar. */
     private static final Set<String> SWITCHED = Set.of("dryer");
