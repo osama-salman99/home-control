@@ -1,0 +1,171 @@
+{
+  "washer": [
+    {
+      "id": "everyday",
+      "name": "Everyday",
+      "icon": "tee",
+      "more": false,
+      "code": "34",
+      "uses": [
+        {
+          "key": "temperature",
+          "value": "40"
+        },
+        {
+          "key": "spin",
+          "value": "1000"
+        }
+      ],
+      "load": "5 kg",
+      "detergent": "50 ml",
+      "softener": "30 ml",
+      "note": null
+    },
+    {
+      "id": "hot",
+      "name": "Hot wash",
+      "icon": "towel",
+      "more": false,
+      "code": "1B",
+      "uses": [
+        {
+          "key": "temperature",
+          "value": "90"
+        },
+        {
+          "key": "spin",
+          "value": "1200"
+        }
+      ],
+      "load": "7 kg",
+      "detergent": "65 ml",
+      "softener": "15 ml",
+      "note": "Cotton only"
+    },
+    {
+      "id": "delicates",
+      "name": "Delicates",
+      "icon": "underwear",
+      "more": false,
+      "code": "7F",
+      "uses": [
+        {
+          "key": "temperature",
+          "value": "20"
+        },
+        {
+          "key": "spin",
+          "value": "400"
+        }
+      ],
+      "load": "3 kg",
+      "detergent": "30 ml",
+      "softener": "5 ml",
+      "note": "Use a bag"
+    },
+    {
+      "id": "duvet",
+      "name": "Duvet",
+      "icon": "bed",
+      "more": true,
+      "code": "06",
+      "uses": [
+        {
+          "key": "temperature",
+          "value": "40"
+        },
+        {
+          "key": "spin",
+          "value": "800"
+        }
+      ],
+      "load": "6 kg",
+      "detergent": "40 ml",
+      "softener": "30 ml",
+      "note": null
+    },
+    {
+      "id": "trainers",
+      "name": "Trainers",
+      "icon": "shoe",
+      "more": true,
+      "code": "8F",
+      "uses": [
+        {
+          "key": "temperature",
+          "value": "Cold"
+        },
+        {
+          "key": "spin",
+          "value": "400"
+        }
+      ],
+      "load": "1.5 kg",
+      "detergent": "15 ml",
+      "softener": "5 ml",
+      "note": "Laces out"
+    }
+  ],
+  "dryer": [
+    {
+      "id": "hot",
+      "name": "Hot wash",
+      "icon": "towel",
+      "more": false,
+      "code": "1D",
+      "uses": [
+        {
+          "key": "dryLevel",
+          "value": "More"
+        }
+      ],
+      "load": "5 kg",
+      "note": null
+    },
+    {
+      "id": "everyday",
+      "name": "Everyday",
+      "icon": "tee",
+      "more": false,
+      "code": "20",
+      "uses": [
+        {
+          "key": "dryLevel",
+          "value": "Less"
+        }
+      ],
+      "load": "5 kg",
+      "note": null
+    },
+    {
+      "id": "duvet",
+      "name": "Duvet",
+      "icon": "bed",
+      "more": true,
+      "code": "1B",
+      "uses": [
+        {
+          "key": "dryLevel",
+          "value": "Normal"
+        }
+      ],
+      "load": "6 kg",
+      "note": null
+    },
+    {
+      "id": "airing",
+      "name": "Airing",
+      "icon": "mat",
+      "more": true,
+      "code": "27",
+      "uses": [
+        {
+          "key": "dryTime",
+          "value": "00:30:00"
+        }
+      ],
+      "load": "3 kg",
+      "note": null
+    }
+  ]
+}

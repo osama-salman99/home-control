@@ -20,7 +20,7 @@ repositories {
 }
 
 dependencies {
-    // The fleet's single-sign-on wall: default-DENY, so every page is behind auth.example.test.
+    // The single-sign-on wall: default-DENY, so every page is behind the sign-in.
     implementation project(':auth-core')
     // The shared /version endpoint, which reads the osmosis-version resource written below.
     implementation project(':version-core')

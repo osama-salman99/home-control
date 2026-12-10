@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 /**
  * app.js is one long function, so everything it names at its top level shares one set of names, and a name given
  * twice silently takes the later meaning everywhere. The machine sheet named its small down arrow CHEVRON, the name
- * of the arrow beside every card's and sheet's heading, and all of those turned into small down arrows (v266).
+ * of the arrow beside every card's and sheet's heading, and all of those turned into small down arrows.
  */
 class PageNamesTest {
 

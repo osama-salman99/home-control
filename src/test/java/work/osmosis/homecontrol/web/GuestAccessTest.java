@@ -84,7 +84,7 @@ class GuestAccessTest {
 
     static {
         for (String lights : List.of("GET /api/csrf", "GET /api/house", "GET /api/scenes", "GET /api/scenes/used", "GET /api/events",
-                "POST /api/set", "POST /api/scene", "POST /api/reflex")) {
+                "GET /flat.js", "POST /api/set", "POST /api/scene", "POST /api/reflex")) {
             NEEDS.put(lights, "lights");
         }
         for (String view : List.of("GET /api/energy", "GET /api/speaker", "GET /api/laundry", "GET /api/reflex", "GET /api/labels",

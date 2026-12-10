@@ -31,7 +31,6 @@ class StartupCacheTest {
         assertThat(cacheControl("/brand.css", "v152")).isEqualTo("public, max-age=31536000, immutable");
         assertThat(cacheControl("/app.js", "v152")).isEqualTo("public, max-age=31536000, immutable");
         assertThat(cacheControl("/sensor-view.js", "v152")).isEqualTo("public, max-age=31536000, immutable");
-        assertThat(cacheControl("/flat.js", "v152")).isEqualTo("public, max-age=31536000, immutable");
         assertThat(cacheControl("/favicon.svg", "v152")).isEqualTo("public, max-age=31536000, immutable");
     }
 
@@ -45,8 +44,8 @@ class StartupCacheTest {
     /** What the wall answers a signed-out visitor, or an error, must never be kept for a year in the file's place. */
     @Test
     void aRedirectOrErrorInsteadOfTheFileIsNotKept() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/flat.js");
-        request.setRequestURI("/flat.js");
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/sensor-view.js");
+        request.setRequestURI("/sensor-view.js");
         request.setParameter("v", "v152");
         MockHttpServletResponse redirected = new MockHttpServletResponse();
         new StartupCacheConfig.StartupCacheFilter("v152").doFilter(request, redirected,
@@ -73,7 +72,7 @@ class StartupCacheTest {
         assertThat(cacheControl("/", "v152")).contains("no-store");
         assertThat(cacheControl("/api/rooms", "v152")).contains("no-store");
         assertThat(cacheControl("/sensor-view.js", "v151")).contains("no-store");
-        assertThat(cacheControl("/flat.js", null)).contains("no-store");
+        assertThat(cacheControl("/flat.js", "v152")).as("made from the home file, so never kept").contains("no-store");
         assertThat(cacheControl("/favicon.svg", null)).contains("no-store");
     }
 }

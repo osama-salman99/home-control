@@ -1,0 +1,72 @@
+package work.osmosis.homecontrol.home;
+
+import java.time.ZoneId;
+import java.util.List;
+import work.osmosis.homecontrol.placement.Placement;
+
+/**
+ * What this home is like, read from the home file ({@link HomeFile}, {@code data/home.json}): where it is, its time
+ * zone, its floor plan for the lights rule and for drawing, and where the sensor first stood. Nothing about a home is
+ * written into the code: with no file, the time zone is the server's, there is no plan (the page lists the rooms and
+ * the sensor rule follows nobody), and day and night follow the clock instead of the sun.
+ *
+ * @param zone the home's time zone, or null for the server's
+ * @param location where the home is, to the nearest kilometre, or null
+ * @param plan the floor plan, or null
+ * @param sensor where the sensor stood before it was ever placed again, or null
+ */
+public record Home(String zone, Location location, Plan plan, Placement sensor) {
+
+    /** Where the home is: enough to tell day from night by the sun. */
+    public record Location(double latitude, double longitude) {
+    }
+
+    /**
+     * The floor plan, in metres from the plan's top-left corner (+x to the right, +z down, the window wall at z = 0).
+     *
+     * <p>The lights rule knows three areas laid out this way: the living room and the bedroom side by side along the
+     * window wall up to the bedroom's end, the bedroom to the right of {@code bedroomWall}; beyond {@code bedroomEnd} the
+     * kitchen (and hall), up to {@code bathroomWall}, with the bathroom to the right of it. {@code door} is the gap in the
+     * bedroom wall ({@code [from, to]} along z). {@code seenThroughWall}, when given, moves the bedroom's edge to
+     * {@code at} (x) from the window wall up to {@code upTo} (z): a radar reads someone lying in a bed against the wall
+     * on the wall's far side. {@code sharedFrom}, when given, is where the living room's end begins that also lights
+     * the kitchen.
+     *
+     * <p>The drawing ({@code width} by {@code depth} with the outer walls; {@code walls} as centre lines
+     * {@code [x1, z1, x2, z2, thickness]} with the door gaps left out; {@code glazing} the same without thickness;
+     * each area's name spot and icon spot; the washer's spot; other rooms {@code [name, x, z, letter size]}) is only
+     * for the page.
+     */
+    public record Plan(double width, double depth, double[] inner, double bedroomWall, double bedroomEnd,
+                       double bathroomWall, double[] door, Seen seenThroughWall, Double sharedFrom,
+                       List<double[]> walls, List<double[]> glazing, List<Area> areas, double[] machines,
+                       List<List<Object>> otherRooms) {
+    }
+
+    /** Where a bed against the bedroom wall is read on the wall's other side. */
+    public record Seen(double at, double upTo) {
+    }
+
+    /** An area as the page draws it: which of the rule's three, its name, where its name and its icon stand. */
+    public record Area(String id, String name, double[] at, double[] icon) {
+    }
+
+    private static final Home NONE = new Home(null, null, null, null);
+    private static volatile Home current = NONE;
+
+    /** The home in force. */
+    public static Home get() {
+        return current;
+    }
+
+    /** Puts a home in force (the home file at start-up; tests). Null for none. */
+    public static void use(Home home) {
+        current = home == null ? NONE : home;
+    }
+
+    /** The home's time zone: the file's, else the server's. */
+    public static ZoneId zoneId() {
+        String z = current.zone();
+        return z == null || z.isBlank() ? ZoneId.systemDefault() : ZoneId.of(z);
+    }
+}

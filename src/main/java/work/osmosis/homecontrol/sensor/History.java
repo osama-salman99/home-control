@@ -50,7 +50,7 @@ public class History {
     /** The air is summed in slots this long; a chart's step is a whole number of them. */
     static final long SLOT = 15_000;
     private static final int SLOTS = (int) (HOUR / SLOT);
-    /** Just after the sensor comes back its first readings are off (the light read 620 lux in the dark for 5 s). */
+    /** Just after the sensor comes back its first readings are off (the light can read hundreds of lux in the dark for a few seconds). */
     static final long SETTLE_MS = 15_000;
 
     /** What a chart can show. */

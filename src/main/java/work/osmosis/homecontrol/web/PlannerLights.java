@@ -23,7 +23,8 @@ import work.osmosis.homecontrol.lights.LightGateway;
 import work.osmosis.homecontrol.lights.Room;
 
 /**
- * Which ceiling bulbs are on, for the Home app's 3D flat to light its rooms the same way. Read-only and only the
+ * Which bulbs are on, for a 3D planner of the home (the site in {@code home.sensor.shared-with}) to light its
+ * rooms the same way. Read-only and only the
  * little the planner draws with: the room, the bulb, on or off, how bright, the colour it gives off, and whether it
  * answers. The whole house, with everything needed to change it, stays on {@code /api/house}, which no other site
  * may read. Like the sensor, only with the login cookie: someone who isn't signed in meets the login wall.

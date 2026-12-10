@@ -35,12 +35,15 @@ public class Ntfy {
             return false;
         }
         try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+            HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(10))
                     .header("Title", ascii(title))
                     .header("Tags", "dash")
-                    .header("Click", click)
-                    .header("Content-Type", "text/plain; charset=utf-8")
+                    .header("Content-Type", "text/plain; charset=utf-8");
+            if (click != null && !click.isBlank()) {
+                b.header("Click", click);
+            }
+            HttpRequest req = b
                     .POST(HttpRequest.BodyPublishers.ofString(message, StandardCharsets.UTF_8))
                     .build();
             int status = http.send(req, HttpResponse.BodyHandlers.discarding()).statusCode();

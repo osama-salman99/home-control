@@ -191,7 +191,7 @@ public final class LivingSensor {
         return v == null || v <= 0 || v / 100 > FAR ? null : v / 100;
     }
 
-    /** The Pi can't be heard, so nothing it last said is current. */
+    /** The message hub can't be heard, so nothing the sensor last said is current. */
     public synchronized void offline() {
         online = false;
     }

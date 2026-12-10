@@ -11,7 +11,7 @@ import java.util.List;
  * never moves. The range radar (LD2412) gives no direction at all, only how strongly something reflects at
  * each distance band ("gate") ahead, split into moving and still; that is what notices someone lying still.
  *
- * @param online  false once the sensor's last will says it went away, or the Pi can't be heard
+ * @param online  false once the sensor's last will says it went away, or the message hub can't be heard
  * @param heardAt when anything last came from it
  */
 public record Reading(boolean online, Instant heardAt, Tracker tracker, Range range, Air air) {

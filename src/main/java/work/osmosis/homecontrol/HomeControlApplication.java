@@ -5,7 +5,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * home-control.example.test — the lights at home, from anywhere.
+ * Home Control: the lights at home, from anywhere.
  *
  * <p>The lights themselves are run by Zigbee2MQTT on the Pi at home, and keep working without this
  * app. The app only talks to the Pi's message hub (Mosquitto) through a tunnel the Pi opens to the

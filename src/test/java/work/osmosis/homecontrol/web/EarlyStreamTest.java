@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 /**
  * The page opens its live stream before app.js has loaded and keeps what arrives, but only the kinds of news it listens
  * for there. A kind missing from that early list is lost when the stream opens, and a thing that reports only when it
- * changes (the washer and dryer) then never shows until it changes (v253).
+ * changes (the washer and dryer) then never shows until it changes.
  */
 class EarlyStreamTest {
 

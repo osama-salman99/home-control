@@ -19,9 +19,10 @@ import work.osmosis.homecontrol.handover.Handover;
 /**
  * Where the living room's sensor stands now, and every time it placed itself again: the one place the rule for the
  * lights and the sensor view take it from. Kept next to the jar, so a restart keeps it; with no file, it stands where
- * it was first fitted ({@link Placement#FIRST}).
+ * it first stood ({@link Placement#first}).
  */
 @Service
+@org.springframework.context.annotation.DependsOn("homeFile")
 public class Placements implements Handover {
 
     private static final Logger log = LoggerFactory.getLogger(Placements.class);
@@ -149,7 +150,7 @@ public class Placements implements Handover {
     }
 
     private State load() {
-        State first = new State(Placement.FIRST, 0, 0, null, null, List.of());
+        State first = new State(Placement.first(), 0, 0, null, null, List.of());
         if (file == null || !Files.exists(file)) {
             return first;
         }

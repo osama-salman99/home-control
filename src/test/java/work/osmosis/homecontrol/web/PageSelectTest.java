@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 /**
  * The page is a control panel: none of its text can be selected. While the title and the plan's note could be, a
  * finger held on a room's icon (which cannot) made the iPhone select them instead: the title and the whole plan lit
- * up blue with selection handles (v273). Only what is typed into stays selectable.
+ * up blue with selection handles. Only what is typed into stays selectable.
  */
 class PageSelectTest {
 
