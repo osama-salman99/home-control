@@ -101,9 +101,11 @@ document.write('<script src="' + osmosisRoot + '/osmosis-start.js?2"><\/script>'
     </div>
     <p class="phase" id="phase" hidden><span class="dot"></span><span id="say"></span></p>
     <div id="problem" class="notice" hidden></div>
-    <div id="pushask" class="notice calm pushask" hidden>
-      <span id="pushsay">Get a notification when the air needs a window opened.</span>
-      <span class="askbtns"><button class="btn small" id="pushon" type="button">Turn on</button><button class="btn small" id="pushlater" type="button">Not now</button></span>
+    <div id="pushask" class="pushask" hidden>
+      <svg class="bell" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 11V7a4 4 0 0 1 8 0v4l1.2 1.5H2.8zM6.5 14h3"/></svg>
+      <span class="t" id="pushsay">Get a notification when the air needs a window opened.</span>
+      <button class="on" id="pushon" type="button">Turn on</button>
+      <button class="x" id="pushlater" type="button" aria-label="Not now"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </div>
   </header>
   <main id="page"><div class="list" id="rooms">

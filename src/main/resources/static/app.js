@@ -4750,19 +4750,31 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
   }
 
-  function setUpPush() {
-    if (!standalone() || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { return; }
-    navigator.serviceWorker.register('/sw.js').then(function (reg) {
-      if (Notification.permission === 'granted') { $('pushask').hidden = true; subscribe(reg); return; }
-      askForPush(reg, Notification.permission === 'denied');
-    }).catch(function () { $('pushask').hidden = true; });
+  // Notifications can be asked for here: the home-screen app, with what a push needs.
+  function pushable() {
+    return standalone() && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   }
 
-  function sayAsk(denied) {
-    $('pushsay').textContent = denied
-      ? 'Notifications are off for Home Control. Turn them on in Settings › Notifications › Home Control.'
-      : 'Get a notification when the air needs a window opened.';
-    $('pushon').hidden = denied;
+  // Opened inside the launcher (the site shows each app full screen in a frame named "osmosis-app:<n>"), the page
+  // looks like the home-screen app but can never be granted notifications: there it never asks.
+  function framed() {
+    if (document.documentElement.classList.contains('osmosis-framed')) { return true; }
+    try { return /^osmosis-app:/.test(window.name) && window.top !== window.self; } catch (e) { return true; }
+  }
+
+  // "Not now" holds for a week, not only until the next open (this phone only).
+  var LATER_KEY = 'home-control-push-later', WEEK = 7 * 24 * 3600 * 1000;
+  function later() {
+    try { return Date.now() - Number(localStorage.getItem(LATER_KEY) || 0) < WEEK; } catch (e) { return false; }
+  }
+
+  function setUpPush() {
+    if (!pushable()) { return; }
+    navigator.serviceWorker.register('/sw.js').then(function (reg) {
+      if (Notification.permission === 'granted') { $('pushask').hidden = true; subscribe(reg).catch(function () {}); return; }
+      if (framed() || later()) { $('pushask').hidden = true; return; }
+      ask(Notification.permission === 'denied');
+    }).catch(function () { $('pushask').hidden = true; });
   }
 
   // Whether this phone saw the whole house last time, so the ask can take its place before the cards, rather than
@@ -4775,23 +4787,36 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     try { return localStorage.getItem(WHOLE_KEY) === '1'; } catch (e) { return false; }
   }
   function askEarly() {
-    if (!remembersWhole()) { return; }
-    if (!standalone() || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { return; }
+    if (!remembersWhole() || !pushable() || framed() || later()) { return; }
     if (Notification.permission === 'granted') { return; }
-    sayAsk(Notification.permission === 'denied');
-    $('pushask').hidden = false;
-    $('pushlater').onclick = function () { $('pushask').hidden = true; };
+    ask(Notification.permission === 'denied');
   }
 
-  function askForPush(reg, denied) {
-    var box = $('pushask');
-    sayAsk(denied);
+  // One slim line: the words, "Turn on" (hidden while notifications are off in Settings, where only Settings can turn
+  // them on) and an x for "Not now". "Turn on" says "Turning on..." while iOS asks; a failed sign-up turns the words red.
+  function ask(denied, failed) {
+    var box = $('pushask'), on = $('pushon');
+    $('pushsay').textContent = failed ? 'Notifications did not turn on'
+      : denied ? 'Notifications are off for Home Control. Turn them on in Settings › Notifications › Home Control.'
+      : 'Get a notification when the air needs a window opened.';
+    box.classList.toggle('bad', !!failed);
+    on.hidden = denied && !failed;
+    on.disabled = false;
+    on.textContent = failed ? 'Try again' : 'Turn on';
     box.hidden = false;
-    $('pushlater').onclick = function () { box.hidden = true; };
-    $('pushon').onclick = function () {
+    $('pushlater').onclick = function () {
+      box.hidden = true;
+      try { localStorage.setItem(LATER_KEY, String(Date.now())); } catch (e) {}
+    };
+    on.onclick = function () {
+      if (on.disabled) { return; }
+      on.disabled = true;
+      on.textContent = 'Turning on…';
       // Straight from the tap, or iOS refuses to ask.
       Notification.requestPermission().then(function (p) {
-        if (p === 'granted') { box.hidden = true; subscribe(reg); } else { askForPush(reg, p === 'denied'); }
+        if (p !== 'granted') { ask(p === 'denied'); return; }
+        return navigator.serviceWorker.register('/sw.js').then(subscribe)
+          .then(function () { box.hidden = true; }, function () { ask(false, true); });
       });
     };
   }
@@ -4811,8 +4836,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
           return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
         });
       })
-      .then(function (sub) { return post('/api/push/subscription', sub.toJSON()); })
-      .catch(function () {});
+      .then(function (sub) { return post('/api/push/subscription', sub.toJSON()); });
   }
 
   function bytes(b64url) {

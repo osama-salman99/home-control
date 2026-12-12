@@ -242,10 +242,22 @@ html.ios-app .bar { padding-top: calc(clamp(14px, 4vw, 32px) + max(env(safe-area
 .notice.act { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .notice.act[hidden] { display: none; }
 .signin { flex: none; min-height: 44px; }
-/* Asking for notifications: the words, and the two buttons beside them (below them on a narrow screen). */
-.pushask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+/* Asking for notifications: one slim line, as in Health. A bell, the words, a filled "Turn on" in the app's colour and a
+   round x for "Not now"; both buttons reach 44pt under a finger. Red words when signing up failed. */
+.pushask { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 9px 10px 9px 14px; border-radius: 16px;
+    background: var(--glass); border: 1px solid var(--glass-edge); color: var(--soft); font-size: 14px; }
 .pushask[hidden] { display: none; }
-.askbtns { display: flex; gap: 8px; }
+.pushask svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pushask .t { flex: 1; min-width: 0; }
+.pushask button { flex: none; position: relative; border: 0; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.pushask .on { padding: 6px 12px; border-radius: 999px; background: var(--gold); color: #4A140E; font-weight: 700; font-size: 16px; line-height: 1.25; }
+.pushask .on[hidden] { display: none; }
+.pushask .on:disabled { opacity: .6; cursor: default; }
+.pushask .x { width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border-radius: 50%; background: transparent; color: var(--soft); }
+.pushask .on::after, .pushask .x::after { content: ''; position: absolute; inset: -7px; } /* 44pt to a finger */
+.pushask button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.pushask .on:active, .pushask .x:active { transform: scale(.94); }
+.pushask.bad .t { color: var(--ember-ink); font-weight: 600; }
 
 /* ── A room: the fleet's glass tile, lit from below by the colour its bulbs are giving off,
    as strongly as they are shining. Off, the glow goes out. ── */
