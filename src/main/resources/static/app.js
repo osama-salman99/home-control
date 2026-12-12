@@ -1412,7 +1412,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     OF: 'Too much water', HE: 'Heater', HC: 'Heater', TE: 'Heat sensor', LE: 'Water leak', LC: 'Water leak' };
 
   // How a machine is doing, worked out once for its tile, its drawing and the plan's laundry square: off or out of
-  // reach, running, paused or holding finished laundry; how far along (0 to 1: the machine's own figure during a cycle,
+  // reach, running, paused or holding finished laundry (the dryer tumbling it now and then, its Wrinkle Prevent, until
+  // the door opens); how far along (0 to 1: the machine's own figure during a cycle,
   // else the place of its stage among its stages); when it ends; and its fault in a word or two.
   function machineNow(m) {
     var info = LAUNDRY[m.id], reach = !!m.available;
@@ -1424,6 +1425,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var progress = done ? 1 : !busy ? 0 : own != null ? own : at < 0 ? 0 : (at + 0.5) / info.phases.length;
     return {
       reach: reach, off: !reach || m.state === 'off', running: running, paused: paused, done: done, busy: busy, at: at,
+      tumbling: done && !!(m.detail && m.detail.wrinklePrevent),
       progress: Math.max(0, Math.min(1, progress)),
       ends: busy && m.finishAt ? new Date(m.finishAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
       fault: reach && m.error ? (FAULTS[String(m.error).toUpperCase()] || 'Error ' + m.error) : ''
@@ -1456,13 +1458,14 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   // Sets a machine's state on whatever holds its drawing: is-off (off or out of reach: greyed), is-running, is-paused,
-  // is-done, is-fault, the machine's colour (--c) and how far along it is (--p, 0 to 1), which the ring is drawn from.
+  // is-done (is-tumbling too while the dryer's Wrinkle Prevent turns the load), is-fault, the machine's colour (--c) and how far along it is (--p, 0 to 1), which the ring is drawn from.
   function paintMachineArt(el, m) {
     var n = machineNow(m);
     el.classList.toggle('is-off', n.off);
     el.classList.toggle('is-running', n.running);
     el.classList.toggle('is-paused', n.paused);
     el.classList.toggle('is-done', n.done);
+    el.classList.toggle('is-tumbling', n.tumbling);
     el.classList.toggle('is-fault', !!n.fault);
     el.style.setProperty('--c', LAUNDRY[m.id].tint);
     el.style.setProperty('--p', n.progress.toFixed(3));
@@ -1491,7 +1494,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       setHtml(el.querySelector('.mnow'), n.fault ? tag(n.fault, true)
         : n.paused ? tag('Paused')
         : n.running ? (n.ends ? '<span class="ends">' + CLOCK + esc(n.ends) + '</span>' : state('Running', true))
-        : n.done ? state('Done', true) : state(n.off ? 'Off' : 'Ready'));
+        : n.tumbling ? state('Wrinkle Prevent', true) : n.done ? state('Done', true) : state(n.off ? 'Off' : 'Ready'));
       el.classList.toggle('faulty', !!n.fault);
       el.style.setProperty('--c', LAUNDRY[m.id].tint);
       if (n.running || n.done) { tints.push(LAUNDRY[m.id].tint); done = done && n.done; }
@@ -1530,7 +1533,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       }).join('') + '</span>';
       var sub = n.fault ? tag(n.fault, true)
         : n.paused ? steps + tag('Paused')
-        : n.running ? steps + (n.ends ? '<span class="ends">' + CLOCK + esc(n.ends) + '</span>' : '') : '';
+        : n.running ? steps + (n.ends ? '<span class="ends">' + CLOCK + esc(n.ends) + '</span>' : '')
+        : n.tumbling ? tag('Wrinkle Prevent') : '';
       setHtml(el.querySelector('.sub'), sub);
       var lit = n.running || n.done;
       el.style.setProperty('--c', lit ? info.tint : 'var(--soft)');
@@ -2111,7 +2115,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
     // The head: the state as a chip, then one chip per thing worth knowing, each only while it applies.
     var chips = !on ? state('Off') : running ? state(STAGE_DOING[m.phase] || 'Running', true) : paused ? state('Paused')
-      : done ? state('Done', true) : state('Ready');
+      : done ? state(d && d.wrinklePrevent ? 'Wrinkle Prevent' : 'Done', true) : state('Ready');
     if (on && m.remoteStart) { chips += tag('Smart Control on'); }
     if (fault) { chips += tag(fault, true); }
     if (on && d && d.kidsLock) { chips += '<span class="tag">' + PADLOCK + 'Child lock</span>'; }

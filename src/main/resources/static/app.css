@@ -1498,6 +1498,10 @@ html.kept .alloff:not([hidden]) { opacity: .62; pointer-events: none; }
 /* Done stays for hours, until the door is opened: the door is filled in the machine's colour with a bold tick. */
 .is-done .m-door { fill: color-mix(in srgb, var(--dc) 26%, transparent); }
 .is-done .m-check { opacity: 1; }
+/* Wrinkle Prevent: the dryer turns the dry load now and then until its door opens; the tick rocks with it. */
+.is-tumbling .m-check { transform-box: view-box; transform-origin: 60px 100px; animation: tumble 5s ease-in-out infinite; }
+@keyframes tumble { 0%, 64%, 100% { transform: rotate(0); } 76% { transform: rotate(-28deg); } 88% { transform: rotate(10deg); } }
+@media (prefers-reduced-motion: reduce) { .is-tumbling .m-check { animation: none; } }
 .mfig.is-fault, .m-art.is-fault { color: var(--ember-ink); }
 .is-fault .m-ring { stroke: var(--ember); }
 /* The speaker keeps its own colours in every state, off and away only dim it: a blue body

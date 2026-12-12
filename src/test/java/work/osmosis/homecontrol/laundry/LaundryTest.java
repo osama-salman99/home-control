@@ -388,6 +388,35 @@ class LaundryTest {
     }
 
     @Test
+    void aDryerInItsWrinklePreventHasFinishedAndSaysSo(@TempDir Path dir) {
+        Fake f = new Fake();
+        WebPush push = mock(WebPush.class);
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        Laundry l = new Laundry(f, push, mock(Ntfy.class), dir.resolve("laundry.json"), Instant::now);
+        l.start();
+
+        // As the real dryer did on 2026-12-12: cooling, then "Finish" still calling itself running, then its loose words
+        // say Wrinkle Prevent has begun.
+        f.say("dryer", "{\"available\":true,\"state\":\"running\",\"phase\":\"cool\",\"minutesLeft\":1,\"progress\":100,"
+                + "\"course\":\"Table_03_Course_1F\",\"options\":[\"WrinklePreventRunning_Off\"]}");
+        assertThat(l.machines().get(0).detail().wrinklePrevent()).isFalse();
+        f.say("dryer", "{\"available\":true,\"state\":\"running\",\"phase\":null,\"minutesLeft\":5,\"progress\":40,"
+                + "\"course\":\"Table_03_Course_1F\",\"options\":[\"WrinklePreventRunning_On\"]}");
+        Machine shown = l.machines().get(0);
+        // Ended, whatever its clock and percentage say, and the page is told it is tumbling the load.
+        assertThat(shown.state()).isEqualTo("finished");
+        assertThat(shown.minutesLeft()).isNull();
+        assertThat(shown.detail().wrinklePrevent()).isTrue();
+        assertThat(care(l, 0)).isEqualTo(new Machine.Care(null, null, true, 1));
+        verify(push, times(1)).send("Dryer: clean the filter", "Rinse the lint filter before the next load.", "/", "laundry-filter");
+        // The door opens: Wrinkle Prevent is over, and the same cycle is not counted again.
+        f.say("dryer", "{\"available\":true,\"state\":\"ready\",\"minutesLeft\":90,\"progress\":1,"
+                + "\"course\":\"Table_03_Course_1F\",\"options\":[\"WrinklePreventRunning_Off\"]}");
+        assertThat(l.machines().get(0).detail().wrinklePrevent()).isFalse();
+        assertThat(care(l, 0).total()).isEqualTo(1);
+    }
+
+    @Test
     void theRinseAndSpinWaitsForAWasherThatSitsAtTheEndOfItsWash(@TempDir Path dir) {
         Instant[] now = {Instant.parse("2026-12-06T22:35:00Z")};
         Fake f = new Fake();

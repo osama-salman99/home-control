@@ -33,10 +33,17 @@ public record Machine(String id, boolean available, String state, String phase, 
      * The machine's own details: the program's code ({@code course}, as "1B"), how far along the cycle is in
      * percent, the child lock, the energy (Wh) and water (litres) it has used since it was new, the washes it has
      * counted since its last drum clean ({@code washes}, washer only), the settings of the program on its dial,
-     * and the {@code options} the machine keeps whatever the program (see {@link Options}).
+     * and the {@code options} the machine keeps whatever the program (see {@link Options}). {@code wrinklePrevent}
+     * (dryer): its cycle has ended and it now tumbles the dry load now and then until the door opens, its Wrinkle
+     * Prevent; it says so among its loose words ("WrinklePreventRunning_On"), seen on the real dryer 2026-12-12.
      */
     public record Detail(String course, Integer progress, boolean kidsLock, Integer energyWh, Integer waterLitres,
-                         Integer washes, List<Setting> settings, List<Setting> options) {
+                         Integer washes, List<Setting> settings, List<Setting> options, boolean wrinklePrevent) {
+
+        public Detail(String course, Integer progress, boolean kidsLock, Integer energyWh, Integer waterLitres,
+                      Integer washes, List<Setting> settings, List<Setting> options) {
+            this(course, progress, kidsLock, energyWh, waterLitres, washes, settings, options, false);
+        }
 
         public Detail(String course, Integer progress, boolean kidsLock, Integer energyWh, Integer waterLitres,
                       Integer washes, List<Setting> settings) {
@@ -44,7 +51,7 @@ public record Machine(String id, boolean available, String state, String phase, 
         }
 
         public Detail with(List<Setting> settings, List<Setting> options) {
-            return new Detail(course, progress, kidsLock, energyWh, waterLitres, washes, settings, options);
+            return new Detail(course, progress, kidsLock, energyWh, waterLitres, washes, settings, options, wrinklePrevent);
         }
     }
 
@@ -122,10 +129,12 @@ public record Machine(String id, boolean available, String state, String phase, 
     /**
      * The cycle has run out although the machine still says "running". Both machines end like that, at 100% with
      * no stage and one minute left, and can sit so for half an hour, until their door is opened. The minutes
-     * matter: a cycle started straight after still carries the old 100% for a moment.
+     * matter: a cycle started straight after still carries the old 100% for a moment. A dryer that says its Wrinkle
+     * Prevent is under way has ended its cycle whatever its clock shows.
      */
     public boolean ranOut() {
-        return lastStretch() && detail != null && detail.progress() != null && detail.progress() >= 100;
+        return lastStretch() && detail != null && detail.progress() != null && detail.progress() >= 100
+                || available && state.equals("running") && detail != null && detail.wrinklePrevent();
     }
 
     /** As the page sees a machine whose cycle has run out: finished, with no time left to count down. */
@@ -193,16 +202,19 @@ public record Machine(String id, boolean available, String state, String phase, 
         if (course == null && progress == null && energy == null && settings.isEmpty() && options.isEmpty()) {
             return null;
         }
-        // Among the machine's loose notes: "WashingTimes_12", the washes since its last drum clean.
+        // Among the machine's loose notes: "WashingTimes_12", the washes since its last drum clean, and
+        // "WrinklePreventRunning_On", the dryer tumbling an ended load until its door opens.
         Integer washes = null;
+        boolean wrinkle = false;
         for (JsonNode o : n.path("options")) {
             if (o.isString() && o.asString().matches("WashingTimes_\\d{1,5}")) {
                 washes = Integer.valueOf(o.asString().substring("WashingTimes_".length()));
             }
+            wrinkle |= o.isString() && o.asString().equals("WrinklePreventRunning_On");
         }
         // The machine counts its water in thousandths of a litre.
         return new Detail(course, progress, n.path("kidsLock").asBoolean(false), energy,
-                water == null ? null : Math.round(water / 1000f), washes, List.copyOf(settings), options);
+                water == null ? null : Math.round(water / 1000f), washes, List.copyOf(settings), options, wrinkle);
     }
 
     private static Integer whole(JsonNode n, String field, int most) {
