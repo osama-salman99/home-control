@@ -1474,7 +1474,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var washCard = null;
   function machHtml(id) {
     return '<button type="button" class="mach" data-machine="' + id + '" aria-label="' + LAUNDRY[id].name + '">' +
-      '<span class="mdraw"><span class="mfig">' + machineArt(id) + '<span class="mleft" hidden><b></b><small>min</small></span></span></span>' +
+      '<span class="mdraw"><span class="mfig">' + machineArt(id) + '<span class="mleft" hidden></span></span></span>' +
       '<span class="minfo"><span class="mname">' + LAUNDRY[id].name + '</span><span class="mnow"></span></span></button>';
   }
 
@@ -1485,8 +1485,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (!el) { return; }
       var n = machineNow(m), left = n.busy && m.minutesLeft != null;
       paintMachineArt(el.querySelector('.mfig'), m);
-      el.querySelector('.mleft b').textContent = left ? String(m.minutesLeft) : '';
+      setHtml(el.querySelector('.mleft'), left ? leftHtml(m.minutesLeft) : '');
       el.querySelector('.mleft').hidden = !left;
+      el.querySelector('.mleft').classList.toggle('long', left && m.minutesLeft >= 600);
       setHtml(el.querySelector('.mnow'), n.fault ? tag(n.fault, true)
         : n.paused ? tag('Paused')
         : n.running ? (n.ends ? '<span class="ends">' + CLOCK + esc(n.ends) + '</span>' : state('Running', true))
@@ -1521,10 +1522,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       var el = laundryCards[m.id];
       if (!el) { return; }
       var info = LAUNDRY[m.id], n = machineNow(m);
-      var word = n.off ? 'Off' : n.busy ? (m.minutesLeft != null ? String(m.minutesLeft) : '\u2013')
-        : n.done ? 'Done' : 'Ready';
-      el.querySelector('.gval b').textContent = word;
-      el.querySelector('.gval small').textContent = n.busy && m.minutesLeft != null ? 'min' : '';
+      setHtml(el.querySelector('.gval'), n.busy && m.minutesLeft != null ? leftHtml(m.minutesLeft)
+        : '<b>' + (n.off ? 'Off' : n.busy ? '\u2013' : n.done ? 'Done' : 'Ready') + '</b>');
       // The stages as a strip, the one it is in lit: a glance says how far along it is.
       var steps = '<span class="steps" aria-hidden="true">' + info.phases.map(function (p, i) {
         return '<i' + (i < n.at ? ' class="past"' : i === n.at ? ' class="now"' : '') + '></i>';
@@ -1606,6 +1605,14 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var PADLOCK = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.4" y="5.2" width="7.2" height="5.4" rx="1.3"/>' +
     '<path d="M3.9 5.2V3.9a2.1 2.1 0 0 1 4.2 0v1.3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 
+  // The time a cycle has left, as a machine's door and tile show it: "45m", "2h 05m", "1h 00m". The minutes keep two
+  // digits once there are hours, so the width holds still as it counts down. Hours and minutes are a group each, so a
+  // small door can stack them (app.css).
+  function leftHtml(min) {
+    var h = Math.floor(min / 60), m = min % 60;
+    return (h ? '<span><b>' + h + '</b><small>h</small></span>' : '') +
+      '<span><b>' + (h ? ('0' + m).slice(-2) : m) + '</b><small>m</small></span>';
+  }
   // "45 min", "1 h", "1 h 30", "2 h 05".
   function hoursMinutes(min) {
     return min < 60 ? min + ' min' : Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + ('0' + min % 60).slice(-2) : '');

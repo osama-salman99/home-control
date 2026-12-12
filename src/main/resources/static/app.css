@@ -837,7 +837,10 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 /* The washer and the dryer: a tile each, and the whole tile opens its machine's sheet. The bottom line holds the
    cycle's stages as a strip (done ones filled, the current one lit and breathing) and the clock time it ends; a fault
    takes the line. */
-.mini.laundry .gauge .gval small:empty { display: none; }
+.mini.laundry .gauge .gval { gap: 0; white-space: nowrap; }
+.mini.laundry .gauge .gval > span { display: flex; align-items: baseline; }
+.mini.laundry .gauge .gval > span + span { margin-left: 6px; }
+.mini.laundry .gauge .gval small { margin-left: 2px; }
 .mini.laundry .sub { align-items: center; gap: 10px; }
 .mini.laundry .steps { flex: 1; min-width: 0; display: flex; gap: 3px; }
 .mini.laundry .steps i { flex: 1; height: 6px; border-radius: 3px; background: var(--track); }
@@ -1626,11 +1629,23 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
 /* The drawing takes the room its block has left and keeps its own shape inside it, centred. */
 .mdraw, .sdraw { position: relative; flex: 1 1 0; min-height: 0; align-self: stretch; }
 .mfig, .sfig { position: absolute; inset: 0; }
-/* The minutes left, in the door (its middle is 59.5% down the drawing). */
-.mleft { position: absolute; left: 0; right: 0; top: calc(59.5% - 13px); height: 26px; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+/* The time left, in the door (its middle is 59.5% down the drawing), the units small: "2h 05m" on one line where the
+   door is wide enough for "23h 59m" (the drawing at least 128px wide: it keeps its 120:168 shape inside .mfig), the
+   hours over the minutes in a smaller door, sized to it (the door's opening is 0.483 of the drawing's width). */
+.mfig { container-type: size; }
+.mleft {
+    position: absolute; left: 0; right: 0; top: calc(59.5% - 13px); height: 26px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: clamp(11px, calc(min(100cqw, 71.43cqh) * .145), 15px); white-space: nowrap; pointer-events: none;
+}
 .mleft[hidden] { display: none; }
-.mleft b { font-size: 15px; line-height: 14px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--text); }
-.mleft small { font-size: 11px; line-height: 12px; font-weight: 500; color: var(--soft); }
+.mleft span { display: flex; align-items: baseline; line-height: .87em; }
+.mleft b { font-size: 1em; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--text); }
+.mleft small { margin-left: 1px; font-size: .73em; font-weight: 600; color: var(--soft); }
+@container (min-width: 128px) and (min-height: 180px) {
+    .mleft { flex-direction: row; align-items: baseline; gap: 4px; font-size: 15px; }
+    .mleft span { line-height: 26px; }
+    .mleft.long { font-size: 13.5px; }   /* "23h 59m", only seen with a start put off for hours */
+}
 .minfo { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; min-height: 21px; }
 .mname { font-size: 13px; line-height: 19px; font-weight: 600; letter-spacing: -.01em; }
 .mnow { display: flex; align-items: center; gap: 6px; }
