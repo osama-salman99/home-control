@@ -94,7 +94,7 @@ class LaundryTest {
     }
 
     @Test
-    void tellsThePhoneOnceWhenACycleFinishes() {
+    void aWashsEndIsNotSentToThePhone() {
         Fake f = new Fake();
         WebPush push = mock(WebPush.class);
         when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
@@ -106,9 +106,8 @@ class LaundryTest {
         verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
         f.report("washer", "finished", false);
         f.report("washer", "finished", false);
-        // Smart Control was off at the washer, so the Rinse+Spin that follows a wash could not: the phone hears why.
-        verify(push, times(1)).send("Washer done", "No Rinse+Spin: Smart Control was off. Time to move the laundry to the dryer",
-                "/", "laundry-washer");
+        // A program ending, even one whose Rinse+Spin could not follow (Smart Control was off), shows in the app only.
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -130,8 +129,8 @@ class LaundryTest {
         f.report("dryer", "running", false);
         f.lost("dryer");
         f.report("dryer", "finished", false);
-        // No phone signed up for pushes: the alert goes out by ntfy instead.
-        verify(push).send("Dryer done", "Take the clothes out and clean the filter", "/", "laundry-dryer");
+        // The filter wants a clean. No phone signed up for pushes: the alert goes out by ntfy instead.
+        verify(push).send("Dryer: clean the filter", "Rinse the lint filter before the next load.", "/", "laundry-filter");
         // ntfy topics can be read by anyone who guesses the name: only a plain pointer to the app goes there.
         verify(ntfy).send(eq("Home Control"), eq("Open the app to see an alert."), anyString());
     }
@@ -285,13 +284,12 @@ class LaundryTest {
         assertThat(Files.readString(file)).contains("\"startWh\":1500");
 
         // A new copy of the app, started in the middle of the cycle: it knows the cycle began, so its end still
-        // reaches the phone, with what it used.
+        // counts, with what it used.
         Fake f2 = new Fake();
         Laundry l2 = new Laundry(f2, push, mock(Ntfy.class), file, () -> now[0]);
         l2.start();
         f2.say("washer", washer("finished", false, 2500, 130_200));
-        verify(push, times(1)).send("Washer done", "No Rinse+Spin: Smart Control was off. Time to move the laundry to the dryer",
-                "/", "laundry-washer");
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
         Machine.Cycle done = l2.machines().get(0).cycle();
         assertThat(done.endedAt()).isEqualTo(now[0].toEpochMilli());
         assertThat(done.energyWh()).isEqualTo(1000);
@@ -329,7 +327,6 @@ class LaundryTest {
         f.say("washer", "{\"available\":true,\"state\":\"running\",\"minutesLeft\":1,\"course\":\"Table_02_Course_1B\"}");
         f.say("washer", "{\"available\":true,\"state\":\"off\",\"minutesLeft\":163,\"course\":\"Table_02_Course_1C\"}");
         assertThat(care(l, 0).total()).isEqualTo(1);
-        verify(push).send("Washer done", "Time to move the laundry to the dryer", "/", "laundry-washer");
 
         // Switched off by hand half way through: not a finished wash.
         f.say("washer", "{\"available\":true,\"state\":\"running\",\"minutesLeft\":60,\"course\":\"Table_02_Course_1B\"}");
@@ -362,7 +359,6 @@ class LaundryTest {
         assertThat(shown.minutesLeft()).isNull();
         assertThat(shown.finishAt()).isNull();
         assertThat(care(l, 0).total()).isEqualTo(1);
-        verify(push, times(1)).send("Washer done", "Time to move the laundry to the dryer", "/", "laundry-washer");
         // It has not let go of its cycle: nothing is sent to it until it does.
         assertThatThrownBy(() -> l.apply("washer", new Laundry.Request("preset", "hot", null, null)))
                 .isInstanceOf(Laundry.Refused.class).hasMessageContaining("still wrapping up");
@@ -375,7 +371,7 @@ class LaundryTest {
         assertThat(l.machines().get(0).state()).isEqualTo("finished");
         f.say("washer", stretch("off", null, 163, 1, "1C", false));
         assertThat(care(l, 0).total()).isEqualTo(1);
-        verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
 
         // The dryer did the same at 21:00, after cooling.
         f.say("dryer", stretch("running", "cool", 1, 100, "51", true));
@@ -383,7 +379,7 @@ class LaundryTest {
         f.say("dryer", stretch("running", null, 1, 100, "51", true));
         assertThat(l.machines().get(1).state()).isEqualTo("finished");
         assertThat(care(l, 1)).isEqualTo(new Machine.Care(null, null, true, 1));
-        verify(push, times(1)).send("Dryer done", "Take the clothes out and clean the filter", "/", "laundry-dryer");
+        verify(push, times(1)).send("Dryer: clean the filter", "Rinse the lint filter before the next load.", "/", "laundry-filter");
 
         // A cycle started right after one that ran out still carries the old 100% for a moment: it is running.
         f.say("washer", stretch("running", null, 20, 100, "08", true));
@@ -417,9 +413,8 @@ class LaundryTest {
         f.say("washer", stretch("running", null, 20, 1, "08", true));
         f.say("washer", stretch("running", "spin", 1, 98, "08", true));
         verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
-        // The Rinse+Spin runs out and the washer sits again: that is the news, at once.
+        // The Rinse+Spin runs out and the washer sits again: it has ended, at once.
         f.say("washer", stretch("running", null, 1, 100, "08", true));
-        verify(push, times(1)).send("Washer done", "Time to move the laundry to the dryer", "/", "laundry-washer");
         assertThat(care(l, 0)).isEqualTo(new Machine.Care(1, 30, false, 2));
         assertThat(f.sent).hasSize(2);
 
@@ -435,7 +430,6 @@ class LaundryTest {
         now[0] = now[0].plusSeconds(15);
         l.tick();
         assertThat(f.sent).hasSize(3).last().isEqualTo("washer {\"action\":\"stop\"}");
-        verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
         f.say("washer", stretch("ready", null, 87, 1, "1B", true));
         assertThat(f.sent).hasSize(4).last().isEqualTo(
                 "washer {\"action\":\"set\",\"path\":\"course/vs/0\",\"body\":{\"x.com.samsung.da.options\":[\"Course_08\"]}}");
@@ -443,9 +437,9 @@ class LaundryTest {
         assertThat(f.sent).hasSize(5).last().isEqualTo("washer {\"action\":\"start\"}");
         f.say("washer", stretch("running", "rinse", 20, 5, "08", true));
         f.say("washer", stretch("running", null, 1, 100, "08", true));
-        verify(push, times(2)).send("Washer done", "Time to move the laundry to the dryer", "/", "laundry-washer");
+        assertThat(care(l, 0).total()).isEqualTo(4);
 
-        // One that will not let go even then is left alone, and the phone hears the wash is done.
+        // One that will not let go even then is left alone.
         f.say("washer", stretch("off", null, 163, 1, "1C", false));
         f.say("washer", stretch("running", "spin", 1, 98, "1B", true));
         f.say("washer", stretch("running", null, 1, 100, "1B", true));
@@ -454,10 +448,10 @@ class LaundryTest {
         assertThat(f.sent).hasSize(6).last().isEqualTo("washer {\"action\":\"stop\"}");
         now[0] = now[0].plusSeconds(95);
         l.tick();
-        verify(push, times(1)).send("Washer done", "Rinse+Spin didn't start. Time to move the laundry to the dryer", "/",
-                "laundry-washer");
         f.say("washer", stretch("ready", null, 100, 1, "1B", true));
         assertThat(f.sent).hasSize(6);
+        // None of it, the ends or the Rinse+Spin that didn't follow, went to the phone.
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -490,11 +484,12 @@ class LaundryTest {
         verify(push, times(1)).send("Washer: Drum Clean due", "3 washes since the last one. Run Drum Clean with the drum empty.",
                 "/", "laundry-care");
 
-        // Still not run a wash later: the reminder rides along with "done", and is not sent a second time.
+        // Still not run a wash later: the phone is reminded at that wash's end, and the end itself is not sent.
         f.say("washer", wash("running", "1C", false));
         f.say("washer", wash("finished", "1C", false));
-        verify(push).send("Washer done", "Time to move the laundry to the dryer. Drum Clean is due", "/", "laundry-washer");
-        verify(push, times(1)).send(anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.eq("laundry-care"));
+        verify(push).send("Washer: Drum Clean due", "4 washes since the last one. Run Drum Clean with the drum empty.",
+                "/", "laundry-care");
+        verify(push, times(2)).send(anyString(), anyString(), anyString(), anyString());
 
         // A new copy of the app knows the count; running the Drum Clean itself starts it again.
         Fake f2 = new Fake();
@@ -568,8 +563,8 @@ class LaundryTest {
         l.tick();
         verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
         f.say("washer", wash("finished", "08", true));
-        // The Rinse+Spin's own end is the news, it gets no Rinse+Spin of its own, and it was one wash, not two.
-        verify(push, times(1)).send("Washer done", "Time to move the laundry to the dryer", "/", "laundry-washer");
+        // The Rinse+Spin ends, gets no Rinse+Spin of its own, and it was one wash, not two; the phone hears none of it.
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
         assertThat(f.sent).hasSize(2);
         assertThat(care(l, 0)).isEqualTo(new Machine.Care(1, 30, false, 2));
         // What there is to run again is the wash, not the Rinse+Spin that followed it.
@@ -584,15 +579,15 @@ class LaundryTest {
         Laundry l = laundry(f, push, mock(Ntfy.class));
         f.say("washer", wash("running", "1B", false));
         f.say("washer", wash("finished", "1B", false));
-        verify(push).send("Washer done", "No Rinse+Spin: Smart Control was off. Time to move the laundry to the dryer", "/",
-                "laundry-washer");
+        assertThat(care(l, 0).total()).isEqualTo(1);
 
         l.apply("washer", new Laundry.Request("rinseAfter", null, null, "off"));
         assertThat(l.machines().get(0).rinseAfter()).isFalse();
         f.say("washer", wash("running", "1B", true));
         f.say("washer", wash("finished", "1B", true));
-        verify(push).send("Washer done", "Time to move the laundry to the dryer", "/", "laundry-washer");
+        assertThat(care(l, 0).total()).isEqualTo(2);
         assertThat(f.sent).isEmpty();
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
         assertThatThrownBy(() -> l.apply("dryer", new Laundry.Request("rinseAfter", null, null, "on")))
                 .isInstanceOf(Laundry.Refused.class);
         assertThatThrownBy(() -> l.apply("washer", new Laundry.Request("rinseAfter", null, null, "maybe")))
@@ -600,7 +595,7 @@ class LaundryTest {
     }
 
     @Test
-    void aWasherThatWillNotTakeTheRinseAndSpinIsLeftAloneAndThePhoneIsTold(@TempDir Path dir) {
+    void aWasherThatWillNotTakeTheRinseAndSpinIsLeftAlone(@TempDir Path dir) {
         Path file = dir.resolve("laundry.json");
         Instant[] now = {Instant.parse("2026-12-06T14:00:00Z")};
         Fake f = new Fake();
@@ -622,8 +617,6 @@ class LaundryTest {
         f2.say("washer", wash("finished", "1B", true));
         now[0] = now[0].plusSeconds(31);
         l2.tick();
-        verify(push, times(1)).send("Washer done", "Rinse+Spin didn't start. Time to move the laundry to the dryer", "/",
-                "laundry-washer");
         f2.say("washer", wash("ready", "08", true));
         l2.tick();
         assertThat(f2.sent).isEmpty();
@@ -633,8 +626,6 @@ class LaundryTest {
         f2.say("washer", wash("running", "1C", true));
         f2.say("washer", wash("finished", "1C", true));
         f2.say("washer", wash("finished", "08", false));
-        verify(push, times(2)).send("Washer done", "Rinse+Spin didn't start. Time to move the laundry to the dryer", "/",
-                "laundry-washer");
         assertThat(f2.sent).hasSize(1);
 
         // Someone starts another program at the washer while the Rinse+Spin is being put on: nothing is sent to it.
@@ -643,6 +634,8 @@ class LaundryTest {
         f2.say("washer", wash("running", "25", true));
         f2.say("washer", wash("running", "08", true));
         assertThat(f2.sent).hasSize(2).allMatch(s -> s.contains("Course_08"));
+        // The Rinse+Spin that didn't follow shows in the app only.
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test

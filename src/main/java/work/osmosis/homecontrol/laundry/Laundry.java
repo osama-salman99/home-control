@@ -57,13 +57,15 @@ import work.osmosis.homecontrol.notify.WebPush;
  * count as the end, at once; while it still says "running" nothing is sent to it.
  *
  * <p>Looking after them: the washer wants an empty Drum Clean every so many washes, so
- * the washes since the last one are counted and the phone is told when it is time; the dryer's lint filter wants
- * a clean after every cycle, which is due from a cycle's end until the owner says it is done or loads the next.
+ * the washes since the last one are counted and the phone is told when it is time, and again at each wash's end
+ * until it has been run; the dryer's lint filter wants a clean after every cycle, which is due from a cycle's end
+ * until the owner says it is done or loads the next, and the phone is told at that end. Those are the only things
+ * the phone is told about the machines: a program ending, or a Rinse+Spin not following, shows in the app only
+ * (the owner's choice, 2026-12-12).
  *
  * <p>A Rinse+Spin after every wash, when that rule is on: at a wash's end the washer is given the Rinse+Spin
- * program and then started, and "Washer done" waits for that to end. The washer only takes a start from afar
- * while Smart Control is on at its own panel, so without it the phone is told the wash is done and that no
- * Rinse+Spin followed. Nothing is ever sent to a machine in the middle of a cycle.
+ * program and then started. The washer only takes a start from afar while Smart Control is on at its own panel,
+ * so without it the wash simply ends there. Nothing is ever sent to a machine in the middle of a cycle.
  *
  * <p>What the page asks goes to a machine one thing at a time, a few seconds apart: a machine that is given a
  * program needs a moment before it takes that program's settings, and one being switched on before it takes a
@@ -390,33 +392,32 @@ public class Laundry implements Handover {
         return true;
     }
 
-    /** A cycle ran to its end: count it, note what is due, and either tell the phone or first add the Rinse+Spin. */
+    /** A cycle ran to its end: count it, note what is due (telling the phone), and add the Rinse+Spin after a wash. */
     private void finished(Machine m, Kept k, String course, long now) {
         log.info("The {} has finished", m.id());
         k.total++;
         if (!m.id().equals(WASHER)) {
             k.due = true;
-            done(m, "");
+            tell("Dryer: clean the filter", "Rinse the lint filter before the next load.", "laundry-filter");
             return;
         }
         if (DRUM_CLEAN.equals(course)) {
             k.since = 0;
-            done(m, "");
             return;
         }
         if (RINSE_SPIN.equals(course)) {
-            done(m, "");
             return;
         }
         k.since++;
-        if (k.since == drumCleanEvery) {
-            tell("Washer: Drum Clean due", drumCleanEvery + " washes since the last one. Run Drum Clean with the drum empty.",
+        if (k.since >= drumCleanEvery) {
+            tell("Washer: Drum Clean due", k.since + " washes since the last one. Run Drum Clean with the drum empty.",
                     "laundry-care");
         }
         if (!rinseAfter) {
-            done(m, "");
-        } else if (!m.remoteStart()) {
-            done(m, "No Rinse+Spin: Smart Control was off. ");
+            return;
+        }
+        if (!m.remoteStart()) {
+            log.info("No Rinse+Spin after this wash: Smart Control was off");
         } else if (m.busy()) {
             // It still calls itself running: the program goes on once it lets go, never before.
             follow = new Follow("wait", now);
@@ -424,7 +425,7 @@ public class Laundry implements Handover {
             log.info("Putting Rinse+Spin on the washer after its wash");
             follow = new Follow("program", now);
         } else {
-            done(m, "Rinse+Spin didn't start. ");
+            log.warn("No Rinse+Spin after this wash: the program could not be sent");
         }
     }
 
@@ -448,13 +449,13 @@ public class Laundry implements Handover {
                     log.info("The washer held the end of its wash; told it to let go");
                     follow = new Follow("release", now);
                 } else {
-                    giveUp(m, "the washer stayed at the end of its wash");
+                    giveUp("the washer stayed at the end of its wash");
                 }
                 return true;
             }
             if (f.step().equals("release") && ranOut(m)) {
                 if (now - f.since() >= FOLLOW_MS) {
-                    giveUp(m, "the washer would not let go of its wash");
+                    giveUp("the washer would not let go of its wash");
                     return true;
                 }
                 return false;
@@ -467,7 +468,7 @@ public class Laundry implements Handover {
                 return true;
             }
             if (m.state().equals("off") || !m.remoteStart()) {
-                giveUp(m, "Smart Control went off");
+                giveUp("Smart Control went off");
                 return true;
             }
             if (f.step().equals("wait") || f.step().equals("release")) {
@@ -475,7 +476,7 @@ public class Laundry implements Handover {
                     log.info("Putting Rinse+Spin on the washer after its wash");
                     follow = new Follow("program", now);
                 } else {
-                    giveUp(m, "the program could not be sent");
+                    giveUp("the program could not be sent");
                 }
                 return true;
             }
@@ -483,22 +484,21 @@ public class Laundry implements Handover {
                 if (send(WASHER, Map.of("action", "start"))) {
                     follow = new Follow("start", f.since());
                 } else {
-                    giveUp(m, "the start could not be sent");
+                    giveUp("the start could not be sent");
                 }
                 return true;
             }
         }
         if (now - f.since() >= FOLLOW_MS) {
-            giveUp(m, "the washer did not take it");
+            giveUp("the washer did not take it");
             return true;
         }
         return false;
     }
 
-    private void giveUp(Machine m, String why) {
+    private void giveUp(String why) {
         log.warn("No Rinse+Spin after this wash: {}", why);
         follow = null;
-        done(m != null ? m : Machine.unreachable(WASHER), "Rinse+Spin didn't start. ");
     }
 
     /** The clock's look at a Rinse+Spin that is being put on. */
@@ -514,15 +514,6 @@ public class Laundry implements Handover {
         } catch (RuntimeException e) {
             log.warn("Could not look at the washer's Rinse+Spin: {}", e.toString());
         }
-    }
-
-    private void done(Machine m, String first) {
-        boolean washer = m.id().equals(WASHER);
-        String body = first + (washer ? "Time to move the laundry to the dryer" : "Take the clothes out and clean the filter");
-        if (washer && kept(WASHER).since > drumCleanEvery) {
-            body += ". Drum Clean is due";
-        }
-        tell(name(m.id()) + " done", body, "laundry-" + m.id());
     }
 
     private void tell(String title, String body, String tag) {
@@ -773,7 +764,6 @@ public class Laundry implements Handover {
             if (!rinseAfter && follow != null) {
                 // Switched off while one was being put on: nothing more is sent, and the wash is simply done.
                 follow = null;
-                tell("Washer done", "Time to move the laundry to the dryer", "laundry-washer");
             }
         }
         save();
