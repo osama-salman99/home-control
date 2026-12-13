@@ -1,9 +1,5 @@
 package work.osmosis.homecontrol;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,23 +18,28 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import eu.osmosis.auth.core.SsoCookie;
 import jakarta.servlet.http.Cookie;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import work.osmosis.homecontrol.lights.Change;
 import work.osmosis.homecontrol.lights.DemoGateway;
 import work.osmosis.homecontrol.lights.Lights;
+import work.osmosis.homecontrol.web.FakeLogin;
 
 @SpringBootTest(properties = {
-        "SSO_SIGNING_KEY=test-signing-key",
         "management.server.port=0",
         // The pretend house: nothing leaves the machine.
         "home.gateway=demo",
@@ -67,11 +68,15 @@ class ApiTest {
     @Autowired
     MockMvc mvc;
 
+    @DynamicPropertySource
+    static void login(DynamicPropertyRegistry registry) {
+        registry.add("osmosis.auth.lookup-url", FakeLogin.shared()::url);
+    }
+
     @MockitoSpyBean
     DemoGateway gateway;
 
-    private static final Cookie SIGNED_IN = new Cookie(SsoCookie.NAME,
-            SsoCookie.mint("test-signing-key", "owner", System.currentTimeMillis() / 1000 + 3600));
+    private static final Cookie SIGNED_IN = FakeLogin.owner();
 
     private static MockHttpServletRequestBuilder set(String body) {
         return post("/api/set").cookie(SIGNED_IN).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body);

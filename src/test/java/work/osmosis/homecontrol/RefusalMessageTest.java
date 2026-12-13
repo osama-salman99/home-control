@@ -11,13 +11,15 @@ import java.net.http.HttpResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import work.osmosis.homecontrol.web.FakeLogin;
 
 /**
  * Why a change was refused reaches the page ("That is not a phone's push subscription."), not just a bare 400.
  * This needs a real server: the reason is written by Spring's error page, which MockMvc never runs.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "SSO_SIGNING_KEY=test-signing-key",
         "management.server.port=0",
         // The pretend house, and every file in build/, so nothing leaves the machine or the build folder.
         "home.gateway=demo",
@@ -38,10 +40,15 @@ class RefusalMessageTest {
     @LocalServerPort
     int port;
 
+    @DynamicPropertySource
+    static void login(DynamicPropertyRegistry registry) {
+        registry.add("osmosis.auth.lookup-url", FakeLogin.shared()::url);
+    }
+
     @Test
     void aRefusedChangeSaysWhy() throws Exception {
         HttpClient http = HttpClient.newHttpClient();
-        String owner = SsoCookie.NAME + "=" + SsoCookie.mint("test-signing-key", "owner", System.currentTimeMillis() / 1000 + 3600);
+        String owner = SsoCookie.NAME + "=" + FakeLogin.owner().getValue();
         HttpResponse<String> csrf = http.send(HttpRequest.newBuilder(uri("/api/csrf")).header("Cookie", owner).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(csrf.statusCode()).isEqualTo(200);

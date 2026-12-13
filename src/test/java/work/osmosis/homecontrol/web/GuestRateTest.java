@@ -18,7 +18,6 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 /** A guest who sends too many changes is slowed down on their own: another guest is not. */
 @SpringBootTest(properties = {
-        "SSO_SIGNING_KEY=" + FakeLogin.KEY,
         "management.server.port=0",
         "home.gateway=demo",
         "home.rate.burst=3",

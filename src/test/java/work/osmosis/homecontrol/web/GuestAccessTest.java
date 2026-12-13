@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import eu.osmosis.auth.core.SsoCookie;
 import jakarta.servlet.http.Cookie;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -40,7 +41,6 @@ import tools.jackson.databind.ObjectMapper;
  * nothing at all.
  */
 @SpringBootTest(properties = {
-        "SSO_SIGNING_KEY=" + FakeLogin.KEY,
         "management.server.port=0",
         // The pretend house and sensor: nothing leaves the machine.
         "home.gateway=demo",
@@ -192,6 +192,20 @@ class GuestAccessTest {
         for (String endpoint : NEEDS.keySet()) {
             assertThat(answer(endpoint, FakeLogin.owner())).as(endpoint).isNotEqualTo(403).isNotEqualTo(401).isLessThan(500);
         }
+    }
+
+    /** The app holds no key: a cookie made up with the owner's name is the login service's to refuse. */
+    @Test
+    void aMadeUpOwnerCookieIsSentToTheLogin() throws Exception {
+        Cookie forged = new Cookie(SsoCookie.NAME,
+                SsoCookie.mint("not-the-key", "owner", System.currentTimeMillis() / 1000 + 3600));
+        for (String path : new String[] {"/", "/api/house"}) {
+            mvc.perform(get(path).cookie(forged).accept(MediaType.TEXT_HTML, MediaType.ALL))
+                    .andExpect(status().is3xxRedirection());
+        }
+        mvc.perform(post("/api/set").cookie(forged).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"target\":\"Kitchen\",\"kind\":\"room\",\"on\":false}"))
+                .andExpect(status().is3xxRedirection());
     }
 
     @Test
@@ -353,9 +367,10 @@ class GuestAccessTest {
         Thread.sleep(1500);
         assertThat(closed(stream, 10)).as("the guest's stream while they hold the lights").isFalse();
 
-        LOGIN.remove("ivan");
-        // The login service's answer is kept 15 seconds, then the stream is asked about every second.
-        assertThat(closed(stream, 20_000)).as("the guest's stream after the owner took the lights away").isTrue();
+        LOGIN.give("ivan"); // still a guest, just without the lights
+        // The login service's answer is kept 15 seconds, then the stream is asked about every second;
+        // the wait leaves room for a busy build machine.
+        assertThat(closed(stream, 40_000)).as("the guest's stream after the owner took the lights away").isTrue();
         assertThat(closed(owners, 10)).as("the owner's stream").isFalse();
         mvc.perform(get("/api/house").cookie(FakeLogin.guest("ivan"))).andExpect(status().isForbidden());
     }

@@ -70,8 +70,7 @@ the same way (upper case, dots and dashes as underscores).
 | Setting | Default | What it is |
 |---|---|---|
 | `BASE_DOMAIN` | *(required)* | The domain your apps live under; the sign-in cookie is shared across it. |
-| `ADMIN_USERNAME` | *(required)* | The owner's login name: the one user with every privilege. |
-| `SSO_SIGNING_KEY` | *(empty)* | The key the login service signs its cookie with. Empty: nobody can sign in. |
+| `OSMOSIS_AUTH_LOOKUP_URL` | `http://127.0.0.1:8209/api/me` | Where the login service says who a sign-in cookie belongs to; the app asks it about every cookie and holds no key. |
 | `HOME_FILE` | `data/home.json` | The home file (below). Missing: no floor plan, the server's time zone, no location. |
 | `HOME_LAUNDRY_PRESETS_FILE` | `data/laundry-presets.json` | Your own laundry shortcuts (below). Missing: the machines' own programs only. |
 | `HOME_SITE_URL` | `https://home-control.<BASE_DOMAIN>` | The app's own address, for links in notifications and as the push sender's contact. |

@@ -7,17 +7,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import eu.osmosis.auth.core.SsoCookie;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import work.osmosis.homecontrol.web.FakeLogin;
 
 /** The page loads its font from here, never from Google, and the font file may be kept for a year. */
 @SpringBootTest(properties = {
-        "SSO_SIGNING_KEY=test-signing-key",
         "management.server.port=0",
         "home.gateway=demo",
         "home.energy.file=",
@@ -27,11 +28,15 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 class FontsTest {
 
-    private static final Cookie SIGNED_IN = new Cookie(SsoCookie.NAME,
-            SsoCookie.mint("test-signing-key", "owner", System.currentTimeMillis() / 1000 + 3600));
+    private static final Cookie SIGNED_IN = FakeLogin.owner();
 
     @Autowired
     MockMvc mvc;
+
+    @DynamicPropertySource
+    static void login(DynamicPropertyRegistry registry) {
+        registry.add("osmosis.auth.lookup-url", FakeLogin.shared()::url);
+    }
 
     @Test
     void thePageAsksNoOneElseForItsFont() throws Exception {

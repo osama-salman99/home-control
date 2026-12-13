@@ -7,7 +7,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import eu.osmosis.auth.core.SsoCookie;
 import jakarta.servlet.http.Cookie;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,6 +22,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.JsonNode;
@@ -33,7 +34,6 @@ import tools.jackson.databind.ObjectMapper;
  * lights and nothing else, only when they change, and not for long once the owner takes the lights away.
  */
 @SpringBootTest(properties = {
-        "SSO_SIGNING_KEY=test-signing-key",
         "management.server.port=0",
         // The pretend house and sensor: nothing leaves the machine.
         "home.gateway=demo",
@@ -101,12 +101,16 @@ class GuestEventsTest {
     /** Everything else the whole-house stream carries, none of which a guest may hear. */
     private static final List<String> PRIVATE = List.of("speaker", "laundry", "sensor", "reflex", "where", "air", "lefton", "brightest", "daylight");
     /** The owner's cookie gets every request past the login wall; the pretend seam above decides what each stream holds. */
-    private static final Cookie SIGNED_IN = new Cookie(SsoCookie.NAME,
-            SsoCookie.mint("test-signing-key", "owner", System.currentTimeMillis() / 1000 + 3600));
+    private static final Cookie SIGNED_IN = FakeLogin.owner();
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Autowired
     MockMvc mvc;
+
+    @DynamicPropertySource
+    static void login(DynamicPropertyRegistry registry) {
+        registry.add("osmosis.auth.lookup-url", FakeLogin.shared()::url);
+    }
 
     @Autowired
     FakeAccess access;
