@@ -19,7 +19,7 @@
     b.scenes = fetch('/api/scenes', { credentials: 'same-origin' });
     b.scenes.catch(function () {});
     var es = b.es = new EventSource('/api/events');
-    ['house', 'speaker', 'laundry', 'sensor', 'reflex', 'follow', 'air', 'daylight', 'brightest', 'lefton', 'where'].forEach(function (t) {
+    ['house', 'used', 'speaker', 'laundry', 'sensor', 'reflex', 'follow', 'air', 'daylight', 'brightest', 'lefton', 'where'].forEach(function (t) {
       es.addEventListener(t, function (e) { if (b.q) { b.q.push(e); } });
     });
     es.addEventListener('error', function () { b.failed = true; });

@@ -43,6 +43,7 @@ import tools.jackson.databind.ObjectMapper;
         "home.sensor.record-dir=",
         "home.left-on.file=",
         "home.reflex.file=",
+        "home.scenes.used-file=",
         "home.sensor.feedback-file=build/guest-events-test-feedback.jsonl",
         // Asked about again every second, so a test needn't wait long.
         "home.events.recheck-seconds=1"
@@ -195,7 +196,7 @@ class GuestEventsTest {
         MvcResult owner = open(OWNER);
         MvcResult guest = open(GUEST);
         assertThat(events(owner)).extracting(e -> e[0]).contains("house").containsAll(PRIVATE);
-        assertThat(events(guest)).extracting(e -> e[0]).containsExactly("house", "follow");
+        assertThat(events(guest)).extracting(e -> e[0]).containsExactly("house", "used", "follow");
 
         // A change elsewhere (the left-on reminder) and a change to the lights, while the demo sensor walks about.
         mvc.perform(post("/api/left-on").cookie(SIGNED_IN).with(csrf()).contentType(MediaType.APPLICATION_JSON)
@@ -207,7 +208,7 @@ class GuestEventsTest {
         Thread.sleep(600);
 
         List<String[]> heard = events(guest);
-        assertThat(heard).extracting(e -> e[0]).as("every event a guest hears").containsOnly("house", "follow");
+        assertThat(heard).extracting(e -> e[0]).as("every event a guest hears").containsOnly("house", "used", "follow");
         assertThat(body(guest)).doesNotContain("afterMinutes").doesNotContain("present").doesNotContain("people")
                 .doesNotContain("offAfter");
         // Each comes again only when it has changed, so even the moment of a change elsewhere stays hidden.
@@ -222,8 +223,8 @@ class GuestEventsTest {
     void aGuestHearsWhetherTheRoomsFollowTheSensorAndNothingMore() throws Exception {
         MvcResult guest = open(GUEST);
         List<String[]> first = events(guest);
-        assertThat(first).extracting(e -> e[0]).containsExactly("house", "follow");
-        JsonNode follow = JSON.readTree(first.get(1)[1]);
+        assertThat(first).extracting(e -> e[0]).containsExactly("house", "used", "follow");
+        JsonNode follow = JSON.readTree(first.get(2)[1]);
         assertThat(follow.propertyNames()).containsExactlyInAnyOrder("follow", "kitchen");
 
         // The guest switches every room the other way; their own page hears of it, and of nothing else.
@@ -235,6 +236,40 @@ class GuestEventsTest {
         assertThat(events(guest)).filteredOn(e -> e[0].equals("follow")).hasSize(2);
         mvc.perform(post("/api/reflex").cookie(SIGNED_IN).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"room\":\"All\",\"follow\":" + was + "}")).andExpect(status().isOk());
+    }
+
+    /** The round menu's five follow the house live: a pick that changes them reaches every open page, guest or owner. */
+    @Test
+    void everyPageHearsTheHousesFiveScenesAndHearsAgainWhenTheyChange() throws Exception {
+        MvcResult owner = open(OWNER);
+        MvcResult guest = open(GUEST);
+        for (MvcResult r : List.of(owner, guest)) {
+            List<String[]> first = events(r).stream().filter(e -> e[0].equals("used")).toList();
+            assertThat(first).as("the five come with the opening").hasSize(1);
+            assertThat(JSON.readTree(first.getFirst()[1]).size()).isEqualTo(5);
+        }
+
+        for (String target : List.of("Kitchen", "Living room", "Kitchen")) {
+            for (int i = 0; i < 20; i++) {
+                mvc.perform(post("/api/scene").cookie(SIGNED_IN).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"target\":\"" + target + "\",\"kind\":\"room\",\"scene\":\"nebula\"}")).andExpect(status().isOk());
+            }
+        }
+        for (MvcResult r : List.of(owner, guest)) {
+            waitFor(() -> lastUsed(r).trim().startsWith("[\"nebula\""), "Nebula to lead the five on every page");
+        }
+        List<String[]> heard = events(guest).stream().filter(e -> e[0].equals("used")).toList();
+        for (int i = 1; i < heard.size(); i++) {
+            assertThat(heard.get(i)[1]).as("the five are sent again only when they change").isNotEqualTo(heard.get(i - 1)[1]);
+        }
+    }
+
+    private static String lastUsed(MvcResult r) {
+        try {
+            return events(r).stream().filter(e -> e[0].equals("used")).reduce((a, b) -> b).map(e -> e[1]).orElse("");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test
@@ -268,7 +303,7 @@ class GuestEventsTest {
         lastPerson().held = GUEST;
         assertThat(closed(whole, 5000)).as("the whole-house stream ends once the house may no longer be seen").isTrue();
         MvcResult again = open(GUEST);
-        assertThat(events(again)).extracting(e -> e[0]).containsExactly("house", "follow");
+        assertThat(events(again)).extracting(e -> e[0]).containsExactly("house", "used", "follow");
     }
 
     @Test

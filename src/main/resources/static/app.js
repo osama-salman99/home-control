@@ -684,8 +684,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     asked = asked.filter(function (a) { return a.until >= Date.now(); }).concat(entries);
     var rooms = [target.name].concat(target.kind === 'all' ? roomsOf(target) : []);
     rooms.forEach(function (n) { picked[n] = { id: id, until: until }; });
-    // Once the app has taken it, it has counted it too: the rings' five most used scenes are asked for again.
-    post('/api/scene', { target: target.name, kind: target.kind, scene: id }).then(function () { loadUsed(); }, function (e) {
+    post('/api/scene', { target: target.name, kind: target.kind, scene: id }).catch(function (e) {
       asked = asked.filter(function (a) { return entries.indexOf(a) < 0; });
       rooms.forEach(function (n) { delete picked[n]; });
       problem(e.message);
@@ -713,7 +712,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     daylight: function (d) { takePlan(d); },
     brightest: function (d) { takeBrightest(d); },
     lefton: function (d) { takeLeftOn(d); },
-    where: function (d) { takeWhere(d); }
+    where: function (d) { takeWhere(d); },
+    used: function (d) { mostUsed = Array.isArray(d) ? d : []; }
   };
   function hear(name, e) {
     if (holding) { holdNews(name, e); return; }
@@ -4347,25 +4347,18 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     '<rect width="100" height="100" fill="#fff"/><path d="M41.5 56.5A13 13 0 1 0 58.5 56.5" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/>' +
     '<path d="M50 50V65" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/></mask>' +
     '<path mask="url(#holdmark)" d="M50 12L90 46H81V82Q81 88 75 88H25Q19 88 19 82V46H10Z" fill="currentColor" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/></svg>';
-  // The five scenes each room, and the whole home, is given most: { "Living room": [scene ids], … }, from the app.
-  var mostUsed = {};
+  // The house's five most used scenes, the same in every ring: scene ids from the app's stream, which says them again
+  // whenever a pick anywhere changes them.
+  var mostUsed = [];
   // The one ring, built at its first use; a finger down on a button that has not yet become a hold; and until when a
   // click is the tail of a finger the ring already dealt with.
   var menu = null, pressed = null, quietUntil = 0;
 
-  // Asked when the page starts, and again once the app has counted a scene this page set.
-  function loadUsed(wait) {
-    fetch('/api/scenes/used', { credentials: 'same-origin' })
-      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('used ' + r.status)); })
-      .then(function (map) { mostUsed = map || {}; })
-      .catch(function () { if (wait) { setTimeout(function () { loadUsed(Math.min(wait * 2, 60000)); }, wait); } });
-  }
-
-  // The five scenes of a ring. A ring is muscle memory, so they sit in the scenes' own order, not by how often: a wedge
-  // only changes when a scene enters or leaves the five. Until the app has answered, the page's favourites fill in.
-  function fiveFor(t) {
+  // The five scenes of every ring. A ring is muscle memory, so they sit in the scenes' own order, not by how often: a
+  // wedge only changes when a scene enters or leaves the five. Until the app has said them, the page's favourites fill in.
+  function fiveScenes() {
     var order = scenes.map(function (s) { return s.id; });
-    var ids = (mostUsed[t.name] || []).filter(function (id) { return order.indexOf(id) >= 0; });
+    var ids = mostUsed.filter(function (id) { return order.indexOf(id) >= 0; });
     FAVOURITES.concat(order).forEach(function (id) {
       if (ids.length < 5 && ids.indexOf(id) < 0 && order.indexOf(id) >= 0) { ids.push(id); }
     });
@@ -4626,7 +4619,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     m.disc.setAttribute('aria-label', t.name + ': every setting');
     m.disc.classList.remove('hm-press');
     m.downMid = false;
-    var five = fiveFor(t);
+    var five = fiveScenes();
     m.items.forEach(function (it, i) {
       it.el.classList.remove('hm-on', 'hm-took');
       if (i === 5) { return; }
@@ -4894,7 +4887,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // tapped until the fresh stream has spoken and the opening has played; then the fresh news is drawn in place.
   var snap = window.osmosisSnap || null;
   var KEPT_FOR = 3 * 864e5;
-  var STREAM_ORDER = ['house', 'speaker', 'laundry', 'sensor', 'reflex', 'follow', 'where', 'air', 'lefton', 'brightest', 'daylight'];
+  var STREAM_ORDER = ['house', 'used', 'speaker', 'laundry', 'sensor', 'reflex', 'follow', 'where', 'air', 'lefton', 'brightest', 'daylight'];
   var lastSaid = {}, keepSoon = 0, keptScenes = null, wholeStarted = false;
   var holding = false, batching = false, replaying = false, heldQ = [], meReady = false, freshIn = false, freshTimer = 0;
   var mapIn = null;
@@ -5010,7 +5003,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
   drawKept();
   loadScenes(5000);
-  loadUsed(5000);
   askEarly();
   connect();
   loadAccess();

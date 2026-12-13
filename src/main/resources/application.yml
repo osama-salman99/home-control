@@ -71,8 +71,8 @@ home:
     # itself), one line each, kept next to the jar for 400 days. Empty to keep none.
     history-file: data/lights-history.jsonl
   scenes:
-    # Which scenes each room is given most from the page, each pick with its time, kept next to the jar: the round
-    # menu under a held room offers the five most used of the last 90 days. Empty to keep them in memory only.
+    # Which scenes are given most from the page, each pick with its room and time, kept next to the jar: the round
+    # menu under every held room offers the house's five most used of the last 90 days. Empty to keep them in memory only.
     used-file: data/scene-use.json
   energy:
     # The lights' estimated use, per bulb per day, kept next to the jar so a restart keeps the history.

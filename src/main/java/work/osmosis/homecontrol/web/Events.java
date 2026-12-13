@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import work.osmosis.homecontrol.lights.LightGateway;
 import work.osmosis.homecontrol.lights.Lights;
+import work.osmosis.homecontrol.lights.SceneUse;
 import work.osmosis.homecontrol.notify.AirAlert;
 import work.osmosis.homecontrol.reflex.Daylight;
 import work.osmosis.homecontrol.notify.LeftOnAlert;
@@ -64,6 +65,7 @@ public class Events {
     private final LeftOnAlert leftOn;
     private final Daylight daylight;
     private final Access access;
+    private final SceneUse used;
     /** The summary last sent, so the sensor's many small changes go out only when the card would change. */
     private volatile Sensors.Summary sentSummary;
     /** The areas last sent, likewise. */
@@ -93,6 +95,8 @@ public class Events {
         volatile Lights.View house;
         /** On a guest's page: whether the rooms followed the sensor when it was last told. */
         volatile Reflex.Following following;
+        /** The round menu's five scenes as this page last got them, so it hears again only when they change. */
+        volatile List<String> used;
 
         Stream(SseEmitter emitter, Access.Holder holder, boolean whole) {
             this.emitter = emitter;
@@ -107,9 +111,10 @@ public class Events {
     }
 
     public Events(LightGateway gateway, Lights lights, SpeakerGateway speaker, Sensors sensors, Reflex reflex, AirAlert air,
-                  LeftOnAlert leftOn, Daylight daylight, Access access, Laundry laundry,
+                  LeftOnAlert leftOn, Daylight daylight, Access access, Laundry laundry, SceneUse used,
                   @Value("${home.events.recheck-seconds:5}") long recheckSeconds) {
         this.access = access;
+        this.used = used;
         this.daylight = daylight;
         this.lights = lights;
         this.speaker = speaker;
@@ -128,6 +133,7 @@ public class Events {
         leftOn.listen(this::changed);
         daylight.listen(this::changed);
         laundry.listen(this::changed);
+        used.listen(this::changed);
         timer.scheduleAtFixedRate(this::heartbeat, HEARTBEAT_SECONDS, HEARTBEAT_SECONDS, TimeUnit.SECONDS);
         rechecker.scheduleWithFixedDelay(this::recheck, recheckSeconds, recheckSeconds, TimeUnit.SECONDS);
     }
@@ -151,6 +157,9 @@ public class Events {
         emitter.onTimeout(() -> streams.remove(stream));
         emitter.onError(e -> streams.remove(stream));
         send(stream, SseEmitter.event().name("house").data(house, MediaType.APPLICATION_JSON));
+        List<String> five = used.top();
+        stream.used = five;
+        send(stream, SseEmitter.event().name("used").data(five, MediaType.APPLICATION_JSON));
         if (!whole) {
             Reflex.Following following = reflex.following();
             stream.following = following;
@@ -251,7 +260,12 @@ public class Events {
         List<String> where = where();
         sentWhere = where;
         Reflex.Following following = reflex.following();
+        List<String> five = used.top();
         for (Stream e : streams) {
+            if (!five.equals(e.used)) {
+                e.used = five;
+                send(e, SseEmitter.event().name("used").data(five, MediaType.APPLICATION_JSON));
+            }
             if (!e.whole) {
                 if (!house.equals(e.house)) {
                     e.house = house;

@@ -8,11 +8,12 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,11 +27,12 @@ import work.osmosis.homecontrol.handover.Handover;
 import work.osmosis.homecontrol.handover.Standby;
 
 /**
- * Which scenes each room, and the whole home, are given most from the page. The round menu that opens when a room's
- * icon is held offers a room's five most used scenes, so every scene put on from the page is counted here, per room
- * (and for the whole home, and a bulb in no room), with when it was. Most used means the most picks in the last
- * {@link #WINDOW}: an old favourite fades out by itself. A room that has used fewer than five is filled up with the
- * page's own favourites and then the scenes in their own order, so the menu always holds five.
+ * Which scenes are given most from the page. The round menu that opens when a room's icon (or the whole home's power
+ * button) is held offers the house's five most used scenes, the same five under every icon, so every scene put on
+ * from the page is counted here, with where and when it was. Most used means the most picks in the whole house in the
+ * last {@link #WINDOW}: an old favourite fades out by itself. While fewer than five have been used, the page's own
+ * favourites and then the scenes in their own order fill up, so the menu always holds five. Whoever listens is told
+ * when the five change, so an open page follows at once.
  *
  * <p>The picks are kept in a small file next to the jar, so a restart or a deploy keeps them; only the copy that has
  * the house writes it, and a copy taking over reads it again. The first time, the file is filled from the lights'
@@ -61,6 +63,8 @@ public class SceneUse implements Handover {
     private final Map<String, Map<String, List<Long>>> picks = new LinkedHashMap<>();
     /** Whether the lights' history has been read into the picks; it is read once. */
     private boolean seeded;
+    /** Told when the five change. */
+    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 
     @Autowired
     public SceneUse(LightLog history, @Value("${home.scenes.used-file:data/scene-use.json}") String file, Standby standby) {
@@ -86,24 +90,46 @@ public class SceneUse implements Handover {
         if (!standby.active() || name == null || name.isBlank() || Scenes.find(scene) == null) {
             return;
         }
+        boolean moved;
         synchronized (this) {
+            List<String> before = top();
             add(name, scene, clock.get().toEpochMilli());
             save();
+            moved = !top().equals(before);
+        }
+        if (moved) {
+            tell();
+        }
+    }
+
+    /** {@code listener} is called, outside the lock, each time the five change. */
+    public void listen(Runnable listener) {
+        listeners.add(listener);
+    }
+
+    private void tell() {
+        for (Runnable l : listeners) {
+            try {
+                l.run();
+            } catch (RuntimeException e) {
+                log.warn("A listener to the most used scenes failed: {}", e.getMessage());
+            }
         }
     }
 
     /**
-     * The five scenes for {@code target}, most used first: by picks in the last {@link #WINDOW}, equal counts in the
-     * scenes' own order, then filled up with the favourites and the scenes' own order.
+     * The house's five scenes, most used first: by picks anywhere in the house in the last {@link #WINDOW}, equal
+     * counts in the scenes' own order, then filled up with the favourites and the scenes' own order.
      */
-    public synchronized List<String> top(String target) {
+    public synchronized List<String> top() {
         long from = clock.get().minus(WINDOW).toEpochMilli();
-        Map<String, List<Long>> of = picks.getOrDefault(target, Map.of());
+        Map<String, Long> counts = new HashMap<>();
+        picks.values().forEach(of -> of.forEach((id, times) -> counts.merge(id, count(times, from), Long::sum)));
         List<String> ids = Scenes.ALL.stream().map(Scenes.Scene::id).toList();
         // The sort keeps the scenes' own order among equals.
         List<String> out = new ArrayList<>(ids.stream()
-                .filter(id -> count(of.get(id), from) > 0)
-                .sorted(Comparator.comparingLong((String id) -> -count(of.get(id), from)))
+                .filter(id -> counts.getOrDefault(id, 0L) > 0)
+                .sorted(Comparator.comparingLong((String id) -> -counts.getOrDefault(id, 0L)))
                 .limit(SHOWN).toList());
         for (String id : FAVOURITES) {
             if (out.size() < SHOWN && !out.contains(id) && ids.contains(id)) {
@@ -118,15 +144,6 @@ public class SceneUse implements Handover {
         return out;
     }
 
-    /** The five scenes for each of {@code targets}, in their order; nothing is said of any other name. */
-    public synchronized Map<String, List<String>> top(Collection<String> targets) {
-        Map<String, List<String>> out = new LinkedHashMap<>();
-        for (String t : targets) {
-            out.put(t, top(t));
-        }
-        return out;
-    }
-
     /** Starts from what the other copy left on the disk. */
     @Override
     public synchronized void take() {
@@ -134,6 +151,7 @@ public class SceneUse implements Handover {
         seeded = false;
         load();
         seed();
+        tell();
     }
 
     private static long count(List<Long> times, long from) {

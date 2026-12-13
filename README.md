@@ -6,8 +6,8 @@ and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's 
 ## What it does
 
 - **Lights.** Every bulb and room your Zigbee2MQTT knows, with power, brightness, warmth, colour and scenes (seven
-  whites, a night light and fifteen colour scenes spread over a room's bulbs). A press-and-hold ring offers each
-  room's most used scenes. Changes show at once and are confirmed by the bulbs' own reports, streamed to the page.
+  whites, a night light and fifteen colour scenes spread over a room's bulbs). A press-and-hold ring offers the
+  house's five most used scenes, the same in every room, kept up to date live. Changes show at once and are confirmed by the bulbs' own reports, streamed to the page.
 - **The lights follow the sensor.** With an ESPHome radar sensor (an LD2450 tracker, optionally an LD2412 range
   radar) and a floor plan, the living room and the kitchen switch on when someone walks in and off a few seconds
   after the last person leaves. Each room has its own "follow the sensor" switch. Someone sitting still is held by

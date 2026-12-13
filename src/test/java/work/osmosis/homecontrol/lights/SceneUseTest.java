@@ -9,11 +9,15 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import work.osmosis.homecontrol.handover.Standby;
 
-/** The most used scenes: counted per room, the last 90 days only, always five, and kept across restarts and deploys. */
+/**
+ * The most used scenes: counted across the whole house so every round menu holds the same five, the last 90 days
+ * only, always five, told when they change, and kept across restarts and deploys.
+ */
 class SceneUseTest {
 
     @TempDir
@@ -35,42 +39,44 @@ class SceneUseTest {
     }
 
     @Test
-    void aRoomsMostPickedScenesComeFirstAndEachRoomHasItsOwn() {
+    void picksInEveryRoomAndTheWholeHomeAddUpToOneFiveForTheHouse() {
         SceneUse use = use();
         pick(use, "Kitchen", "tokyo", 2);
+        pick(use, "Bedroom", "tokyo", 2);
         pick(use, "Kitchen", "nebula", 3);
-        pick(use, "Kitchen", "read", 1);
-        pick(use, "Bedroom", "rest", 1);
+        use.picked("Whole home", "all", "read");
+        use.picked("Whole home", "all", "read");
+        pick(use, "Living room", "read", 1);
 
-        assertThat(use.top("Kitchen")).startsWith("nebula", "tokyo", "read").hasSize(SceneUse.SHOWN);
-        assertThat(use.top("Bedroom")).startsWith("rest").doesNotContain("nebula", "tokyo");
+        // Tokyo 4, Read 3 and Nebula 3 (equal counts in the scenes' own order), wherever they were picked.
+        assertThat(use.top()).startsWith("tokyo", "read", "nebula").hasSize(SceneUse.SHOWN);
     }
 
     @Test
     void equalCountsKeepTheScenesOwnOrder() {
         SceneUse use = use();
         pick(use, "Kitchen", "tokyo", 1);
-        pick(use, "Kitchen", "read", 1);
+        pick(use, "Bedroom", "read", 1);
         pick(use, "Kitchen", "arctic", 1);
 
         // Read comes before Arctic aurora, which comes before Tokyo, in the list every room shows.
-        assertThat(use.top("Kitchen")).startsWith("read", "arctic", "tokyo");
+        assertThat(use.top()).startsWith("read", "arctic", "tokyo");
     }
 
     @Test
     void fewerThanFiveAreFilledUpWithTheFavouritesAndThenTheScenesOwnOrder() {
         SceneUse use = use();
-        assertThat(use.top("Kitchen")).as("nothing used yet").containsExactly("relax", "concentrate", "blossom", "tropical", "energize");
+        assertThat(use.top()).as("nothing used yet").containsExactly("relax", "concentrate", "blossom", "tropical", "energize");
 
         pick(use, "Kitchen", "nebula", 1);
-        pick(use, "Kitchen", "concentrate", 1);
-        assertThat(use.top("Kitchen")).as("two used: they lead, the favourites not yet there follow")
+        pick(use, "Bedroom", "concentrate", 1);
+        assertThat(use.top()).as("two used: they lead, the favourites not yet there follow")
                 .containsExactly("concentrate", "nebula", "relax", "blossom", "tropical");
 
         for (String id : List.of("relax", "blossom", "tropical", "tokyo")) {
             pick(use, "Kitchen", id, 2);
         }
-        assertThat(use.top("Kitchen")).as("six used: the five most used, no filling").hasSize(5)
+        assertThat(use.top()).as("six used: the five most used, no filling").hasSize(5)
                 .startsWith("relax", "tropical", "blossom", "tokyo").doesNotContain("energize");
     }
 
@@ -79,25 +85,43 @@ class SceneUseTest {
         SceneUse use = use();
         pick(use, "Kitchen", "nebula", 5);
         now = now.plus(Duration.ofDays(89));
-        pick(use, "Kitchen", "tokyo", 1);
-        assertThat(use.top("Kitchen")).as("after 89 days the old favourite still leads").startsWith("nebula", "tokyo");
+        pick(use, "Bedroom", "tokyo", 1);
+        assertThat(use.top()).as("after 89 days the old favourite still leads").startsWith("nebula", "tokyo");
 
         now = now.plus(Duration.ofDays(2));
-        assertThat(use.top("Kitchen")).as("after 91 days it has dropped out").startsWith("tokyo").doesNotContain("nebula");
+        assertThat(use.top()).as("after 91 days it has dropped out").startsWith("tokyo").doesNotContain("nebula");
 
-        pick(use, "Kitchen", "tokyo", 1);
+        pick(use, "Bedroom", "tokyo", 1);
         assertThat(Files.readString(file())).as("and the file no longer holds it").doesNotContain("nebula").contains("tokyo");
     }
 
     @Test
-    void everythingAtOnceIsKeptAsTheWholeHomeAndAnUnknownSceneIsNotCounted() {
+    void anUnknownSceneOrNoTargetIsNotCounted() {
         SceneUse use = use();
         use.picked("whatever the page called it", "all", "miami");
         use.picked("Kitchen", "room", "no such scene");
-        use.picked(null, "room", "miami");
+        use.picked(null, "room", "nebula");
 
-        assertThat(use.top(SceneUse.WHOLE)).startsWith("miami");
-        assertThat(use.top("Kitchen")).as("the whole home's pick is not the kitchen's").doesNotContain("miami");
+        assertThat(use.top()).startsWith("miami").doesNotContain("nebula");
+    }
+
+    @Test
+    void listenersHearWhenTheFiveChangeAndOnlyThen() {
+        SceneUse use = use();
+        AtomicInteger told = new AtomicInteger();
+        use.listen(told::incrementAndGet);
+
+        pick(use, "Kitchen", "relax", 1);
+        assertThat(told).as("Relax already led the filled-up five").hasValue(0);
+
+        pick(use, "Kitchen", "nebula", 1);
+        assertThat(told).as("Nebula came in").hasValue(1);
+
+        pick(use, "Bedroom", "nebula", 1);
+        assertThat(told).as("Nebula went ahead of Relax").hasValue(2);
+
+        pick(use, "Bedroom", "nebula", 1);
+        assertThat(told).as("still the same five in the same order").hasValue(2);
     }
 
     @Test
@@ -107,9 +131,7 @@ class SceneUseTest {
         pick(before, "Kitchen", "tokyo", 1);
         before.picked("Whole home", "all", "ruby");
 
-        SceneUse after = use();
-        assertThat(after.top("Kitchen")).startsWith("nebula", "tokyo");
-        assertThat(after.top(SceneUse.WHOLE)).startsWith("ruby");
+        assertThat(use().top()).startsWith("nebula", "tokyo", "ruby");
     }
 
     @Test
@@ -133,14 +155,13 @@ class SceneUseTest {
         now = now.plus(Duration.ofSeconds(10));
 
         SceneUse first = new SceneUse(history, file(), () -> now, Standby.alone());
-        assertThat(first.top("Kitchen")).as("from the history").startsWith("nebula", "tokyo").doesNotContain("ruby");
-        assertThat(first.top(SceneUse.WHOLE)).startsWith("ruby");
-        assertThat(first.top("Kitchen").indexOf("blossom")).as("the rule's scene only fills up, as a favourite").isGreaterThan(1);
+        // The rule's Spring blossom counts for nothing: the favourites Relax and Concentrate fill up ahead of it.
+        assertThat(first.top()).as("from the history").containsExactly("nebula", "tokyo", "ruby", "relax", "concentrate");
 
         // Counted again, Nebula's two picks would be four and still lead Tokyo's one plus two.
         SceneUse second = new SceneUse(history, file(), () -> now, Standby.alone());
         pick(second, "Kitchen", "tokyo", 2);
-        assertThat(second.top("Kitchen")).as("the history is read once").startsWith("tokyo", "nebula");
+        assertThat(second.top()).as("the history is read once").startsWith("tokyo", "nebula");
     }
 
     @Test
@@ -148,27 +169,21 @@ class SceneUseTest {
         Standby waits = mock(Standby.class);
         when(waits.active()).thenReturn(false);
         SceneUse waiting = new SceneUse(null, file(), () -> now, waits);
+        AtomicInteger told = new AtomicInteger();
+        waiting.listen(told::incrementAndGet);
         waiting.picked("Kitchen", "room", "nebula");
         assertThat(Files.exists(file())).as("a waiting copy writes nothing").isFalse();
-        assertThat(waiting.top("Kitchen")).doesNotContain("nebula");
+        assertThat(waiting.top()).doesNotContain("nebula");
 
         SceneUse hasTheHouse = use();
         pick(hasTheHouse, "Kitchen", "tokyo", 2);
-        assertThat(waiting.top("Kitchen")).as("not read yet").doesNotContain("tokyo");
+        assertThat(waiting.top()).as("not read yet").doesNotContain("tokyo");
 
         when(waits.active()).thenReturn(true);
         waiting.take();
-        assertThat(waiting.top("Kitchen")).as("after taking the house over").startsWith("tokyo");
+        assertThat(waiting.top()).as("after taking the house over").startsWith("tokyo");
+        assertThat(told).as("and its pages are told").hasPositiveValue();
         waiting.picked("Kitchen", "room", "nebula");
-        assertThat(use().top("Kitchen")).as("and now it writes").startsWith("tokyo", "nebula");
-    }
-
-    @Test
-    void onlyTheNamesAskedForAreAnswered() {
-        SceneUse use = use();
-        pick(use, "Attic", "nebula", 3);
-        pick(use, "Kitchen", "tokyo", 1);
-
-        assertThat(use.top(List.of(SceneUse.WHOLE, "Kitchen")).keySet()).containsExactly(SceneUse.WHOLE, "Kitchen");
+        assertThat(use().top()).as("and now it writes").startsWith("tokyo", "nebula");
     }
 }

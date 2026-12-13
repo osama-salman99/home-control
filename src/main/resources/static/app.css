@@ -1859,7 +1859,7 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
     #rooms .col.main > .card.feed { grid-column: 1 / -1; }
 }
 
-/* ── The round hold menu: held, a room's button opens a ring of its five most used scenes with power at the bottom. ── */
+/* ── The round hold menu: held, a room's button opens a ring of the house's five most used scenes with power at the bottom. ── */
 /* A button that can be held: the page does not scroll from it, and a long press neither selects text nor brings up the
    phone's own callout. All of it has to be in place before the finger lands. */
 html .holds { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }

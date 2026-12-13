@@ -1,11 +1,8 @@
 package work.osmosis.homecontrol.web;
 
 import eu.osmosis.auth.core.RequiresPrivilege;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -20,7 +17,6 @@ import org.springframework.web.bind.annotation.RestController;
 import work.osmosis.homecontrol.energy.Energy;
 import work.osmosis.homecontrol.lights.LightLog;
 import work.osmosis.homecontrol.lights.Lights;
-import work.osmosis.homecontrol.lights.Room;
 import work.osmosis.homecontrol.lights.SceneUse;
 import work.osmosis.homecontrol.lights.Scenes;
 import work.osmosis.homecontrol.notify.AirAlert;
@@ -93,25 +89,6 @@ public class ApiController {
     @GetMapping("/api/scenes")
     public List<Scenes.Scene> scenes() {
         return Scenes.ALL;
-    }
-
-    /**
-     * The five scenes each room, each bulb in no room and the whole home were given most from the page, most used
-     * first: what the round menu under a held room offers. It names only what the house itself shows the person
-     * asking, so nobody learns of a room here that they do not already see and switch.
-     */
-    @RequiresPrivilege({Access.LIGHTS, Access.VIEW})
-    @GetMapping("/api/scenes/used")
-    public Map<String, List<String>> scenesUsed() {
-        Lights.View house = lights.view();
-        List<String> names = new ArrayList<>(List.of(SceneUse.WHOLE));
-        Set<String> inRoom = new HashSet<>();
-        for (Room room : house.rooms()) {
-            names.add(room.name());
-            inRoom.addAll(room.lights());
-        }
-        house.lights().stream().map(l -> l.name()).filter(n -> !inRoom.contains(n)).forEach(names::add);
-        return used.top(names);
     }
 
     @GetMapping("/api/energy")
