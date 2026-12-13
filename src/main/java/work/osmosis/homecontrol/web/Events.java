@@ -40,8 +40,8 @@ import work.osmosis.homecontrol.speaker.SpeakerGateway;
  * and the lights rule that follows it, and which area of the floor plan each person the sensor sees is in, for
  * the card's small map of the home.
  *
- * <p>A guest, who may only see and switch the lights, gets a stream of the house and of whether the rooms follow
- * the sensor: nothing of the speaker, the sensor, the air or the rest of the rules, and each only when it has
+ * <p>A guest, who may only see and switch the lights, gets a stream of the house, of whether the rooms follow
+ * the sensor, and of the five favourite scenes its hold ring offers (a guest may set scenes): nothing of the speaker, the sensor, the air or the rest of the rules, and each only when it has
  * changed, so not even the moment of a change elsewhere reaches them. Every stream is asked about again every few seconds and ends once its person no
  * longer holds what it was opened with; the page then reconnects and is told no.
  */
