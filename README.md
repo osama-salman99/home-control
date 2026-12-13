@@ -3,7 +3,7 @@
 A web app for running a home's Zigbee lights from the phone, with a radar presence sensor that switches rooms on
 and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's home screen.
 
-What it does:
+## What it does
 
 - **Lights.** Every bulb and room your Zigbee2MQTT knows, with power, brightness, warmth, colour and scenes (seven
   whites, a night light and fifteen colour scenes spread over a room's bulbs). A press-and-hold ring offers each
@@ -29,7 +29,12 @@ What it does:
 - **Guests.** The owner may do everything; a guest with the `home-control:lights` privilege sees the lights and
   scenes only. Every other call needs `home-control:view` (to see) or `home-control:edit` (to change settings).
 
-There is no database: the app keeps its state in JSON files in `data/` next to the jar.
+## How it works
+
+A Spring Boot service (Java 25) with a plain web page and a service worker. It talks MQTT to the broker for the
+bulbs, the sensor and the optional bridges, streams changes to open pages as server-sent events, and checks every
+login with the sign-in service (osmosis-auth). There is no database: the app keeps its state in JSON files in
+`data/` next to the jar.
 
 ## What it needs
 
@@ -37,8 +42,7 @@ There is no database: the app keeps its state in JSON files in `data/` next to t
   `<base>/bridge/groups` and each bulb's state, and writes only `<base>/<bulb or room>/set` and `/get`. Give its
   MQTT login no more than that. Rooms are Zigbee2MQTT groups.
 - **The sign-in library** (auth-core, a git submodule) and a login
-  service that sets its signed cookie at `https://auth.<your domain>/`. The app refuses to start without the domain
-  and the owner's name.
+  service that sets its signed cookie at `https://auth.<your domain>/`. The app refuses to start without the domain.
 - **Optional, an ESPHome radar sensor** publishing over MQTT under one prefix (`sensor/` by default): an LD2450
   tracker's targets, and if present an LD2412 range radar's gates, an SCD40's CO2 and an LTR390's light level.
 - **Optional, a speaker bridge** that publishes `speaker/state` (`{"available", "name", "on", "battery", "error"}`)
@@ -49,6 +53,8 @@ There is no database: the app keeps its state in JSON files in `data/` next to t
 Cards for the sensor, speaker and machines appear only once they have reported.
 
 ## Running it
+
+You need Java 25. Clone with `git clone --recurse-submodules`, or in an existing checkout:
 
 ```bash
 git submodule update --init
@@ -70,6 +76,7 @@ the same way (upper case, dots and dashes as underscores).
 | Setting | Default | What it is |
 |---|---|---|
 | `BASE_DOMAIN` | *(required)* | The domain your apps live under; the sign-in cookie is shared across it. |
+| `OSMOSIS_AUTH_URL` | `https://auth.<BASE_DOMAIN>/` | Where the sign-in page is, when it lives elsewhere (for a local setup, say). |
 | `OSMOSIS_AUTH_LOOKUP_URL` | `http://127.0.0.1:8209/api/me` | Where the login service says who a sign-in cookie belongs to; the app asks it about every cookie and holds no key. |
 | `HOME_FILE` | `data/home.json` | The home file (below). Missing: no floor plan, the server's time zone, no location. |
 | `HOME_LAUNDRY_PRESETS_FILE` | `data/laundry-presets.json` | Your own laundry shortcuts (below). Missing: the machines' own programs only. |
@@ -77,6 +84,7 @@ the same way (upper case, dots and dashes as underscores).
 | `HOME_MQTT_URL` | *(empty)* | The broker, e.g. `tcp://10.0.0.2:1883`. Empty: nothing is sent anywhere. |
 | `HOME_MQTT_USERNAME` | *(empty)* | The app's MQTT login. |
 | `HOME_MQTT_PASSWORD` | *(empty)* | Its password. |
+| `HOME_MQTT_BASE_TOPIC` | `zigbee2mqtt` | Zigbee2MQTT's base topic (the `<base>` above). |
 | `HOME_SENSOR_TOPIC` | `sensor/` | The radar sensor's ESPHome topic prefix. |
 | `HOME_PRICE_PER_KWH` | `0.30` | What a kWh costs, for the energy card. |
 | `HOME_SHARED_WITH` | *(empty)* | One other site (its origin) that may read the sensor and the lights with the visitor's login, such as a floor-plan app. Empty: none. |
@@ -130,3 +138,7 @@ at a time: it alone talks to the broker, runs the timers and writes `data/`. A c
 the house waits (`HOME_STANDBY_OTHER`); `POST /actuator/handover` on the local health port then moves the house
 across. If the other copy stops answering, the waiting one takes the house after about 6 seconds. A single copy
 needs none of this.
+
+## Licence
+
+MIT, see LICENSE.
