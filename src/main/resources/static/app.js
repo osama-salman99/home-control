@@ -294,6 +294,15 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return full([r, g, b].map(function (v) { return Math.max(0, Math.min(255, v)); }));
   }
 
+  // The colour a light casts on a pale wall: its own hue made deep enough to show on the light theme, where a warm
+  // white bulb's true colour is nearly the page's own. White and near-white turn the amber of a lamp's glow.
+  function glowHex(hex) {
+    var c = rgb(hex).map(function (v) { return v / 255; });
+    var hi = Math.max(c[0], c[1], c[2]), lo = Math.min(c[0], c[1], c[2]), d = hi - lo;
+    var h = d < 0.12 ? 36 : hi === c[0] ? 60 * (((c[1] - c[2]) / d) % 6) : hi === c[1] ? 60 * ((c[2] - c[0]) / d + 2) : 60 * ((c[0] - c[1]) / d + 4);
+    return 'hsl(' + Math.round((h + 360) % 360) + ' 92% 55%)';
+  }
+
   function rgb(hex) {
     var v = parseInt(hex.slice(1), 16);
     return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
@@ -2508,6 +2517,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (b.themeKey !== theme) { b.themeKey = theme; b.style.setProperty('--theme', theme); }
       b.style.setProperty('--glow', lit ? (0.45 + 0.55 * s.brightness / 254).toFixed(2) : '0');
       b.style.setProperty('--c', lit ? c[0] : 'var(--soft)');
+      b.style.setProperty('--g', lit ? glowHex(c[0]) : 'transparent');
       b.classList.toggle('lit', lit);
       b.classList.toggle('cut', cut);
       b.classList.toggle('shut', !!t && (!up || cut));
@@ -4268,6 +4278,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     el.style.setProperty('--theme', cs.length > 1 ? pools(cs.slice(1).concat(cs[0]), 100) : 'none');
     el.style.setProperty('--glow', (0.3 + 0.7 * brightness / 254).toFixed(2));
     el.style.setProperty('--ink', inkOn(cs));
+    el.style.setProperty('--g', glowHex(cs[0]));
   }
 
   // What to draw with on top of these colours of light: dark on a pale light, pale on a deep one.

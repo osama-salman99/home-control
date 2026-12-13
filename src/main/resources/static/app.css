@@ -1606,6 +1606,17 @@ html.paged .plan-box { aspect-ratio: 6.15 / 9.855; }
     box-shadow: 0 6px 18px var(--shadow), 0 0 calc(10px + 16px * var(--glow, .6)) color-mix(in srgb, var(--c, var(--gold)) 55%, transparent), inset 0 1px 0 rgba(255, 255, 255, .5);
 }
 .picon.none { color: var(--soft); }
+/* On the light theme a warm white light is nearly the page's own colour, so on and off looked alike: a lit icon gets a
+   ring and a halo in the colour its light casts (--g, from glowHex) and its room a wash of it; an unlit one goes flat
+   and quiet, its mark faded. */
+@media (prefers-color-scheme: light) {
+    .picon:not(.lit):not(.shut), .pwash:not(.lit), .pall:not(.on):not(.shut) { background-color: color-mix(in srgb, var(--text) 4%, var(--night)); border-color: rgba(var(--lift), .2); color: color-mix(in srgb, var(--soft) 75%, var(--night)); }
+    .picon.lit, .pwash.lit, .pall.on {
+        border: 2px solid var(--g, var(--gold));
+        box-shadow: 0 4px 14px var(--shadow), 0 0 0 4px color-mix(in srgb, var(--g, var(--gold)) 22%, transparent), 0 0 calc(14px + 18px * var(--glow, .6)) color-mix(in srgb, var(--g, var(--gold)) 70%, transparent);
+    }
+    .proom.lit { background: color-mix(in srgb, var(--g) calc(8% + 10% * var(--glow, .6)), transparent); }
+}
 .picon.shut { color: color-mix(in srgb, var(--soft) 55%, transparent); border-color: rgba(var(--lift), .08); pointer-events: none; }
 .picon.lost::after { content: ''; position: absolute; right: 1px; top: 1px; width: 11px; height: 11px; border-radius: 50%; background: var(--ember); box-shadow: 0 0 0 2.5px var(--night); }
 .picon:active, .pwash:active, .pall:active { transform: scale(.93); transition-duration: 80ms; }
