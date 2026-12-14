@@ -112,7 +112,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // computer) both stand side by side, the plan on the left, with the whole home's history under the things,
   // so every size of screen gets the same page. A guest keeps the list of room cards. Laid out by
   // width, never by which way the screen is held; the page is rebuilt when the width crosses.
-  var NARROW = matchMedia('(max-width: 719.98px)');
+  // A phone held sideways (app.css, "A phone on its side") shows both at once too, however narrow it is.
+  var NARROW = matchMedia('(max-width: 559.98px), (max-width: 719.98px) and (min-height: 480.02px), (max-width: 719.98px) and (orientation: portrait)');
   // The plan is drawn from the floor plan's file; without it (it could not be fetched) the phone falls back to the list.
   var flatFailed = false;
   var pagerEl = null;
@@ -3806,7 +3807,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // On a screen wide and tall enough (a tablet either way up, a computer) a panel is a card floating in the middle, at its
   // own height, closed by its button, the backdrop or Escape; the low height and the drag are for a phone held in one hand.
   var FLOATING = matchMedia('(min-width: 720px) and (min-height: 600px)');
-  function floating() { return FLOATING.matches; }
+  // On a phone held sideways it stands against the right edge, as tall as the screen: no low height and no drag there either.
+  var SIDEWAYS = matchMedia('(orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 480px)');
+  function floating() { return FLOATING.matches || SIDEWAYS.matches; }
   // Turned while a panel is open: it takes the shape for the new screen, at its whole height.
   var onFloating = function () {
     if (!sheet) { return; }
@@ -3821,7 +3824,15 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     void panel.offsetHeight;
     panel.classList.remove('dragging');
   };
-  if (FLOATING.addEventListener) { FLOATING.addEventListener('change', onFloating); } else if (FLOATING.addListener) { FLOATING.addListener(onFloating); }
+  [FLOATING, SIDEWAYS].forEach(function (q) {
+    if (q.addEventListener) { q.addEventListener('change', onFloating); } else if (q.addListener) { q.addListener(onFloating); }
+  });
+  // How tall the bar is, for the sideways phone, whose plan stands beside it: a warning or a question makes it taller.
+  if (window.ResizeObserver) {
+    new ResizeObserver(function () {
+      document.documentElement.style.setProperty('--bar-h', document.querySelector('.bar').offsetHeight + 'px');
+    }).observe(document.querySelector('.bar'));
+  }
 
   function sheetSizes(panel) {
     var was = panel.style.height;

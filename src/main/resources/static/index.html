@@ -134,7 +134,7 @@ document.write('<script src="' + osmosisRoot + '/osmosis-start.js?2"><\/script>'
   <script>
   (function () {
     try {
-      if (sessionStorage.getItem('page-screen') !== '1' || !document.documentElement.classList.contains('paged') || !matchMedia('(max-width: 719.98px)').matches) { return; }
+      if (sessionStorage.getItem('page-screen') !== '1' || !document.documentElement.classList.contains('paged') || !matchMedia('(max-width: 559.98px), (max-width: 719.98px) and (min-height: 480.02px), (max-width: 719.98px) and (orientation: portrait)').matches) { return; }
       var p = document.querySelector('#rooms > .pager');
       p.scrollLeft = p.clientWidth;
       document.getElementById('dots').style.setProperty('--p', '1');
