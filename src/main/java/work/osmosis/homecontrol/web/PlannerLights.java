@@ -3,12 +3,13 @@ package work.osmosis.homecontrol.web;
 import eu.osmosis.auth.core.RequiresPrivilege;
 import java.io.IOException;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
@@ -30,7 +31,8 @@ import work.osmosis.homecontrol.lights.Room;
  * may read. Like the sensor, only with the login cookie: someone who isn't signed in meets the login wall.
  *
  * <p>The stream sends the bulbs when the planner connects, then again shortly after any change, gathered for a
- * moment the way {@code /api/events} gathers them.
+ * moment the way {@code /api/events} gathers them. Like that stream it is asked about again every few seconds and
+ * ends once its sign-in is signed out.
  */
 @RestController
 @RequiresPrivilege(Access.VIEW)
@@ -50,7 +52,15 @@ public class PlannerLights {
     }
 
     private final LightGateway gateway;
-    private final Set<SseEmitter> streams = ConcurrentHashMap.newKeySet();
+    /** Each open stream, and who opened it, to be asked about again while it stays open. */
+    private final Map<SseEmitter, Access.Holder> streams = new ConcurrentHashMap<>();
+    private final Access access;
+    /** Its own thread, so asking the login service about someone never holds up what the stream sends. */
+    private final ScheduledExecutorService rechecker = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "planner-lights-recheck");
+        t.setDaemon(true);
+        return t;
+    });
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "planner-lights");
         t.setDaemon(true);
@@ -58,10 +68,12 @@ public class PlannerLights {
     });
     private ScheduledFuture<?> pending;
 
-    public PlannerLights(LightGateway gateway) {
+    public PlannerLights(LightGateway gateway, Access access, @Value("${home.events.recheck-seconds:5}") long recheckSeconds) {
         this.gateway = gateway;
+        this.access = access;
         gateway.listen(this::changed);
         timer.scheduleAtFixedRate(this::heartbeat, HEARTBEAT_SECONDS, HEARTBEAT_SECONDS, TimeUnit.SECONDS);
+        rechecker.scheduleWithFixedDelay(this::recheck, recheckSeconds, recheckSeconds, TimeUnit.SECONDS);
     }
 
     @CrossOrigin(origins = "${home.sensor.shared-with}", allowCredentials = "true")
@@ -80,7 +92,7 @@ public class PlannerLights {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Too many open views");
         }
         SseEmitter emitter = new SseEmitter(0L);
-        streams.add(emitter);
+        streams.put(emitter, access.holder());
         emitter.onCompletion(() -> streams.remove(emitter));
         emitter.onTimeout(() -> streams.remove(emitter));
         emitter.onError(e -> streams.remove(emitter));
@@ -97,7 +109,8 @@ public class PlannerLights {
     @EventListener(ContextClosedEvent.class)
     void stop() {
         timer.shutdownNow();
-        streams.forEach(SseEmitter::complete);
+        rechecker.shutdownNow();
+        streams.keySet().forEach(SseEmitter::complete);
     }
 
     /** The room a bulb belongs to, or null for a bulb in no room. */
@@ -116,13 +129,32 @@ public class PlannerLights {
             return;
         }
         Feed feed = lights();
-        for (SseEmitter e : streams) {
+        for (SseEmitter e : streams.keySet()) {
             send(e, SseEmitter.event().name("lights").data(feed, MediaType.APPLICATION_JSON));
         }
     }
 
+    /**
+     * Ends every stream whose person is signed out or may no longer see the house. A question that fails counts
+     * as no; the page simply reconnects and is asked afresh.
+     */
+    void recheck() {
+        streams.forEach((emitter, holder) -> {
+            boolean still;
+            try {
+                still = holder.stillHas(Access.VIEW);
+            } catch (RuntimeException e) {
+                still = false;
+            }
+            if (!still) {
+                streams.remove(emitter);
+                emitter.complete();
+            }
+        });
+    }
+
     private void heartbeat() {
-        for (SseEmitter e : streams) {
+        for (SseEmitter e : streams.keySet()) {
             send(e, SseEmitter.event().comment("still here"));
         }
     }

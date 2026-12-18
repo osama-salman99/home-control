@@ -30,6 +30,8 @@ public final class FakeLogin implements AutoCloseable {
 
     private final HttpServer server;
     private final Map<String, Set<String>> held = new ConcurrentHashMap<>();
+    /** Cookies signed out since they were given: refused from then on, whoever they belong to. */
+    private final Set<String> signedOut = ConcurrentHashMap.newKeySet();
 
     FakeLogin() {
         try {
@@ -61,6 +63,11 @@ public final class FakeLogin implements AutoCloseable {
         held.remove(user);
     }
 
+    /** The login service no longer accepts this one cookie (signed out, or cut off with the other devices). */
+    void signOut(Cookie cookie) {
+        signedOut.add(cookie.getValue());
+    }
+
     /** The owner's own cookie, which the login service answers as the owner. */
     public static Cookie owner() {
         return new Cookie(SsoCookie.NAME, SsoCookie.mint(KEY, OWNER, Instant.now().getEpochSecond() + 3600));
@@ -73,7 +80,7 @@ public final class FakeLogin implements AutoCloseable {
 
     private void answer(HttpExchange ex) throws IOException {
         String value = valueIn(ex.getRequestHeaders().getFirst("Cookie"));
-        String user = signedRight(value);
+        String user = value != null && signedOut.contains(value) ? null : signedRight(value);
         String body;
         int status = 200;
         if (OWNER.equals(user)) {
