@@ -19,6 +19,9 @@ repositories {
     mavenCentral()
 }
 
+// Jackson's newest patch release (December 2026 security fixes). Spring Boot 4.2.1 still brings 3.1.9.
+ext['jackson-bom.version'] = '3.1.10'
+
 dependencies {
     // The single-sign-on wall: default-DENY, so every page is behind the sign-in.
     implementation project(':auth-core')
