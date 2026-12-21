@@ -267,6 +267,8 @@ class MqttGatewayTest {
 
     /** Two more Innr bulbs beside the kitchen's and the living room's, all four dark. */
     private static void fourDark(MqttGateway gw) throws Exception {
+        // Three turns, so four bulbs are enough to see one wait for its turn.
+        gw.ahead = 3;
         StringBuilder more = new StringBuilder();
         for (int i = 1; i <= 2; i++) {
             more.append(",{\"ieee_address\":\"0x0000000000a0000").append(7 + i)

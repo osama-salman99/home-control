@@ -152,9 +152,11 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
      * How many orders may have first steps on their way at once; the rest wait their turn. A whole home's first
      * steps sent together (two per bulb) kept every switch-on behind all of them: nothing lit for almost two
      * seconds. A few at a time, the first bulbs light at once and the others follow; two at a time made the kitchen's
-     * five bulbs, each needing three messages on a slow part of the mesh, light one after another.
+     * five bulbs, each needing three messages on a slow part of the mesh, light one after another. Timed in the
+     * house (a colour scene from dark, nine bulbs, three tries each), the last bulb lit after about 1.12 s at two,
+     * 0.90 s at three, 0.89 s at four, 0.82 s at six and 0.90 s with no limit: six was the fastest.
      */
-    static final int AHEAD = 3;
+    static final int AHEAD = 6;
     /** {@link #AHEAD}, unless a measurement tries another (see {@link TurnMeasure}). */
     volatile int ahead = AHEAD;
 
