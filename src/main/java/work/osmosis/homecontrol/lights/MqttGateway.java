@@ -155,6 +155,8 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
      * five bulbs, each needing three messages on a slow part of the mesh, light one after another.
      */
     static final int AHEAD = 3;
+    /** {@link #AHEAD}, unless a measurement tries another (see {@link TurnMeasure}). */
+    volatile int ahead = AHEAD;
 
     /** An order held back until Zigbee2MQTT has sent its first steps: how many it still has to send, per name. */
     private static final class Waiting {
@@ -538,7 +540,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         }
         Waiting next = new Waiting();
         next.change = change;
-        if (w == null && inFlight() >= AHEAD) {
+        if (w == null && inFlight() >= ahead) {
             if (model.firstSteps(name, change, switchingNow()).isEmpty()) {
                 publishNow(name, change);
             } else {
@@ -634,7 +636,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
 
     /** Lets the next orders waiting their turn send their first steps, while fewer than {@link #AHEAD} are. */
     private void beginNext() {
-        while (inFlight() < AHEAD) {
+        while (inFlight() < ahead) {
             String name = null;
             for (Map.Entry<String, Waiting> e : waiting.entrySet()) {
                 if (e.getValue().queued) {
