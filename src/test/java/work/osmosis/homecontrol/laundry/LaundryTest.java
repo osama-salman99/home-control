@@ -600,6 +600,81 @@ class LaundryTest {
         assertThat(l.machines().get(0).again().code()).isEqualTo("1B");
     }
 
+    private static String spun(String state, String course, String spin) {
+        return "{\"available\":true,\"state\":\"" + state + "\",\"remoteStart\":true,\"course\":\"Table_02_Course_" + course
+                + "\",\"settings\":{\"spinLevel\":\"" + spin + "\",\"supportedSpinLevel\":[\"RinseHold\",\"NoSpin\","
+                + "\"400\",\"800\",\"1000\",\"1200\",\"1400\"]}}";
+    }
+
+    private static final String SPIN_400 =
+            "washer {\"action\":\"set\",\"path\":\"washer/vs/0\",\"body\":{\"x.com.samsung.da.spinLevel\":\"400\"}}";
+
+    @Test
+    void theRinseAndSpinAfterAGentleWashNeverSpinsFasterThanTheWash(@TempDir Path dir) {
+        Path file = dir.resolve("laundry.json");
+        Instant[] now = {Instant.parse("2026-12-21T14:00:00Z")};
+        Fake f = new Fake();
+        Laundry l = new Laundry(f, mock(WebPush.class), mock(Ntfy.class), file, () -> now[0]);
+        l.start();
+
+        // Shoes on Wool at 400: the Rinse+Spin comes up with the machine's own 1400, and is turned down before its start.
+        f.say("washer", spun("running", "7F", "400"));
+        f.say("washer", spun("finished", "7F", "400"));
+        assertThat(f.sent).hasSize(1).allMatch(s -> s.contains("Course_08"));
+        f.say("washer", spun("ready", "08", "1400"));
+        assertThat(f.sent).hasSize(2).last().isEqualTo(SPIN_400);
+        // Until the washer shows the gentler spin, nothing more: no start at 1400, and the spin isn't sent twice.
+        f.say("washer", spun("ready", "08", "1400"));
+        assertThat(f.sent).hasSize(2);
+        // A copy of the app that takes over in the middle carries on with the same spin.
+        Fake f2 = new Fake();
+        Laundry l2 = new Laundry(f2, mock(WebPush.class), mock(Ntfy.class), file, () -> now[0]);
+        l2.start();
+        f2.say("washer", spun("ready", "08", "1400"));
+        assertThat(f2.sent).isEmpty();
+        f2.say("washer", spun("ready", "08", "400"));
+        assertThat(f2.sent).containsExactly("washer {\"action\":\"start\"}");
+        f2.say("washer", spun("running", "08", "400"));
+        f2.say("washer", spun("finished", "08", "400"));
+
+        // A wash that didn't spin at all: the gentlest spin there is, never holding the water.
+        f2.sent.clear();
+        f2.say("washer", spun("running", "1B", "NoSpin"));
+        f2.say("washer", spun("finished", "1B", "NoSpin"));
+        f2.say("washer", spun("ready", "08", "1400"));
+        assertThat(f2.sent).hasSize(2).last().isEqualTo(SPIN_400);
+        f2.say("washer", spun("ready", "08", "400"));
+        assertThat(f2.sent).hasSize(3).last().isEqualTo("washer {\"action\":\"start\"}");
+        f2.say("washer", spun("running", "08", "400"));
+        f2.say("washer", spun("finished", "08", "400"));
+
+        // A wash at full speed, or one already gentler than the Rinse+Spin: started as it is.
+        f2.sent.clear();
+        f2.say("washer", spun("running", "1B", "1400"));
+        f2.say("washer", spun("finished", "1B", "1400"));
+        f2.say("washer", spun("ready", "08", "1400"));
+        assertThat(f2.sent).hasSize(2).last().isEqualTo("washer {\"action\":\"start\"}");
+        f2.say("washer", spun("running", "08", "1400"));
+        f2.say("washer", spun("finished", "08", "1400"));
+        f2.sent.clear();
+        f2.say("washer", spun("running", "1B", "1200"));
+        f2.say("washer", spun("finished", "1B", "1200"));
+        f2.say("washer", spun("ready", "08", "800"));
+        assertThat(f2.sent).hasSize(2).last().isEqualTo("washer {\"action\":\"start\"}");
+        f2.say("washer", spun("running", "08", "800"));
+        f2.say("washer", spun("finished", "08", "800"));
+
+        // A washer that never shows the gentler spin is never started: after a minute and a half it is left alone.
+        f2.sent.clear();
+        f2.say("washer", spun("running", "7F", "400"));
+        f2.say("washer", spun("finished", "7F", "400"));
+        f2.say("washer", spun("ready", "08", "1400"));
+        now[0] = now[0].plusSeconds(91);
+        l2.tick();
+        f2.say("washer", spun("ready", "08", "1400"));
+        assertThat(f2.sent).hasSize(2).noneMatch(s -> s.contains("start"));
+    }
+
     @Test
     void noRinseAndSpinWithoutSmartControlOrWithTheRuleOff() {
         Fake f = new Fake();

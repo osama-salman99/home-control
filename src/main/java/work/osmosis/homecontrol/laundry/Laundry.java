@@ -126,9 +126,14 @@ public class Laundry implements Handover {
 
     /**
      * The Rinse+Spin being put on after a wash: the step it is at and since when. "wait" while the washer still
-     * calls itself running, then "program" and "start" once each has been sent.
+     * calls itself running, then "program", "spin" and "start" once each has been sent. {@code spin} is the fastest
+     * spin it may have, the wash's own (null when the wash's spin wasn't seen): a gentle wash stays gentle.
      */
-    record Follow(String step, long since) {
+    record Follow(String step, long since, String spin) {
+
+        Follow at(String step, long since) {
+            return new Follow(step, since, spin);
+        }
     }
 
     static final Set<String> ACTIONS = Set.of("start", "pause", "stop", "program", "preset", "again", "set", "power", "cleaned", "rinseAfter");
@@ -137,6 +142,8 @@ public class Laundry implements Handover {
     static final double PER_SECOND = 1;
     static final String RINSE_SPIN = "08";
     static final String DRUM_CLEAN = "74";
+    /** The gentlest spin that is a spin: what follows a wash that held its water or didn't spin at all. */
+    static final String GENTLEST_SPIN = "400";
     /** How long the washer gets to take the Rinse+Spin and start it before the phone hears the wash is done. */
     static final long FOLLOW_MS = 90_000;
     /**
@@ -416,14 +423,15 @@ public class Laundry implements Handover {
         if (!rinseAfter) {
             return;
         }
+        String spin = spinOf(k, course);
         if (!m.remoteStart()) {
             log.info("No Rinse+Spin after this wash: Smart Control was off");
         } else if (m.busy()) {
             // It still calls itself running: the program goes on once it lets go, never before.
-            follow = new Follow("wait", now);
+            follow = new Follow("wait", now, spin);
         } else if (send(WASHER, program(RINSE_SPIN))) {
             log.info("Putting Rinse+Spin on the washer after its wash");
-            follow = new Follow("program", now);
+            follow = new Follow("program", now, spin);
         } else {
             log.warn("No Rinse+Spin after this wash: the program could not be sent");
         }
@@ -447,7 +455,7 @@ public class Laundry implements Handover {
                 // Its wash is over (100%, no stage): a stop only lets go of the ended cycle.
                 if (send(WASHER, Map.of("action", "stop"))) {
                     log.info("The washer held the end of its wash; told it to let go");
-                    follow = new Follow("release", now);
+                    follow = f.at("release", now);
                 } else {
                     giveUp("the washer stayed at the end of its wash");
                 }
@@ -474,15 +482,32 @@ public class Laundry implements Handover {
             if (f.step().equals("wait") || f.step().equals("release")) {
                 if (send(WASHER, program(RINSE_SPIN))) {
                     log.info("Putting Rinse+Spin on the washer after its wash");
-                    follow = new Follow("program", now);
+                    follow = f.at("program", now);
                 } else {
                     giveUp("the program could not be sent");
                 }
                 return true;
             }
-            if (f.step().equals("program") && RINSE_SPIN.equals(m.course())) {
+            if ((f.step().equals("program") || f.step().equals("spin")) && RINSE_SPIN.equals(m.course())) {
+                // Rinse+Spin comes with the machine's own spin, its fastest: after a gentle wash (shoes, wool) it is
+                // first turned down to the wash's, and started only once the washer shows it.
+                Machine.Setting s = m.setting("spin");
+                if (f.step().equals("spin") && (s == null || faster(s.value(), f.spin()))) {
+                    return false;
+                }
+                if (f.spin() != null && s != null && faster(s.value(), f.spin())) {
+                    if (!s.choices().contains(f.spin())) {
+                        giveUp("the washer has no spin as gentle as the wash's");
+                    } else if (send(WASHER, write("washer/vs/0", Map.of(PREFIX + SETTING_NAMES.get("spin"), f.spin())))) {
+                        log.info("Turning the Rinse+Spin down to the wash's spin, {}", f.spin());
+                        follow = f.at("spin", f.since());
+                    } else {
+                        giveUp("the spin could not be sent");
+                    }
+                    return true;
+                }
                 if (send(WASHER, Map.of("action", "start"))) {
-                    follow = new Follow("start", f.since());
+                    follow = f.at("start", f.since());
                 } else {
                     giveUp("the start could not be sent");
                 }
@@ -494,6 +519,32 @@ public class Laundry implements Handover {
             return true;
         }
         return false;
+    }
+
+    /**
+     * The spin the wash that just ended ran on, as it was kept while it ran; null when it wasn't seen. A wash that
+     * held its water or didn't spin at all is followed by the gentlest spin there is: the rinse still drains, and
+     * holding the water at the end of the rinse would leave the drum full.
+     */
+    private static String spinOf(Kept k, String course) {
+        String spin = course != null && course.equals(k.lastCourse) ? k.lastUses.get("spin") : null;
+        if (spin == null) {
+            return null;
+        }
+        return rpm(spin) > 0 ? spin : GENTLEST_SPIN;
+    }
+
+    /** Whether one spin is faster than another; holding the water and no spin count as none. */
+    static boolean faster(String spin, String than) {
+        return rpm(spin) > rpm(than);
+    }
+
+    private static int rpm(String spin) {
+        try {
+            return Integer.parseInt(spin);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     private void giveUp(String why) {
@@ -911,7 +962,9 @@ public class Laundry implements Handover {
                     rinseAfter = t.path("rinseAfter").asBoolean(true);
                     Long since = whole(t.path("follow"), "since");
                     if (since != null && t.path("follow").path("step").isString()) {
-                        follow = new Follow(t.path("follow").path("step").asString(), since);
+                        JsonNode spin = t.path("follow").path("spin");
+                        follow = new Follow(t.path("follow").path("step").asString(), since,
+                                spin.isString() ? spin.asString() : null);
                     }
                     continue;
                 }
@@ -981,7 +1034,13 @@ public class Laundry implements Handover {
             Map<String, Object> rules = new LinkedHashMap<>();
             rules.put("rinseAfter", rinseAfter);
             if (follow != null) {
-                rules.put("follow", Map.of("step", follow.step(), "since", follow.since()));
+                Map<String, Object> f = new LinkedHashMap<>();
+                f.put("step", follow.step());
+                f.put("since", follow.since());
+                if (follow.spin() != null) {
+                    f.put("spin", follow.spin());
+                }
+                rules.put("follow", f);
             }
             out.put("rules", rules);
             Files.writeString(tmp, json.writeValueAsString(out), StandardCharsets.UTF_8);
