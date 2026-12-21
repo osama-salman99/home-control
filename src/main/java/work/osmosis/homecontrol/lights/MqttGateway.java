@@ -165,6 +165,35 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
 
     record Order(Change change, long at) {
     }
+
+    /** Where each order's timings go (see {@link LightTimings}); none in tests unless given. */
+    private volatile LightTimings timings;
+    /** Orders not yet heard at the lights, by the name they went to, with how long each step took. */
+    private final Map<String, Timing> timing = new HashMap<>();
+    /** How long an order sent is waited for at the lights before its line is kept without it. */
+    static final long HEARD_WITHIN_MS = 10_000;
+
+    /** One order's way to the lights, as times since it reached the app ({@code -1}: not yet). */
+    private static final class Timing {
+        final String name;
+        final Change change;
+        final long at;
+        long began = -1, firstDone = -1, sent = -1;
+        int first, parts;
+        boolean queued, fallback;
+        ScheduledFuture<?> timeout;
+
+        Timing(String name, Change change, long at) {
+            this.name = name;
+            this.change = change;
+            this.at = at;
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTimings(LightTimings timings) {
+        this.timings = timings;
+    }
     private final LivingSensor sensor = new LivingSensor();
     private final List<Runnable> sensorListeners = new CopyOnWriteArrayList<>();
     private final Map<String, Machine> laundry = new ConcurrentHashMap<>();
@@ -400,6 +429,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         Zigbee2Mqtt.Heard heard = model.accept(sub, message.getPayload());
         if (!sub.contains("/") && message.getPayload().length > 0) {
             // A bulb's or a room's state: Zigbee2MQTT says it once it has sent all of a message to it.
+            heardAt(sub);
             firstStepSent(sub);
             if (heard == Zigbee2Mqtt.Heard.CHANGED) {
                 tellIfOff(sub);
@@ -433,6 +463,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     public void send(String name, Change change) {
         long now = System.currentTimeMillis();
         synchronized (orders) {
+            timed(name, change, now);
             List<String> members = model.members(name);
             for (String b : members.isEmpty() ? List.of(name) : members) {
                 last.merge(b, new Order(change, now), (o, n) -> now - o.at() <= MISSED_MS
@@ -441,6 +472,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             }
             if (failing.containsKey(name)) {
                 held.merge(name, change, MqttGateway::then);
+                done(name, "held", now);
                 return;
             }
             publishAll(name, change);
@@ -496,6 +528,10 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             } else {
                 next.queued = true;
                 waiting.put(name, next);
+                Timing t = timing.get(name);
+                if (t != null) {
+                    t.queued = true;
+                }
             }
             return;
         }
@@ -511,6 +547,10 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             return;
         }
         next.deadline = prior != null ? prior.deadline : now + FIRST_STEPS_MS;
+        Timing timed = timing.get(name);
+        if (timed != null && timed.began < 0) {
+            timed.began = now;
+        }
         next.shadeAhead = first.size() == 1 && first.containsKey(name)
                 && (next.change.warmth() != null || next.change.colour() != null);
         first.forEach((t, messages) -> {
@@ -521,6 +561,9 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 if (!before.contains(m)) {
                     publish(base + "/" + t + "/set", m);
                     left++;
+                    if (timed != null) {
+                        timed.first++;
+                    }
                 }
             }
             next.sent.put(t, messages);
@@ -619,8 +662,14 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         if (w.fallback != null) {
             w.fallback.cancel(false);
         }
+        Timing t = timing.get(name);
+        if (t != null && !w.queued && t.firstDone < 0) {
+            t.firstDone = System.currentTimeMillis();
+            t.fallback = !heard;
+        }
         if (failing.containsKey(name)) {
             held.merge(name, w.change, (h, c) -> then(c, h));
+            done(name, "held", System.currentTimeMillis());
         } else {
             try {
                 publishNow(name, heard && w.shadeAhead ? withoutShade(w.change) : w.change);
@@ -632,8 +681,21 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     }
 
     private void publishNow(String name, Change change) {
-        for (String p : model.payloads(name, change)) {
+        List<String> payloads = model.payloads(name, change);
+        for (String p : payloads) {
             publish(base + "/" + name + "/set", p);
+        }
+        Timing timed = timing.get(name);
+        if (timed != null && timed.sent < 0) {
+            timed.sent = System.currentTimeMillis();
+            timed.parts = payloads.size();
+            timed.timeout = schedule(() -> {
+                synchronized (orders) {
+                    if (timing.get(name) == timed) {
+                        done(name, "unheard", System.currentTimeMillis());
+                    }
+                }
+            }, HEARD_WITHIN_MS);
         }
         List<String> members = model.members(name);
         long now = System.currentTimeMillis();
@@ -644,6 +706,75 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 switching.remove(b);
             }
         }
+    }
+
+    /** Starts the timings of an order to {@code name}; one still unsent there is kept as joined into it. */
+    private void timed(String name, Change change, long now) {
+        if (timings == null || !standby.active()) {
+            return;
+        }
+        Timing old = timing.get(name);
+        if (old != null) {
+            done(name, old.sent < 0 ? "joined" : "overtaken", now);
+        }
+        timing.put(name, new Timing(name, change, now));
+    }
+
+    /** Zigbee2MQTT said how {@code name} is: an order sent to it before has reached the lights. */
+    private void heardAt(String name) {
+        synchronized (orders) {
+            Timing t = timing.get(name);
+            long now = System.currentTimeMillis();
+            if (t != null && t.sent >= 0 && now > t.sent) {
+                done(name, "heard", now);
+            }
+        }
+    }
+
+    /** Keeps the line of the order to {@code name}, ended by {@code outcome} at {@code now}. */
+    private void done(String name, String outcome, long now) {
+        Timing t = timing.remove(name);
+        LightTimings out = timings;
+        if (t == null || out == null) {
+            return;
+        }
+        if (t.timeout != null) {
+            t.timeout.cancel(false);
+        }
+        Map<String, Object> line = new LinkedHashMap<>();
+        line.put("at", t.at);
+        line.put("target", name);
+        line.put("bulbs", model.members(name).isEmpty() ? 1 : model.members(name).size());
+        if (t.change.on() != null) {
+            line.put("on", t.change.on());
+        }
+        if (t.change.brightness() != null) {
+            line.put("brightness", t.change.brightness());
+        }
+        if (t.change.colour() != null || t.change.warmth() != null) {
+            line.put("shade", t.change.colour() != null ? "colour" : "warmth");
+        }
+        if (t.first > 0) {
+            line.put("firstSteps", t.first);
+        }
+        if (t.queued && t.began >= 0) {
+            line.put("queuedMs", t.began - t.at);
+        }
+        if (t.began >= 0 && t.firstDone >= 0) {
+            line.put("firstStepsMs", t.firstDone - t.began);
+            if (t.fallback) {
+                line.put("firstStepsUnheard", true);
+            }
+        }
+        if (t.sent >= 0) {
+            line.put("sentMs", t.sent - t.at);
+            line.put("parts", t.parts);
+        }
+        if ("heard".equals(outcome)) {
+            line.put("heardMs", now - t.at);
+        }
+        line.put("outcome", outcome);
+        out.record(line);
     }
 
     private boolean overlap(String a, String b) {
@@ -781,6 +912,12 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             });
             waiting.clear();
             switching.clear();
+            timing.values().forEach(t -> {
+                if (t.timeout != null) {
+                    t.timeout.cancel(false);
+                }
+            });
+            timing.clear();
         }
         toldIfOff.clear();
     }

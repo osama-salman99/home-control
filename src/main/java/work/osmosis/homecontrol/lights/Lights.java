@@ -165,6 +165,14 @@ public class Lights {
         this.shared = new Bucket(burst, perSecond);
     }
 
+    /** Where resends are noted beside each order's timings; none in tests unless given. */
+    private volatile LightTimings timings;
+
+    @Autowired(required = false)
+    void setTimings(LightTimings timings) {
+        this.timings = timings;
+    }
+
     /** With no history kept. */
     public Lights(LightGateway gateway, int burst, double perSecond) {
         this(gateway, null, burst, perSecond);
@@ -241,6 +249,13 @@ public class Lights {
                 history.again(again);
             }
             log.info("Sent {} again: still showing an older order", again);
+            LightTimings t = timings;
+            if (t != null) {
+                Map<String, Object> line = new LinkedHashMap<>();
+                line.put("at", System.currentTimeMillis());
+                line.put("again", List.copyOf(again));
+                t.record(line);
+            }
         }
         return again;
     }

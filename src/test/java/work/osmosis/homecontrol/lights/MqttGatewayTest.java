@@ -302,6 +302,32 @@ class MqttGatewayTest {
         }
     }
 
+    /** Each order's way to the lights is kept as a line to study later, by a thread of its own. */
+    @Test
+    void eachOrdersTimingsAreKept(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        java.nio.file.Path file = dir.resolve("timings.jsonl");
+        LightTimings timings = new LightTimings(file);
+        gw.setTimings(timings);
+        try {
+            hear(gw, "Kitchen 1", DARK);
+            gw.send("Kitchen", new Change(true, 200, null, "#ff0000", 0.5));
+            hear(gw, "Kitchen", "{\"state\":\"OFF\",\"brightness\":2}");
+            hear(gw, "Kitchen", "{\"color\":{\"x\":0.6987,\"y\":0.2995}}");
+            assertThat(sent).last().asString().contains("\"state\":\"ON\"");
+            Thread.sleep(5);
+            hear(gw, "Kitchen", "{\"state\":\"ON\",\"brightness\":200}");
+            timings.stop();
+            String line = java.nio.file.Files.readString(file);
+            assertThat(line).startsWith("{\"at\":").contains("\"target\":\"Kitchen\"", "\"shade\":\"colour\"",
+                    "\"firstSteps\":2", "\"firstStepsMs\":", "\"sentMs\":", "\"parts\":1", "\"heardMs\":",
+                    "\"outcome\":\"heard\"").doesNotContain("firstStepsUnheard").hasLineCount(1);
+        } finally {
+            gw.stop();
+        }
+    }
+
     /** A bulb just switched on may still say off: a theme picked right after must not jump it while it fades up. */
     @Test
     void aBulbJustSwitchedOnGetsNoFirstSteps() throws Exception {

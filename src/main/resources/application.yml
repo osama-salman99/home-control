@@ -70,6 +70,10 @@ home:
     # Every change to the lights with what made it (the page, the sensor rule, the daylight rule, or the light
     # itself), one line each, kept next to the jar for 400 days. Empty to keep none.
     history-file: data/lights-history.jsonl
+    # How long each order to the lights took (first steps, sent, heard back from the hub) and every resend, one line
+    # each, kept next to the jar for studying response times; written by a thread of its own so no order waits on it.
+    # Renamed to .old past 20 MB. Empty to keep none.
+    timings-file: data/lights-timings.jsonl
   scenes:
     # Which scenes are given most from the page, each pick with its room and time, kept next to the jar: the round
     # menu under every held room offers the house's five most used of the last 90 days. Empty to keep them in memory only.
