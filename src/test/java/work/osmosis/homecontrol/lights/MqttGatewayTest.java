@@ -209,7 +209,9 @@ class MqttGatewayTest {
             hear(gw, "Kitchen", "{\"state\":\"OFF\",\"brightness\":2}");
             assertThat(sent).hasSize(2);
             hear(gw, "Kitchen", "{\"color\":{\"x\":0.6987,\"y\":0.2995}}");
-            assertThat(sent).hasSize(3).last().asString().startsWith("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":200");
+            // The colour is there already: the switch-on is one part, so it reaches the bulbs sooner.
+            assertThat(sent).hasSize(3).last().asString()
+                    .isEqualTo("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":200,\"transition\":0.5}");
         } finally {
             gw.stop();
         }
@@ -226,7 +228,8 @@ class MqttGatewayTest {
             gw.send("Kitchen 1", new Change(true, 200, 300, null, 0.5));
             assertThat(sent).hasSize(2);
             Thread.sleep(MqttGateway.FIRST_STEPS_MS + 300);
-            assertThat(sent).hasSize(3).last().asString().contains("\"state\":\"ON\"");
+            // Not heard sent, so the warmth goes along with it.
+            assertThat(sent).hasSize(3).last().asString().contains("\"state\":\"ON\"").contains("color_temp");
         } finally {
             gw.stop();
         }
@@ -247,7 +250,7 @@ class MqttGatewayTest {
             hear(gw, "Kitchen", "{\"brightness\":2}");
             hear(gw, "Kitchen", "{\"color\":{\"x\":0.6987,\"y\":0.2995}}");
             assertThat(sent).hasSize(3).last().asString()
-                    .isEqualTo("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":120,\"color\":{\"x\":0.6987,\"y\":0.2995},\"transition\":0.5}");
+                    .isEqualTo("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":120,\"transition\":0.5}");
 
             hear(gw, "Kitchen 1", DARK);
             Thread.sleep(MqttGateway.SWITCHING_MS + 100);
@@ -257,6 +260,43 @@ class MqttGatewayTest {
             assertThat(sent).hasSize(3).last().asString().contains("\"state\":\"OFF\"");
             Thread.sleep(MqttGateway.FIRST_STEPS_MS + 300);
             assertThat(sent).hasSize(3);
+        } finally {
+            gw.stop();
+        }
+    }
+
+    /**
+     * Zigbee2MQTT sends one message after another: a whole home switched on from dark sent every bulb's first steps
+     * together, and no switch-on could go before all of them, so nothing lit for almost two seconds. Only a few
+     * orders send first steps at once; each next one goes as soon as one ahead of it has switched on.
+     */
+    @Test
+    void onlyAFewOrdersSendTheirFirstStepsAtOnce() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        try {
+            // A second Innr bulb, so three can be switched on.
+            String bedroom = ",{\"ieee_address\":\"0x0000000000a00008\",\"type\":\"Router\",\"friendly_name\":\"Bedroom 1\","
+                    + "\"disabled\":false,\"definition\":{\"model\":\"RB 287 C\",\"vendor\":\"Innr\",\"exposes\":[{\"type\":\"light\","
+                    + "\"features\":[{\"name\":\"state\"},{\"name\":\"brightness\"},{\"name\":\"color_xy\"}]}]}}]";
+            String devices = Zigbee2MqttTest.DEVICES.strip();
+            hear(gw, "bridge/devices", devices.substring(0, devices.length() - 1) + bedroom);
+            for (String b : List.of("Kitchen 1", "Living room L1", "Bedroom 1")) {
+                hear(gw, b, DARK);
+            }
+            sent.clear();
+            for (String b : List.of("Kitchen 1", "Living room L1", "Bedroom 1")) {
+                gw.send(b, new Change(true, 200, null, "#ff0000", 0.5));
+            }
+            assertThat(sent).hasSize(4).noneMatch(m -> m.startsWith("zigbee2mqtt/Bedroom 1/"));
+            hear(gw, "Kitchen 1", "{\"state\":\"OFF\",\"brightness\":2}");
+            hear(gw, "Kitchen 1", "{\"color\":{\"x\":0.6987,\"y\":0.2995}}");
+            assertThat(sent).hasSize(7);
+            assertThat(sent.get(4)).isEqualTo("zigbee2mqtt/Kitchen 1/set {\"state\":\"ON\",\"brightness\":200,\"transition\":0.5}");
+            assertThat(sent.subList(5, 7)).allMatch(m -> m.startsWith("zigbee2mqtt/Bedroom 1/set"));
+            // One that cannot be heard from still lets the next go, once its wait is up.
+            Thread.sleep(MqttGateway.FIRST_STEPS_MS + 300);
+            assertThat(sent).hasSize(9).anyMatch(m -> m.startsWith("zigbee2mqtt/Living room L1/set {\"state\":\"ON\""));
         } finally {
             gw.stop();
         }

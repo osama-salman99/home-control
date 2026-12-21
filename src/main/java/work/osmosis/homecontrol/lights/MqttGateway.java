@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -17,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import org.eclipse.paho.client.mqttv3.IMqttActionListener;
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken;
 import org.eclipse.paho.client.mqttv3.IMqttToken;
@@ -127,7 +129,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     /** How long orders are held for a bulb that cannot be reached (a field so a test can shorten it). */
     long holdMs = HOLD_MS;
     /** Orders whose first steps (see {@link Zigbee2Mqtt#firstSteps}) are on their way, by the name they go to. */
-    private final Map<String, Waiting> waiting = new HashMap<>();
+    private final Map<String, Waiting> waiting = new LinkedHashMap<>();
     /** Bulbs just sent a switch-on, and when: Zigbee2MQTT shows them on only once it has sent it. */
     private final Map<String, Long> switching = new HashMap<>();
     /** Bulbs told on this connection to take colour and level while off. */
@@ -140,6 +142,13 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     static final long FIRST_STEPS_MS = 700;
     /** How long a bulb sent a switch-on counts as on even if Zigbee2MQTT does not show it yet. */
     static final long SWITCHING_MS = 2000;
+    /**
+     * How many orders may have first steps on their way at once; the rest wait their turn. Zigbee2MQTT sends one
+     * message after another, about 80 ms each, so a whole home's first steps sent together (two per bulb) kept every
+     * switch-on behind all of them: nothing lit for almost two seconds. A few at a time, the first room lights at
+     * once and the others follow.
+     */
+    static final int AHEAD = 2;
 
     /** An order held back until Zigbee2MQTT has sent its first steps: how many it still has to send, per name. */
     private static final class Waiting {
@@ -148,6 +157,10 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         final Map<String, Integer> left = new HashMap<>();
         long deadline;
         ScheduledFuture<?> fallback;
+        /** Nothing sent yet: waiting for its turn (see {@link #AHEAD}). */
+        boolean queued;
+        /** Its colour or warmth goes ahead to the whole of its name, so the switch-on need not carry it again. */
+        boolean shadeAhead;
     }
 
     record Order(Change change, long at) {
@@ -457,31 +470,52 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
      * off first sets their new colour and lowest level while they stay dark, and goes itself once Zigbee2MQTT has
      * sent those, so they fade from dark straight into it rather than coming on in what they showed last. A newer
      * order for the same name waiting meanwhile joins the one held back; one for a name that shares bulbs with it
-     * lets it go first, so the newer one is never undone by it.
+     * lets it go first, so the newer one is never undone by it. Only {@link #AHEAD} orders send first steps at once.
      */
     private void publishAll(String name, Change change) {
         Waiting w = waiting.remove(name);
         if (w != null) {
-            w.fallback.cancel(false);
+            if (w.fallback != null) {
+                w.fallback.cancel(false);
+            }
             change = then(w.change, change);
+            if (w.queued) {
+                w = null;
+            }
         }
         for (String other : List.copyOf(waiting.keySet())) {
             if (overlap(other, name)) {
-                finish(other);
+                finish(other, false);
             }
-        }
-        long now = System.currentTimeMillis();
-        Map<String, List<String>> first = model.firstSteps(name, change, b -> now - switching.getOrDefault(b, 0L) < SWITCHING_MS);
-        if (first.isEmpty()) {
-            publishNow(name, change);
-            return;
         }
         Waiting next = new Waiting();
         next.change = change;
-        next.deadline = w != null ? w.deadline : now + FIRST_STEPS_MS;
+        if (w == null && inFlight() >= AHEAD) {
+            if (model.firstSteps(name, change, switchingNow()).isEmpty()) {
+                publishNow(name, change);
+            } else {
+                next.queued = true;
+                waiting.put(name, next);
+            }
+            return;
+        }
+        begin(name, next, w);
+    }
+
+    /** Sends the first steps of {@code next}, or the order itself when none are needed; {@code prior} it joins. */
+    private void begin(String name, Waiting next, Waiting prior) {
+        long now = System.currentTimeMillis();
+        Map<String, List<String>> first = model.firstSteps(name, next.change, switchingNow());
+        if (first.isEmpty()) {
+            publishNow(name, next.change);
+            return;
+        }
+        next.deadline = prior != null ? prior.deadline : now + FIRST_STEPS_MS;
+        next.shadeAhead = first.size() == 1 && first.containsKey(name)
+                && (next.change.warmth() != null || next.change.colour() != null);
         first.forEach((t, messages) -> {
-            List<String> before = w == null ? List.of() : w.sent.getOrDefault(t, List.of());
-            int left = w == null ? 0 : w.left.getOrDefault(t, 0);
+            List<String> before = prior == null ? List.of() : prior.sent.getOrDefault(t, List.of());
+            int left = prior == null ? 0 : prior.left.getOrDefault(t, 0);
             for (String m : messages) {
                 // A slider's next level keeps the colour already set: it is not sent again.
                 if (!before.contains(m)) {
@@ -495,17 +529,60 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             }
         });
         if (next.left.isEmpty()) {
-            publishNow(name, change);
+            publishNow(name, next.shadeAhead ? withoutShade(next.change) : next.change);
             return;
         }
         waiting.put(name, next);
         next.fallback = schedule(() -> {
             synchronized (orders) {
                 if (waiting.get(name) == next) {
-                    finish(name);
+                    finish(name, false);
                 }
             }
         }, Math.max(0, next.deadline - now));
+    }
+
+    private int inFlight() {
+        int n = 0;
+        for (Waiting w : waiting.values()) {
+            if (!w.queued) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Lets the next orders waiting their turn send their first steps, while fewer than {@link #AHEAD} are. */
+    private void beginNext() {
+        while (inFlight() < AHEAD) {
+            String name = null;
+            for (Map.Entry<String, Waiting> e : waiting.entrySet()) {
+                if (e.getValue().queued) {
+                    name = e.getKey();
+                    break;
+                }
+            }
+            if (name == null) {
+                return;
+            }
+            Waiting q = waiting.remove(name);
+            q.queued = false;
+            if (failing.containsKey(name)) {
+                held.merge(name, q.change, (h, c) -> then(c, h));
+                continue;
+            }
+            begin(name, q, null);
+        }
+    }
+
+    private Predicate<String> switchingNow() {
+        long now = System.currentTimeMillis();
+        return b -> now - switching.getOrDefault(b, 0L) < SWITCHING_MS;
+    }
+
+    /** {@code change} without its colour or warmth: for a switch-on whose shade the bulbs already took while dark. */
+    private static Change withoutShade(Change change) {
+        return new Change(change.on(), change.brightness(), null, null, change.transition());
     }
 
     /** Zigbee2MQTT said how {@code name} is: if that was its first steps sent, the order behind them goes. */
@@ -525,12 +602,16 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                     }
                 }
             });
-            done.forEach(this::finish);
+            done.forEach(t -> finish(t, true));
         }
     }
 
-    /** The order held back for {@code name} goes now, or waits with the held ones if it cannot be reached. */
-    private void finish(String name) {
+    /**
+     * The order held back for {@code name} goes now, or waits with the held ones if it cannot be reached. Once its
+     * first steps were all heard sent, a colour or warmth they set for all of it is left out: the switch-on is then
+     * one part rather than two, and reaches the bulbs sooner.
+     */
+    private void finish(String name, boolean heard) {
         Waiting w = waiting.remove(name);
         if (w == null) {
             return;
@@ -540,13 +621,14 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         }
         if (failing.containsKey(name)) {
             held.merge(name, w.change, (h, c) -> then(c, h));
-            return;
+        } else {
+            try {
+                publishNow(name, heard && w.shadeAhead ? withoutShade(w.change) : w.change);
+            } catch (IllegalStateException e) {
+                log.debug("Could not send {} its order: {}", name, e.getMessage());
+            }
         }
-        try {
-            publishNow(name, w.change);
-        } catch (IllegalStateException e) {
-            log.debug("Could not send {} its order: {}", name, e.getMessage());
-        }
+        beginNext();
     }
 
     private void publishNow(String name, Change change) {
@@ -692,7 +774,11 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             roomSent.clear();
             last.clear();
             owed.clear();
-            waiting.values().forEach(w -> w.fallback.cancel(false));
+            waiting.values().forEach(w -> {
+                if (w.fallback != null) {
+                    w.fallback.cancel(false);
+                }
+            });
             waiting.clear();
             switching.clear();
         }
