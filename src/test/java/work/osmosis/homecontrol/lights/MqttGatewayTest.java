@@ -75,8 +75,9 @@ class MqttGatewayTest {
         List<String> sent = new ArrayList<>();
         when(client.publish(anyString(), any(byte[].class), anyInt(), anyBoolean())).thenAnswer(i -> {
             String topic = i.getArgument(0);
-            if (topic.endsWith("/set")) {
-                sent.add(topic + " " + new String((byte[]) i.getArgument(1), StandardCharsets.UTF_8));
+            String body = new String((byte[]) i.getArgument(1), StandardCharsets.UTF_8);
+            if (topic.endsWith("/set") && !body.contains("execute_if_off")) {
+                sent.add(topic + " " + body);
             }
             return null;
         });
@@ -185,7 +186,126 @@ class MqttGatewayTest {
         }
     }
 
+    static final String DARK = "{\"state\":\"OFF\",\"brightness\":144,"
+            + "\"color_options\":{\"execute_if_off\":true},\"level_config\":{\"execute_if_off\":true}}";
+
+    /**
+     * A theme picked while the lights were off lit them in the old theme, then turned them to the new one. Now the
+     * new colour and the lowest level go first, while the room is dark, and the switch-on only once Zigbee2MQTT says
+     * it has sent them, so the room fades from dark straight into the new theme.
+     */
+    @Test
+    void aThemePickedInTheDarkIsSetBeforeTheRoomSwitchesOn() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        try {
+            hear(gw, "Kitchen 1", DARK);
+            sent.clear();
+            gw.send("Kitchen", new Change(true, 200, null, "#ff0000", 0.5));
+            assertThat(sent).containsExactly(
+                    "zigbee2mqtt/Kitchen/set {\"state\":null,\"brightness\":1,\"transition\":0}",
+                    "zigbee2mqtt/Kitchen/set {\"color\":{\"x\":0.6987,\"y\":0.2995},\"transition\":0}");
+            // Zigbee2MQTT says the room's state once per message it has sent.
+            hear(gw, "Kitchen", "{\"state\":\"OFF\",\"brightness\":2}");
+            assertThat(sent).hasSize(2);
+            hear(gw, "Kitchen", "{\"color\":{\"x\":0.6987,\"y\":0.2995}}");
+            assertThat(sent).hasSize(3).last().asString().startsWith("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":200");
+        } finally {
+            gw.stop();
+        }
+    }
+
+    /** If Zigbee2MQTT never says, the switch-on goes anyway, a moment later. */
+    @Test
+    void theSwitchOnGoesAnywayIfZigbee2MqttStaysQuiet() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        try {
+            hear(gw, "Kitchen 1", DARK);
+            sent.clear();
+            gw.send("Kitchen 1", new Change(true, 200, 300, null, 0.5));
+            assertThat(sent).hasSize(2);
+            Thread.sleep(MqttGateway.FIRST_STEPS_MS + 300);
+            assertThat(sent).hasSize(3).last().asString().contains("\"state\":\"ON\"");
+        } finally {
+            gw.stop();
+        }
+    }
+
+    /** A slider dragged meanwhile joins the order waiting; switching off drops it. */
+    @Test
+    void ordersSentWhileTheFirstStepsAreOnTheirWayAddUp() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        try {
+            hear(gw, "Kitchen 1", DARK);
+            sent.clear();
+            gw.send("Kitchen", new Change(true, 200, null, "#ff0000", 0.5));
+            gw.send("Kitchen", new Change(null, 120, null, null, 0.5));
+            // The colour is not sent again, and nothing is switched on yet.
+            assertThat(sent).hasSize(2);
+            hear(gw, "Kitchen", "{\"brightness\":2}");
+            hear(gw, "Kitchen", "{\"color\":{\"x\":0.6987,\"y\":0.2995}}");
+            assertThat(sent).hasSize(3).last().asString()
+                    .isEqualTo("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":120,\"color\":{\"x\":0.6987,\"y\":0.2995},\"transition\":0.5}");
+
+            hear(gw, "Kitchen 1", DARK);
+            Thread.sleep(MqttGateway.SWITCHING_MS + 100);
+            sent.clear();
+            gw.send("Kitchen", new Change(true, 200, null, "#0000ff", 0.5));
+            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
+            assertThat(sent).hasSize(3).last().asString().contains("\"state\":\"OFF\"");
+            Thread.sleep(MqttGateway.FIRST_STEPS_MS + 300);
+            assertThat(sent).hasSize(3);
+        } finally {
+            gw.stop();
+        }
+    }
+
+    /** A bulb just switched on may still say off: a theme picked right after must not jump it while it fades up. */
+    @Test
+    void aBulbJustSwitchedOnGetsNoFirstSteps() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        try {
+            hear(gw, "Kitchen 1", DARK);
+            sent.clear();
+            gw.send("Kitchen 1", new Change(true, null, null, null, 0.5));
+            gw.send("Kitchen 1", new Change(true, 200, null, "#0000ff", 0.5));
+            assertThat(sent).hasSize(2).noneMatch(m -> m.contains("\"transition\":0}"));
+        } finally {
+            gw.stop();
+        }
+    }
+
+    /** Each bulb is told once per connection to take colour and level while off; a refusal holds none of its orders. */
+    @Test
+    void eachBulbIsToldOnceToTakeChangesWhileOff() throws Exception {
+        List<String> sent = new ArrayList<>();
+        List<String> settings = new ArrayList<>();
+        // Wiring up hears Kitchen 1 say how it is, without the setting.
+        MqttGateway gw = wired(sent, settings);
+        try {
+            hear(gw, "Kitchen 1", "{\"state\":\"OFF\"}");
+            assertThat(settings).containsExactly("zigbee2mqtt/Kitchen 1/set "
+                    + "{\"color_options\":{\"execute_if_off\":true},\"level_config\":{\"execute_if_off\":true}}");
+            hear(gw, "bridge/logging", "{\"level\":\"error\",\"message\":\"z2m: Publish 'set' 'color_options' to 'Kitchen 1' "
+                    + "failed: 'Error: Write failed (Unsupported attribute)'\"}");
+            assertThat(gw.busy("Kitchen 1")).isFalse();
+            // A new connection asks again, in case the bulb was reset meanwhile.
+            gw.connectionLost(new RuntimeException("test"));
+            hear(gw, "Kitchen 1", "{\"state\":\"OFF\"}");
+            assertThat(settings).hasSize(2);
+        } finally {
+            gw.stop();
+        }
+    }
+
     private static MqttGateway wired(List<String> sent) throws Exception {
+        return wired(sent, new ArrayList<>());
+    }
+
+    private static MqttGateway wired(List<String> sent, List<String> settings) throws Exception {
         Standby standby = mock(Standby.class);
         when(standby.active()).thenReturn(true);
         MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", standby);
@@ -194,8 +314,9 @@ class MqttGatewayTest {
         when(client.disconnect(anyLong())).thenReturn(mock(IMqttToken.class));
         when(client.publish(anyString(), any(byte[].class), anyInt(), anyBoolean())).thenAnswer(i -> {
             String topic = i.getArgument(0);
+            String body = new String((byte[]) i.getArgument(1), StandardCharsets.UTF_8);
             if (topic.endsWith("/set")) {
-                sent.add(topic + " " + new String((byte[]) i.getArgument(1), StandardCharsets.UTF_8));
+                (body.contains("execute_if_off") ? settings : sent).add(topic + " " + body);
             }
             return null;
         });

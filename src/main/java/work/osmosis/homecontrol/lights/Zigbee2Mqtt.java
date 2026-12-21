@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import tools.jackson.core.JacksonException;
@@ -71,7 +72,9 @@ public final class Zigbee2Mqtt {
     /** Bulbs being asked how they are, and when the asking started; a failure is only believed while they are. */
     private final Map<String, Instant> checking = new HashMap<>();
     /** Zigbee2MQTT's log line when a bulb did not answer a command: {@code Publish 'get' 'state' to 'Kitchen 1' failed}. */
-    private static final Pattern FAILED = Pattern.compile("Publish '(?:get|set)' '[^']*' to '([^']+)' failed");
+    private static final Pattern FAILED = Pattern.compile("Publish '(?:get|set)' '([^']*)' to '([^']+)' failed");
+    /** The bulb settings {@link #executeIfOff} writes: a bulb that refuses one still takes every order. */
+    private static final Set<String> SETTINGS = Set.of("color_options", "level_config");
     /** The ieee address of each bulb, which is how a room lists its members. */
     private List<JsonNode> rawGroups = List.of();
     private Boolean bridgeOnline;
@@ -115,10 +118,10 @@ public final class Zigbee2Mqtt {
                 return Heard.NOTHING;
             }
             Matcher m = FAILED.matcher(read(text).path("message").asString(""));
-            if (!m.find()) {
+            if (!m.find() || SETTINGS.contains(m.group(1))) {
                 return Heard.NOTHING;
             }
-            String name = m.group(1);
+            String name = m.group(2);
             Instant since = checking.get(name);
             if (since == null || !bulbs.containsKey(name) || Boolean.FALSE.equals(online.get(name))) {
                 return Heard.NOTHING;
@@ -219,7 +222,7 @@ public final class Zigbee2Mqtt {
             return null;
         }
         Matcher m = FAILED.matcher(read(text.trim()).path("message").asString(""));
-        return m.find() ? m.group(1) : null;
+        return m.find() && !SETTINGS.contains(m.group(1)) ? m.group(2) : null;
     }
 
     /** Whether the page shows {@code name} as not answering on this app's own check. */
@@ -304,6 +307,98 @@ public final class Zigbee2Mqtt {
         }
         return List.of(payload(new Change(change.on(), change.brightness(), null, null, change.transition()), g),
                 payload(new Change(null, null, change.warmth(), change.colour(), change.transition()), g));
+    }
+
+    /**
+     * What goes ahead of {@code change}, by the name it goes to, when the change switches on bulbs that are off: their
+     * new colour or warmth, and the lowest level, set while they are still off. A bulb switched on fades up from the
+     * colour and level it had when it went off: a theme picked while the room was dark first lit it in the old theme,
+     * then turned it to the new one, and the Innr bulbs keep their old level while off, so they came on at it and
+     * then moved. The bulbs take these while off once told to (see {@link #executeIfOff}), so the switch-on that
+     * follows fades from dark straight into the new theme.
+     *
+     * <p>Each part goes as its own message: Zigbee2MQTT waits 200 ms after each part sent to a room, and separate
+     * messages do not wait for each other. The settings go to the whole room when all of it is off, else to each
+     * bulb that is off, so the lit ones are left alone. Empty when nothing goes first: the change switches nothing
+     * on, every bulb it reaches is already on, or there is neither a colour to set nor a level to lower.
+     * {@code switching} names the bulbs just sent a switch-on that Zigbee2MQTT may not show yet: they count as on.
+     */
+    public synchronized Map<String, List<String>> firstSteps(String name, Change change, Predicate<String> switching) {
+        boolean switchesOn = Boolean.TRUE.equals(change.on()) || change.on() == null && change.brightness() != null;
+        if (!switchesOn) {
+            return Map.of();
+        }
+        List<String> names = rooms.containsKey(name) ? rooms.get(name) : bulbs.containsKey(name) ? List.of(name) : List.of();
+        // A bulb just told to switch on may still say off: setting its colour at once would show while it fades up.
+        List<String> dark = names.stream().filter(n -> isOff(n) && !switching.test(n)).toList();
+        if (dark.isEmpty()) {
+            return Map.of();
+        }
+        boolean shade = change.warmth() != null || change.colour() != null;
+        // Only when the change gives the level: a plain switch-on brings back the level the bulb had.
+        boolean level = change.brightness() != null && dark.stream().anyMatch(n -> {
+            JsonNode b = states.get(n).path("brightness");
+            return !b.isNumber() || b.asInt() > LOWEST;
+        });
+        if (!shade && !level) {
+            return Map.of();
+        }
+        List<String> targets = dark.size() == names.size() ? List.of(name) : dark;
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        for (String t : targets) {
+            List<String> messages = new ArrayList<>();
+            if (level) {
+                messages.add("{\"state\":null,\"brightness\":1,\"transition\":0}");
+            }
+            if (shade) {
+                ObjectNode p = JSON.createObjectNode();
+                if (change.colour() != null) {
+                    double[] xy = Colours.toBulb(change.colour(), gamut(t));
+                    p.putObject("color").put("x", Math.round(xy[0] * 10000) / 10000.0)
+                            .put("y", Math.round(xy[1] * 10000) / 10000.0);
+                } else {
+                    p.put("color_temp", change.warmth());
+                }
+                // At once: the bulb is dark, and the switch-on that follows is the fade.
+                p.put("transition", 0);
+                messages.add(p.toString());
+            }
+            out.put(t, List.copyOf(messages));
+        }
+        return out;
+    }
+
+    /**
+     * The level a bulb off is left at to fade up from. Zigbee2MQTT sends 2 for 1 to the Innr bulbs, which take 1 as
+     * off; a Hue bulb faded off says 1.
+     */
+    static final int LOWEST = 2;
+
+    private boolean isOff(String bulb) {
+        JsonNode s = states.get(bulb);
+        return s != null && s.path("state").asString("").equalsIgnoreCase("OFF");
+    }
+
+    /**
+     * The message that tells {@code bulb} to take colour and level changes while it is off, or null when Zigbee2MQTT
+     * says it already does, or the bulb has not said how it is yet. Bulbs leave this off by default and ignore such a
+     * change; it is kept in the bulb, so it is sent once and only again after a reset. Without it,
+     * {@link #firstSteps} changes nothing and the switch-on still brings the right theme, only through the old one.
+     */
+    public synchronized String executeIfOff(String bulb) {
+        Bulb b = bulbs.get(bulb);
+        JsonNode s = states.get(bulb);
+        if (b == null || s == null) {
+            return null;
+        }
+        ObjectNode p = JSON.createObjectNode();
+        if ((b.canColour() || b.canWarmth()) && !s.path("color_options").path("execute_if_off").asBoolean(false)) {
+            p.putObject("color_options").put("execute_if_off", true);
+        }
+        if (b.canDim() && !s.path("level_config").path("execute_if_off").asBoolean(false)) {
+            p.putObject("level_config").put("execute_if_off", true);
+        }
+        return p.isEmpty() ? null : p.toString();
     }
 
     private boolean allOn(String name) {

@@ -4,9 +4,12 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -123,6 +126,29 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     private final Map<String, Change> owed = new HashMap<>();
     /** How long orders are held for a bulb that cannot be reached (a field so a test can shorten it). */
     long holdMs = HOLD_MS;
+    /** Orders whose first steps (see {@link Zigbee2Mqtt#firstSteps}) are on their way, by the name they go to. */
+    private final Map<String, Waiting> waiting = new HashMap<>();
+    /** Bulbs just sent a switch-on, and when: Zigbee2MQTT shows them on only once it has sent it. */
+    private final Map<String, Long> switching = new HashMap<>();
+    /** Bulbs told on this connection to take colour and level while off. */
+    private final Set<String> toldIfOff = ConcurrentHashMap.newKeySet();
+    /**
+     * The longest an order waits for its first steps. Zigbee2MQTT says it sent them about 250 ms after a room's and
+     * 80 ms after a bulb's; past this the order goes anyway, and a bulb that missed them only fades through its old
+     * colour as before. Under a second, so the app's own check a second after an order does not resend it first.
+     */
+    static final long FIRST_STEPS_MS = 700;
+    /** How long a bulb sent a switch-on counts as on even if Zigbee2MQTT does not show it yet. */
+    static final long SWITCHING_MS = 2000;
+
+    /** An order held back until Zigbee2MQTT has sent its first steps: how many it still has to send, per name. */
+    private static final class Waiting {
+        Change change;
+        final Map<String, List<String>> sent = new HashMap<>();
+        final Map<String, Integer> left = new HashMap<>();
+        long deadline;
+        ScheduledFuture<?> fallback;
+    }
 
     record Order(Change change, long at) {
     }
@@ -359,6 +385,13 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             answered(sub);
         }
         Zigbee2Mqtt.Heard heard = model.accept(sub, message.getPayload());
+        if (!sub.contains("/") && message.getPayload().length > 0) {
+            // A bulb's or a room's state: Zigbee2MQTT says it once it has sent all of a message to it.
+            firstStepSent(sub);
+            if (heard == Zigbee2Mqtt.Heard.CHANGED) {
+                tellIfOff(sub);
+            }
+        }
         if (heard == Zigbee2Mqtt.Heard.NOTHING) {
             return;
         }
@@ -419,9 +452,141 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         }
     }
 
+    /**
+     * Sends {@code change} to {@code name}; the caller holds {@link #orders}. A change that switches on bulbs that are
+     * off first sets their new colour and lowest level while they stay dark, and goes itself once Zigbee2MQTT has
+     * sent those, so they fade from dark straight into it rather than coming on in what they showed last. A newer
+     * order for the same name waiting meanwhile joins the one held back; one for a name that shares bulbs with it
+     * lets it go first, so the newer one is never undone by it.
+     */
     private void publishAll(String name, Change change) {
+        Waiting w = waiting.remove(name);
+        if (w != null) {
+            w.fallback.cancel(false);
+            change = then(w.change, change);
+        }
+        for (String other : List.copyOf(waiting.keySet())) {
+            if (overlap(other, name)) {
+                finish(other);
+            }
+        }
+        long now = System.currentTimeMillis();
+        Map<String, List<String>> first = model.firstSteps(name, change, b -> now - switching.getOrDefault(b, 0L) < SWITCHING_MS);
+        if (first.isEmpty()) {
+            publishNow(name, change);
+            return;
+        }
+        Waiting next = new Waiting();
+        next.change = change;
+        next.deadline = w != null ? w.deadline : now + FIRST_STEPS_MS;
+        first.forEach((t, messages) -> {
+            List<String> before = w == null ? List.of() : w.sent.getOrDefault(t, List.of());
+            int left = w == null ? 0 : w.left.getOrDefault(t, 0);
+            for (String m : messages) {
+                // A slider's next level keeps the colour already set: it is not sent again.
+                if (!before.contains(m)) {
+                    publish(base + "/" + t + "/set", m);
+                    left++;
+                }
+            }
+            next.sent.put(t, messages);
+            if (left > 0) {
+                next.left.put(t, left);
+            }
+        });
+        if (next.left.isEmpty()) {
+            publishNow(name, change);
+            return;
+        }
+        waiting.put(name, next);
+        next.fallback = schedule(() -> {
+            synchronized (orders) {
+                if (waiting.get(name) == next) {
+                    finish(name);
+                }
+            }
+        }, Math.max(0, next.deadline - now));
+    }
+
+    /** Zigbee2MQTT said how {@code name} is: if that was its first steps sent, the order behind them goes. */
+    private void firstStepSent(String name) {
+        synchronized (orders) {
+            List<String> done = new ArrayList<>();
+            waiting.forEach((target, w) -> {
+                Integer left = w.left.get(name);
+                if (left != null) {
+                    if (left <= 1) {
+                        w.left.remove(name);
+                    } else {
+                        w.left.put(name, left - 1);
+                    }
+                    if (w.left.isEmpty()) {
+                        done.add(target);
+                    }
+                }
+            });
+            done.forEach(this::finish);
+        }
+    }
+
+    /** The order held back for {@code name} goes now, or waits with the held ones if it cannot be reached. */
+    private void finish(String name) {
+        Waiting w = waiting.remove(name);
+        if (w == null) {
+            return;
+        }
+        if (w.fallback != null) {
+            w.fallback.cancel(false);
+        }
+        if (failing.containsKey(name)) {
+            held.merge(name, w.change, (h, c) -> then(c, h));
+            return;
+        }
+        try {
+            publishNow(name, w.change);
+        } catch (IllegalStateException e) {
+            log.debug("Could not send {} its order: {}", name, e.getMessage());
+        }
+    }
+
+    private void publishNow(String name, Change change) {
         for (String p : model.payloads(name, change)) {
             publish(base + "/" + name + "/set", p);
+        }
+        List<String> members = model.members(name);
+        long now = System.currentTimeMillis();
+        for (String b : members.isEmpty() ? List.of(name) : members) {
+            if (Boolean.TRUE.equals(change.on()) || change.on() == null && change.brightness() != null) {
+                switching.put(b, now);
+            } else if (Boolean.FALSE.equals(change.on())) {
+                switching.remove(b);
+            }
+        }
+    }
+
+    private boolean overlap(String a, String b) {
+        if (a.equals(b)) {
+            return true;
+        }
+        List<String> ma = model.members(a), mb = model.members(b);
+        Set<String> sa = new HashSet<>(ma.isEmpty() ? List.of(a) : ma);
+        for (String x : mb.isEmpty() ? List.of(b) : mb) {
+            if (sa.contains(x)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Tells {@code bulb} to take colour and level while off, if it does not yet: once per connection, since the
+     * bulb keeps it. Without it, a bulb ignores the first steps and just fades through its old colour.
+     */
+    private void tellIfOff(String bulb) {
+        String setting = model.executeIfOff(bulb);
+        if (setting != null && toldIfOff.add(bulb)) {
+            log.info("Telling {} to take colour and level while off", bulb);
+            publish(base + "/" + bulb + "/set", setting);
         }
     }
 
@@ -527,7 +692,11 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             roomSent.clear();
             last.clear();
             owed.clear();
+            waiting.values().forEach(w -> w.fallback.cancel(false));
+            waiting.clear();
+            switching.clear();
         }
+        toldIfOff.clear();
     }
 
     /**

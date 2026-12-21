@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -219,5 +221,84 @@ class Zigbee2MqttTest {
         assertThat(z.payloads("Kitchen", new Change(false, null, null, null, null))).hasSize(1);
         // A bulb nobody has heard from yet counts as not lit.
         assertThat(z.payloads("Living room", scene)).hasSize(1);
+    }
+
+    static final String BOTH = """
+            [{"id":3,"friendly_name":"Both","members":[{"ieee_address":"0x0000000000a00004","endpoint":11},
+               {"ieee_address":"0x0000000000a00005","endpoint":1}],"scenes":[]}]
+            """;
+
+    /**
+     * A theme picked while the lights were off lit them in the old theme first, then turned them to the new one.
+     * Now the new colour and the lowest level are set while they are dark, so the switch-on fades straight into it.
+     */
+    @Test
+    void aRoomSwitchedOnFromDarkGetsItsColourAndLevelSetFirst() {
+        say("bridge/devices", DEVICES);
+        say("bridge/groups", BOTH);
+        say("Kitchen 1", "{\"state\":\"OFF\",\"brightness\":144}");
+        say("Living room L1", "{\"state\":\"OFF\",\"brightness\":1}");
+        Change red = new Change(true, 200, null, "#ff0000", 0.5);
+        // All of the room is off: both settings go to the room, each as its own message, at once.
+        Map<String, List<String>> first = z.firstSteps("Both", red, b -> false);
+        assertThat(first).containsOnlyKeys("Both");
+        assertThat(first.get("Both")).hasSize(2);
+        assertThat(first.get("Both").get(0)).isEqualTo("{\"state\":null,\"brightness\":1,\"transition\":0}");
+        assertThat(first.get("Both").get(1)).startsWith("{\"color\":{\"x\":").endsWith("},\"transition\":0}");
+        // A warm white goes as its warmth.
+        assertThat(z.firstSteps("Both", new Change(true, 200, 400, null, 0.5), b -> false).get("Both"))
+                .contains("{\"color_temp\":400,\"transition\":0}");
+        // One bulb lit: only the dark one is set, so the lit one does not jump.
+        say("Living room L1", "{\"state\":\"ON\"}");
+        assertThat(z.firstSteps("Both", red, b -> false)).containsOnlyKeys("Kitchen 1");
+        // A bulb just told to switch on counts as lit even before Zigbee2MQTT says so.
+        assertThat(z.firstSteps("Both", red, b -> b.equals("Kitchen 1"))).isEmpty();
+        // Nothing goes first when nothing is switched on, or when all of it is lit.
+        say("Living room L1", "{\"state\":\"OFF\"}");
+        assertThat(z.firstSteps("Both", new Change(false, null, null, null, 0.5), b -> false)).isEmpty();
+        assertThat(z.firstSteps("Both", new Change(null, null, null, "#ff0000", 0.5), b -> false)).isEmpty();
+        say("Kitchen 1", "{\"state\":\"ON\"}");
+        say("Living room L1", "{\"state\":\"ON\"}");
+        assertThat(z.firstSteps("Both", red, b -> false)).isEmpty();
+    }
+
+    @Test
+    void theLevelIsLoweredFirstOnlyWhenABulbIsLeftAboveIt() {
+        say("bridge/devices", DEVICES);
+        say("bridge/groups", GROUPS);
+        // A Hue bulb faded off sits at the lowest level already; a plain switch-on brings back the level it had.
+        say("Living room L1", "{\"state\":\"OFF\",\"brightness\":1}");
+        assertThat(z.firstSteps("Living room L1", new Change(true, 200, 300, null, 0.5), b -> false))
+                .containsExactly(Map.entry("Living room L1", List.of("{\"color_temp\":300,\"transition\":0}")));
+        assertThat(z.firstSteps("Living room L1", new Change(true, 200, null, null, 0.5), b -> false)).isEmpty();
+        assertThat(z.firstSteps("Living room L1", new Change(true, null, null, null, 0.5), b -> false)).isEmpty();
+        // An Innr bulb keeps its level while off, so it would come on at it and then move.
+        say("Kitchen 1", "{\"state\":\"OFF\",\"brightness\":144}");
+        assertThat(z.firstSteps("Kitchen 1", new Change(null, 90, null, null, 0.5), b -> false))
+                .containsExactly(Map.entry("Kitchen 1", List.of("{\"state\":null,\"brightness\":1,\"transition\":0}")));
+    }
+
+    @Test
+    void aBulbIsToldToTakeColourAndLevelWhileOffUntilItDoes() {
+        say("bridge/devices", DEVICES);
+        assertThat(z.executeIfOff("Kitchen 1")).as("not heard from yet").isNull();
+        say("Kitchen 1", "{\"state\":\"OFF\",\"level_config\":{\"on_level\":\"previous\"}}");
+        assertThat(z.executeIfOff("Kitchen 1"))
+                .isEqualTo("{\"color_options\":{\"execute_if_off\":true},\"level_config\":{\"execute_if_off\":true}}");
+        say("Kitchen 1", "{\"color_options\":{\"execute_if_off\":true}}");
+        assertThat(z.executeIfOff("Kitchen 1")).isEqualTo("{\"level_config\":{\"execute_if_off\":true}}");
+        say("Kitchen 1", "{\"level_config\":{\"on_level\":\"previous\",\"execute_if_off\":true}}");
+        assertThat(z.executeIfOff("Kitchen 1")).isNull();
+        // Each bulb is asked on its own.
+        say("Living room L1", "{\"state\":\"OFF\"}");
+        assertThat(z.executeIfOff("Living room L1")).isNotNull();
+    }
+
+    @Test
+    void aBulbRefusingThatSettingIsNotCountedAsUnreachable() {
+        String refused = "{\"level\":\"error\",\"message\":\"z2m: Publish 'set' 'level_config' to 'Kitchen 1' failed: "
+                + "'Error: Write 0x0000000000a00005/1 genLevelCtrl failed (Unsupported attribute)'\"}";
+        assertThat(Zigbee2Mqtt.failedBulb(refused.getBytes(StandardCharsets.UTF_8))).isNull();
+        assertThat(Zigbee2Mqtt.failedBulb(MqttGatewayTest.FAILED_SET.getBytes(StandardCharsets.UTF_8))).isEqualTo("Kitchen 1");
     }
 }
