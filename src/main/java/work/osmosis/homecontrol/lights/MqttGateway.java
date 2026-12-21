@@ -135,20 +135,26 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     /** Bulbs told on this connection to take colour and level while off. */
     private final Set<String> toldIfOff = ConcurrentHashMap.newKeySet();
     /**
-     * The longest an order waits for its first steps. Zigbee2MQTT says it sent them about 250 ms after a room's and
-     * 80 ms after a bulb's; past this the order goes anyway, and a bulb that missed them only fades through its old
-     * colour as before. Under a second, so the app's own check a second after an order does not resend it first.
+     * The longest an order waits for its first steps. Zigbee2MQTT says it sent them about 200 ms after a bulb's
+     * (Hue) to 300-480 ms (Innr in the kitchen); one it never confirms was mostly lost on the way, so past this the
+     * order goes anyway, and a bulb that missed them only fades through its old colour as before.
      */
-    static final long FIRST_STEPS_MS = 700;
+    static final long FIRST_STEPS_MS = 500;
+    /**
+     * How long an order's first steps hold one of the {@link #AHEAD} turns. One not confirmed by then still waits
+     * for them (up to {@link #FIRST_STEPS_MS}), but lets the next order start: a bulb that lost its message no
+     * longer keeps every other bulb dark behind it.
+     */
+    static final long TURN_MS = 350;
     /** How long a bulb sent a switch-on counts as on even if Zigbee2MQTT does not show it yet. */
     static final long SWITCHING_MS = 2000;
     /**
-     * How many orders may have first steps on their way at once; the rest wait their turn. Zigbee2MQTT sends one
-     * message after another, about 80 ms each, so a whole home's first steps sent together (two per bulb) kept every
-     * switch-on behind all of them: nothing lit for almost two seconds. A few at a time, the first room lights at
-     * once and the others follow.
+     * How many orders may have first steps on their way at once; the rest wait their turn. A whole home's first
+     * steps sent together (two per bulb) kept every switch-on behind all of them: nothing lit for almost two
+     * seconds. A few at a time, the first bulbs light at once and the others follow; two at a time made the kitchen's
+     * five bulbs, each needing three messages on a slow part of the mesh, light one after another.
      */
-    static final int AHEAD = 2;
+    static final int AHEAD = 3;
 
     /** An order held back until Zigbee2MQTT has sent its first steps: how many it still has to send, per name. */
     private static final class Waiting {
@@ -161,6 +167,10 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         boolean queued;
         /** Its colour or warmth goes ahead to the whole of its name, so the switch-on need not carry it again. */
         boolean shadeAhead;
+        /** Its turn ended (see {@link #TURN_MS}) before its first steps were all confirmed: it no longer holds one. */
+        boolean late;
+        long turnEnds;
+        ScheduledFuture<?> turn;
     }
 
     record Order(Change change, long at) {
@@ -493,7 +503,15 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     @Override
     public boolean busy(String name) {
         synchronized (orders) {
-            return failing.containsKey(name);
+            if (failing.containsKey(name)) {
+                return true;
+            }
+            for (String t : waiting.keySet()) {
+                if (overlap(t, name)) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -507,9 +525,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     private void publishAll(String name, Change change) {
         Waiting w = waiting.remove(name);
         if (w != null) {
-            if (w.fallback != null) {
-                w.fallback.cancel(false);
-            }
+            cancel(w);
             change = then(w.change, change);
             if (w.queued) {
                 w = null;
@@ -547,6 +563,8 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             return;
         }
         next.deadline = prior != null ? prior.deadline : now + FIRST_STEPS_MS;
+        next.turnEnds = prior != null ? prior.turnEnds : now + TURN_MS;
+        next.late = prior != null && prior.late;
         Timing timed = timing.get(name);
         if (timed != null && timed.began < 0) {
             timed.began = now;
@@ -583,12 +601,31 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 }
             }
         }, Math.max(0, next.deadline - now));
+        if (!next.late) {
+            next.turn = schedule(() -> {
+                synchronized (orders) {
+                    if (waiting.get(name) == next) {
+                        next.late = true;
+                        beginNext();
+                    }
+                }
+            }, Math.max(0, next.turnEnds - now));
+        }
+    }
+
+    private static void cancel(Waiting w) {
+        if (w.fallback != null) {
+            w.fallback.cancel(false);
+        }
+        if (w.turn != null) {
+            w.turn.cancel(false);
+        }
     }
 
     private int inFlight() {
         int n = 0;
         for (Waiting w : waiting.values()) {
-            if (!w.queued) {
+            if (!w.queued && !w.late) {
                 n++;
             }
         }
@@ -659,9 +696,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         if (w == null) {
             return;
         }
-        if (w.fallback != null) {
-            w.fallback.cancel(false);
-        }
+        cancel(w);
         Timing t = timing.get(name);
         if (t != null && !w.queued && t.firstDone < 0) {
             t.firstDone = System.currentTimeMillis();
@@ -906,9 +941,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             last.clear();
             owed.clear();
             waiting.values().forEach(w -> {
-                if (w.fallback != null) {
-                    w.fallback.cancel(false);
-                }
+                cancel(w);
             });
             waiting.clear();
             switching.clear();

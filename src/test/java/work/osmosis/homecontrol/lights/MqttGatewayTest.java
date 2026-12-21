@@ -265,38 +265,80 @@ class MqttGatewayTest {
         }
     }
 
+    /** Two more Innr bulbs beside the kitchen's and the living room's, all four dark. */
+    private static void fourDark(MqttGateway gw) throws Exception {
+        StringBuilder more = new StringBuilder();
+        for (int i = 1; i <= 2; i++) {
+            more.append(",{\"ieee_address\":\"0x0000000000a0000").append(7 + i)
+                    .append("\",\"type\":\"Router\",\"friendly_name\":\"Bedroom ").append(i)
+                    .append("\",\"disabled\":false,\"definition\":{\"model\":\"RB 287 C\",\"vendor\":\"Innr\",")
+                    .append("\"exposes\":[{\"type\":\"light\",\"features\":[{\"name\":\"state\"},")
+                    .append("{\"name\":\"brightness\"},{\"name\":\"color_xy\"}]}]}}");
+        }
+        String devices = Zigbee2MqttTest.DEVICES.strip();
+        hear(gw, "bridge/devices", devices.substring(0, devices.length() - 1) + more + "]");
+        for (String b : FOUR) {
+            hear(gw, b, DARK);
+        }
+    }
+
+    static final List<String> FOUR = List.of("Kitchen 1", "Living room L1", "Bedroom 1", "Bedroom 2");
+
     /**
-     * Zigbee2MQTT sends one message after another: a whole home switched on from dark sent every bulb's first steps
-     * together, and no switch-on could go before all of them, so nothing lit for almost two seconds. Only a few
-     * orders send first steps at once; each next one goes as soon as one ahead of it has switched on.
+     * A whole home switched on from dark sent every bulb's first steps together, and no switch-on could go before all
+     * of them, so nothing lit for almost two seconds. Only a few orders send first steps at once; each next one goes
+     * as soon as one ahead of it has switched on, and is not sent again by the app's own check meanwhile.
      */
     @Test
     void onlyAFewOrdersSendTheirFirstStepsAtOnce() throws Exception {
         List<String> sent = new ArrayList<>();
         MqttGateway gw = wired(sent);
         try {
-            // A second Innr bulb, so three can be switched on.
-            String bedroom = ",{\"ieee_address\":\"0x0000000000a00008\",\"type\":\"Router\",\"friendly_name\":\"Bedroom 1\","
-                    + "\"disabled\":false,\"definition\":{\"model\":\"RB 287 C\",\"vendor\":\"Innr\",\"exposes\":[{\"type\":\"light\","
-                    + "\"features\":[{\"name\":\"state\"},{\"name\":\"brightness\"},{\"name\":\"color_xy\"}]}]}}]";
-            String devices = Zigbee2MqttTest.DEVICES.strip();
-            hear(gw, "bridge/devices", devices.substring(0, devices.length() - 1) + bedroom);
-            for (String b : List.of("Kitchen 1", "Living room L1", "Bedroom 1")) {
-                hear(gw, b, DARK);
-            }
+            fourDark(gw);
             sent.clear();
-            for (String b : List.of("Kitchen 1", "Living room L1", "Bedroom 1")) {
+            for (String b : FOUR) {
                 gw.send(b, new Change(true, 200, null, "#ff0000", 0.5));
             }
-            assertThat(sent).hasSize(4).noneMatch(m -> m.startsWith("zigbee2mqtt/Bedroom 1/"));
+            assertThat(sent).hasSize(6).noneMatch(m -> m.startsWith("zigbee2mqtt/Bedroom 2/"));
+            assertThat(gw.busy("Bedroom 2")).isTrue();
             hear(gw, "Kitchen 1", "{\"state\":\"OFF\",\"brightness\":2}");
             hear(gw, "Kitchen 1", "{\"color\":{\"x\":0.6987,\"y\":0.2995}}");
-            assertThat(sent).hasSize(7);
-            assertThat(sent.get(4)).isEqualTo("zigbee2mqtt/Kitchen 1/set {\"state\":\"ON\",\"brightness\":200,\"transition\":0.5}");
-            assertThat(sent.subList(5, 7)).allMatch(m -> m.startsWith("zigbee2mqtt/Bedroom 1/set"));
-            // One that cannot be heard from still lets the next go, once its wait is up.
+            assertThat(sent).hasSize(9);
+            assertThat(sent.get(6)).isEqualTo("zigbee2mqtt/Kitchen 1/set {\"state\":\"ON\",\"brightness\":200,\"transition\":0.5}");
+            assertThat(sent.subList(7, 9)).allMatch(m -> m.startsWith("zigbee2mqtt/Bedroom 2/set"));
+            assertThat(gw.busy("Kitchen 1")).isFalse();
+            // One never heard from still switches on, once its wait is up.
             Thread.sleep(MqttGateway.FIRST_STEPS_MS + 300);
-            assertThat(sent).hasSize(9).anyMatch(m -> m.startsWith("zigbee2mqtt/Living room L1/set {\"state\":\"ON\""));
+            assertThat(sent).anyMatch(m -> m.startsWith("zigbee2mqtt/Living room L1/set {\"state\":\"ON\""));
+        } finally {
+            gw.stop();
+        }
+    }
+
+    /**
+     * Kitchen bulbs that lost their first steps on the way kept their turn for the whole wait, so the bulbs behind
+     * them stayed dark for seconds. Now a turn ends after a moment even unconfirmed, and the next order starts.
+     */
+    @Test
+    void aBulbThatLostItsFirstStepsDoesNotKeepTheOthersDark() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        try {
+            fourDark(gw);
+            sent.clear();
+            long start = System.currentTimeMillis();
+            for (String b : FOUR) {
+                gw.send(b, new Change(true, 200, null, "#ff0000", 0.5));
+            }
+            assertThat(sent).hasSize(6);
+            // Nothing is ever confirmed: the fourth bulb still starts once a turn is up, before any wait is.
+            while (sent.size() < 8 && System.currentTimeMillis() - start < MqttGateway.FIRST_STEPS_MS) {
+                Thread.sleep(10);
+            }
+            List<String> now = List.copyOf(sent);
+            assertThat(now).hasSizeGreaterThanOrEqualTo(8);
+            assertThat(now.subList(6, 8)).allMatch(m -> m.startsWith("zigbee2mqtt/Bedroom 2/set"));
+            assertThat(now).noneMatch(m -> m.contains("\"state\":\"ON\""));
         } finally {
             gw.stop();
         }

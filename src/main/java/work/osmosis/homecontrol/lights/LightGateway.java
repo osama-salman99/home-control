@@ -13,8 +13,9 @@ public interface LightGateway {
     void send(String name, Change change);
 
     /**
-     * Whether {@code name} is a bulb a message could not reach lately: it is sent nothing more until it answers, and
-     * its newest order then (see {@link MqttGateway#HOLD_MS}).
+     * Whether {@code name} is a bulb a message could not reach lately (it is sent nothing more until it answers, and
+     * its newest order then, see {@link MqttGateway#HOLD_MS}), or one whose order the gateway still holds back for
+     * its turn or its first steps: either way, sending it again now would only add to the queue.
      */
     default boolean busy(String name) {
         return false;
