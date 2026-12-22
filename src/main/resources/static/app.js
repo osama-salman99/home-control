@@ -6,8 +6,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   var house = null;
   // What the person signed in may do here, from the login service (/osmosis/me): null until it has said. A guest
-  // sees and switches the lights; only someone who may see the whole house gets the sensor, the speaker, the energy,
-  // the settings and the phone's notifications.
+  // gets the same page and switches the lights; only someone who may see the whole house gets the sensor, the speaker,
+  // the energy, the settings and the phone's notifications. A guest sees those in place, greyed out and empty (html.guest).
   var access = null;
   var scenes = [];
   var csrf = null;
@@ -55,8 +55,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var sensor = null;
   var sensorCard = null;
   var planEl = null;
-  // The Whole home card of the list of cards (a guest's page), which carries the switch for the lights following the
-  // sensor. The two screens have no such card: the whole home's sheet opens from the middle of the ring round
+  // The Whole home card of the list of cards (the page when the floor plan could not be fetched), which carries the
+  // switch for the lights following the sensor. The two screens have no such card: the whole home's sheet opens from the middle of the ring round
   // the round power button, and carries that switch itself.
   var homeCard = null;
   // The area of the floor plan each person it follows is in ("LIVING_ROOM", "BEDROOM", ...), from the rule.
@@ -106,11 +106,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   });
 
   // ── The two screens ──
-  // For someone who sees the whole house the page is two screens: the flat's plan standing upright with a round icon
+  // The page is two screens, for the owner and a guest alike: the flat's plan standing upright with a round icon
   // in each room, then the house's things (the washer and the dryer, the speaker, the readings, the whole home).
   // Under 720px wide (a phone) they are swiped sideways, with two dots at the bottom. From 720px (a tablet, a
   // computer) both stand side by side, the plan on the left, with the whole home's history under the things,
-  // so every size of screen gets the same page. A guest keeps the list of room cards. Laid out by
+  // so every size of screen gets the same page. Laid out by
   // width, never by which way the screen is held; the page is rebuilt when the width crosses.
   // A phone held sideways (app.css, "A phone on its side") shows both at once too, however narrow it is.
   var NARROW = matchMedia('(max-width: 559.98px), (max-width: 719.98px) and (min-height: 480.02px), (max-width: 719.98px) and (orientation: portrait)');
@@ -121,11 +121,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // the background and loads it again, it opens on the screen it was on.
   var SCREEN_KEY = 'page-screen', screenAt = 0;
   try { screenAt = sessionStorage.getItem(SCREEN_KEY) === '1' ? 1 : 0; } catch (e) {}
-  function paged() { return wholeHouse() && !flatFailed; }
+  function paged() { return !!access && !flatFailed; }
   // Swiped sideways (a phone), not side by side.
   function swiped() { return NARROW.matches; }
-  // The page's styles for the two screens hang on this class; index.html sets it before the first frame for someone
-  // who saw the whole house last time, so the placeholders already stand as two screens.
+  // The page's styles for the two screens hang on this class; index.html sets it before the first frame, so the
+  // placeholders already stand as two screens.
   function setPaged(on) { document.documentElement.classList.toggle('paged', !!on); }
 
   // The dots follow the finger: the lit one moves with the pager on every scroll, not only once it has landed,
@@ -545,6 +545,17 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   function wholeHouse() { return !!access && access.whole; }
 
+  // A guest gets the owner's page; what they may not use is greyed out, empty and can't be pressed. The look hangs on
+  // html.guest (app.css), each such thing carries .locked, and lock() makes it unpressable.
+  function setGuest(on) { document.documentElement.classList.toggle('guest', !!on); }
+  function guest() { return !!access && !access.whole; }
+  function lock(root) {
+    Array.prototype.forEach.call(root.querySelectorAll('.locked, .locked button, .locked select'), function (el) {
+      if (el.matches('button, select')) { el.disabled = true; }
+      el.setAttribute('aria-disabled', 'true');
+    });
+  }
+
   // Asked once at the start: the login wall answers who this is and what they hold here.
   var accessRetryMs = 2000;
   // The first answer comes from the request the page's head already sent (window.__boot), the same request made earlier.
@@ -577,15 +588,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
           return;
         }
         access = { whole: whole };
+        setGuest(!whole);
+        loadFlat();
         if (whole) {
           startWholeHouse();
         } else {
-          // The faint cards for what a guest never gets go before anyone sees the rooms.
-          Array.prototype.forEach.call($('rooms').querySelectorAll('[data-whole]'), function (g) { g.remove(); });
-          setPaged(false);
           rememberWhole(false);
           $('pushask').hidden = true;
-          ghosts = $('rooms').innerHTML;
         }
         built = '';
         render();
@@ -1075,7 +1084,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   function paintLeftOn() {
-    var el = sheet && sheet.target.kind === 'all' && sheet.el.querySelector('[data-set="lefton"]');
+    var el = !guest() && sheet && sheet.target.kind === 'all' && sheet.el.querySelector('[data-set="lefton"]');
     paintSetter(el, LEFT_ON_CHOICES, leftOn.afterMinutes, minutesShort, function (v) {
       return v === 0 ? 'Never tell me' : 'Tell me after ' + (v % 60 ? v + ' minutes' : v === 60 ? '1 hour' : (v / 60) + ' hours');
     });
@@ -2379,7 +2388,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // The floor plan the card's map and the 3D view share. Its own version in the address, like the 3D view's.
   function version() { return encodeURIComponent((($('osmosis-ver') || {}).textContent || '').trim()); }
+  var flatAsked = false;
   function loadFlat() {
+    if (flatAsked) { return; }
+    flatAsked = true;
     var load = function () { return import('/flat.js?v=' + version()); };
     (early('flat') || load()).catch(load).then(function (m) { flat = m; paintMap(); })
       .catch(function () { flatFailed = true; /* the wide screen's map stays empty; the phone gets the list of rooms */ })
@@ -2419,7 +2431,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       return '<div class="plan-box" data-start-whole><div class="plan-rooms"></div><div class="plan-art"></div>' +
         '<div class="plan-icons"></div></div><p class="plan-note"></p>' +
         '<div class="plan-side">' +
-        (sensor ? '<button class="plan-sensor" type="button" aria-label="Sensor: what it sees">' + RADAR + '</button>' : '') +
+        (sensor || guest() ? '<button class="plan-sensor' + (guest() ? ' locked' : '') + '" type="button" aria-label="Sensor: what it sees">' + RADAR + '</button>' : '') +
         '<button class="pall" id="homepower" type="button" aria-label="Switch every light off">' + HOUSE + '</button></div>';
     }
     return '<div class="plan-box"><div class="plan-rooms"></div><div class="plan-art"></div>' +
@@ -2447,7 +2459,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // what the sensor sees instead.
   function openRoom(name) {
     var card = cards.filter(function (c) { return c.target.kind === 'room' && c.target.name === name; })[0];
-    if (!card) { if (sensor) { openSensorSheet(); } } else if (settable(card.target)) { openSheet(card.target); }
+    if (!card) { if (sensor && !guest()) { openSensorSheet(); } } else if (settable(card.target)) { openSheet(card.target); }
   }
 
   function paintMap() {
@@ -2469,10 +2481,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         return '<div class="pspot" data-area="' + a.id + '" style="' + spotOn(a.icon || a.at) + '">' +
           '<button class="picon" type="button" data-room="' + esc(a.name) + '" aria-label="' + esc(a.name) + '">' + (ROOM_ICONS[a.id] || SUN) + '</button>' +
           '<span class="punder"><span class="pwho" aria-hidden="true"></span><span class="pnow"></span></span></div>';
-      }).join('') + (laundry && laundry.length && flat.MACHINES
-        ? '<div class="pspot wash" style="' + spotOn(flat.MACHINES) + '"><button class="pwash" type="button" aria-label="Washer and dryer">' + WASHER + '</button></div>' : '');
+      }).join('') + ((laundry && laundry.length || guest()) && flat.MACHINES
+        ? '<div class="pspot wash' + (guest() ? ' locked' : '') + '" style="' + spotOn(flat.MACHINES) + '"><button class="pwash" type="button" aria-label="Washer and dryer">' + WASHER + '</button></div>' : '');
       var wash = planEl.querySelector('.pwash');
-      if (wash) { wash.addEventListener('click', function () { goTo(1); }); }
+      if (wash && !guest()) { wash.addEventListener('click', function () { goTo(1); }); }
+      lock(planEl);
     }
     planEl.querySelectorAll('.proom, .picon').forEach(function (b) {
       b.addEventListener('click', function () { openRoom(b.getAttribute('data-room')); });
@@ -2534,6 +2547,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       icon.setAttribute('aria-label', said);
       icon.classList.toggle('lit', lit);
       icon.classList.toggle('none', !t);
+      // A room with no lights of its own opens what the sensor sees, which a guest may not.
+      var off = !t && guest();
+      if (icon.disabled !== off) { icon.classList.toggle('locked', off); icon.disabled = off; if (off) { icon.setAttribute('aria-disabled', 'true'); } else { icon.removeAttribute('aria-disabled'); } }
       icon.classList.toggle('shut', !!t && (!up || cut));
       // Switched off at the wall on purpose is calm; bulbs that simply stopped answering get the ember dot.
       icon.classList.toggle('lost', !!t && (!up || (cut && !s.cut)));
@@ -2986,6 +3002,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var paused = sensorAway() ? tag('Sensor off') : '';
     if (!set) { box.querySelector('small').innerHTML = paused || (living === kitchen ? '' : tag((living ? 'Living room' : 'Kitchen') + ' only')); return; }
     set.hidden = !on;
+    if (guest()) { box.querySelector('small').innerHTML = paused || (living === kitchen ? '' : tag((living ? 'Living room' : 'Kitchen') + ' only')); return; }
     paintSetter(set, OFF_CHOICES, reflex.offAfter, secondsShort, function (v) { return 'Off ' + secondsLong(v) + ' after you leave'; });
     // The switch says all or none; a chip appears only when one room follows and the other doesn't.
     box.querySelector('small').innerHTML = paused || (living === kitchen ? '' : tag((living ? 'Living room' : 'Kitchen') + ' only'));
@@ -2999,7 +3016,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // The phone is told when a light or the speaker has been on this long with nobody seen.
   function leftOnHtml() {
-    return '<div class="lefton"><h3>Reminders</h3><div class="follow"><div class="names"><span class="bname">Left on with nobody home</span></div>' +
+    return '<div class="lefton' + (guest() ? ' locked' : '') + '"><h3>Reminders</h3><div class="follow"><div class="names"><span class="bname">Left on with nobody home</span></div>' +
       setterHtml('lefton', BELL, 'How long something is on with nobody seen before the phone is told') + '</div></div>';
   }
 
@@ -3187,12 +3204,18 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   function logHtml() {
+    // A guest sees the heading, greyed out, and never the history.
+    if (guest()) { return '<div class="log locked"><button class="log-head" type="button" aria-label="History">' + '<h3>History</h3>' + CHEVRON + '</button></div>'; }
     return '<div class="log" hidden><button class="log-head" type="button" aria-expanded="false" aria-controls="log-body">' +
       '<h3>History</h3>' + CHEVRON + '</button><div class="log-slot" id="log-body"><div class="log-inner">' +
       '<ol></ol><button class="more" type="button" hidden></button></div></div></div>';
   }
 
   function whyNowHtml() {
+    if (guest()) {
+      return '<button class="why-now locked" type="button" aria-label="The last change"><i class="ic">' + CLOCK + '</i><span class="what">' +
+        '<span class="res"><b>Last change</b></span></span>' + CHEVRON + '</button>';
+    }
     // In place from the start (faint until the history arrives), so nothing below it moves when it fills in.
     return '<button class="why-now wait" type="button" aria-label="The last change"><i class="ic"></i><span class="what">' +
       '<span class="res"><b>Last change</b></span><small>Looking it up…</small></span>' + CHEVRON + '</button>';
@@ -3201,7 +3224,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // The sheet's history: the newest change takes you to the list; the list unfolds to the whole day.
   function wireLog(panel) {
     var box = panel.querySelector('.log');
-    if (!box) { return; }
+    if (!box || guest()) { return; }
     logAll = false;
     logOpen = false;
     box.querySelector('.more').addEventListener('click', function () { logAll = !logAll; paintLog(); });
@@ -3401,7 +3424,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   // Every light in the house at once: its name, the scenes (All off floats at the bottom) and the one switch for the sensor.
-  // Only the list of cards has it (a guest's page).
+  // Only the list of cards has it (the page when the floor plan could not be fetched).
   function homeHtml(t) {
     return '<div class="head"><button class="names" type="button" data-open aria-label="' + esc(t.name) + ': every setting">' +
         '<h2>' + esc(t.name) + CHEVRON + '</h2><p class="sub"></p></button></div>' + stripHtml() + followAllHtml();
@@ -3410,9 +3433,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // One switch for every room that can follow the sensor, with how long the lights wait: on the Whole home card where
   // there is one, else in the whole home's sheet.
   function followAllHtml() {
-    // A guest gets the switch too; how long the lights wait stays the owner's.
+    // A guest gets the switch too; how long the lights wait stays the owner's (greyed out and empty for a guest).
     return '<div class="follow" hidden><div class="names"><span class="bname">Lights follow the sensor</span><small></small></div>' +
-      (!wholeHouse() ? '' : setterHtml('off', CLOCK, 'How long the lights wait after the last person leaves')) +
+      setterHtml('off', CLOCK, 'How long the lights wait after the last person leaves', guest() ? 'locked' : '') +
       '<button class="sw" type="button" role="switch" data-follow="' + ALL_ROOMS + '" aria-label="Every room follows the sensor, or none"></button></div>';
   }
 
@@ -3441,9 +3464,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       homeCard = el;
       el.querySelector('.follow .sw').addEventListener('click', function () { switchFollow(ALL_ROOMS); });
     }
-    if (t.kind === 'all' && wholeHouse()) {
+    if (t.kind === 'all' && !guest()) {
       wireSetter(el.querySelector('.follow .set'), function (v) { return post('/api/reflex', { offAfter: v }); });
     }
+    lock(el);
     return { el: el, target: t };
   }
 
@@ -3479,7 +3503,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     setPaged(upright);
     if (upright) { buildPaged(host, list); return; }
     // Two columns on a wide screen (app.css): the home at a glance on one side (the plan and the small tiles), the rooms
-    // on the other. On a guest's phone the columns melt into one list.
+    // on the other; a guest gets only the rooms, in one list.
     var side = wholeHouse() ? document.createElement('div') : null;
     var rooms = document.createElement('div');
     rooms.className = 'col main';
@@ -3582,7 +3606,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     planEl = first;
     first.innerHTML = planHtml(true);
     var eye = first.querySelector('.plan-sensor');
-    if (eye) { eye.addEventListener('click', openSensorSheet); warmSensorView(); }
+    if (eye && !guest()) { eye.addEventListener('click', openSensorSheet); warmSensorView(); }
     // Lit while any light is on: a tap puts the house dark. Dark: a tap switches every light on.
     $('homepower').addEventListener('click', function () {
       change(home(), { on: !(summary(home().members).on > 0) });
@@ -3595,13 +3619,16 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // Screen 2, top row: the washer and the dryer, stacked with the dryer on top, and the speaker.
     var devs = document.createElement('div');
     devs.className = 'devs';
-    var machines = (laundry || []).filter(function (m) { return LAUNDRY[m.id]; })
+    // A guest is shown every one of these in place, greyed out and empty (lock): the machines, the speaker, the readings.
+    var locked = guest() ? ' locked' : '';
+    var machines = (guest() ? [{ id: 'washer' }, { id: 'dryer' }] : laundry || []).filter(function (m) { return LAUNDRY[m.id]; })
       .sort(function (a, b) { return (a.id === 'dryer' ? 0 : 1) - (b.id === 'dryer' ? 0 : 1); });
     if (machines.length) {
       washCard = document.createElement('section');
-      washCard.className = 'card washcard';
+      washCard.className = 'card washcard' + locked;
       washCard.setAttribute('aria-label', 'Washer and dryer');
       washCard.innerHTML = machines.map(function (m) { return machHtml(m.id); }).join('');
+      if (locked) { machines = []; }
       machines.forEach(function (m) {
         var el = washCard.querySelector('[data-machine="' + m.id + '"]');
         el.addEventListener('click', function () { openMachine(m.id); });
@@ -3609,35 +3636,38 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       });
       devs.appendChild(washCard);
     }
-    if (speaker) {
+    if (speaker || locked) {
       speakerCard = document.createElement('section');
-      speakerCard.className = 'card dev speaker';
+      speakerCard.className = 'card dev speaker' + locked;
       speakerCard.innerHTML = speakerDevHtml();
-      speakerCard.querySelector('.spk').addEventListener('click', switchSpeaker);
+      if (locked) { speakerCard.querySelector('.mname').textContent = 'Speaker'; speakerCard.querySelector('.sfig').classList.add('is-off'); }
+      else { speakerCard.querySelector('.spk').addEventListener('click', switchSpeaker); }
       devs.appendChild(speakerCard);
     }
     if (devs.firstChild) { second.appendChild(devs); }
 
     // One wide card: energy, light and CO2 as three columns, each still the button that opens its sheet.
     var trio = document.createElement('section');
-    trio.className = 'card trio';
+    trio.className = 'card trio' + locked;
     trio.setAttribute('aria-label', 'Energy, light and air');
     energyCard = document.createElement('div');
-    energyCard.className = 'tcol energy';
+    energyCard.className = 'tcol energy' + locked;
     energyCard.innerHTML = energyCardHtml();
-    energyCard.querySelector('[data-open]').addEventListener('click', openEnergy);
+    if (!locked) { energyCard.querySelector('[data-open]').addEventListener('click', openEnergy); }
     trio.appendChild(energyCard);
-    if (sensor) {
+    if (sensor || locked) {
       [['light', SUN, 'Light', 'lux', 'Light: how bright it is over time'], ['co2', AIR, 'CO₂', 'ppm', 'Air: the CO₂ level over time']].forEach(function (g) {
         var col = document.createElement('div');
-        col.className = 'tcol air';
+        col.className = 'tcol air' + locked;
         col.innerHTML = gaugeHtml(g[0], g[1], g[2], g[3], g[4]);
-        col.querySelector('[data-air]').addEventListener('click', function () { openAir(g[0]); });
+        if (!locked) { col.querySelector('[data-air]').addEventListener('click', function () { openAir(g[0]); }); }
         trio.appendChild(col);
       });
-      sensorCard = trio;
+      if (sensor) { sensorCard = trio; }
     }
     second.appendChild(trio);
+    lock(first);
+    lock(second);
 
     pagerEl = pager;
     pager.addEventListener('scroll', onPagerScroll, { passive: true });
@@ -3645,9 +3675,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // The whole home's history, a card of its own under the things when the screens stand side by side (app.css hides
     // it on the phone, where it is in the whole home's sheet).
     feedEl = document.createElement('section');
-    feedEl.className = 'card feed';
+    feedEl.className = 'card feed' + locked;
     feedEl.setAttribute('aria-label', 'History');
     feedEl.innerHTML = '<h3>History</h3><div class="log"><ol></ol></div>';
+    if (locked) { feedEl.setAttribute('aria-disabled', 'true'); }
     placeFeed();
     if (lightLog) { paintFeed(); }
     if (feedShown() && !lightLog) { loadLog(); }
@@ -3733,24 +3764,25 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         '<button class="power" type="button" aria-label="' + esc(t.name) + ' on or off">' + POWER + '</button>' +
         '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
       '<div class="panel-body">' +
-        sliderHtml('bri', 'Brightness', SUN, t.name + ' brightness') + (wholeHouse() ? whyNowHtml() : '') +
+        sliderHtml('bri', 'Brightness', SUN, t.name + ' brightness') + whyNowHtml() +
         group('white', 'Whites') + group('colour', 'Colour scenes') +
         '<h3>Warmth</h3>' + sliderHtml('warmth', 'Cool to warm', null, t.name + ' warmth') +
         '<h3>Any colour</h3><div class="swatches">' + COLOURS.map(function (c) {
           return '<button class="swatch" type="button" style="--s:' + c + '" data-colour="' + pure(c) + '" aria-label="Colour ' + c + '"></button>';
         }).join('') + '</div>' + bulbs + (REFLEX_ROOMS[room] ? followHtml(room) : '') +
         (t.kind === 'all' && !homeCard ? '<div class="reflex all" hidden><h3>Sensor</h3>' + followAllHtml() + '</div>' : '') +
-        (t.kind === 'all' && wholeHouse() ? leftOnHtml() : '') + (wholeHouse() ? logHtml() : '') +
+        (t.kind === 'all' ? leftOnHtml() : '') + logHtml() +
       '</div>';
     wire(panel, t);
+    lock(panel);
     panel.querySelector('[data-close]').addEventListener('click', closeSheet);
     swipeToClose(panel);
     sheet = { el: panel, target: t };
     wireLog(panel);
     var waitSet = panel.querySelector('.reflex.all [data-set="off"]');
-    if (waitSet) { wireSetter(waitSet, function (v) { return post('/api/reflex', { offAfter: v }); }); }
+    if (waitSet && !guest()) { wireSetter(waitSet, function (v) { return post('/api/reflex', { offAfter: v }); }); }
     var leftOnSet = panel.querySelector('[data-set="lefton"]');
-    if (leftOnSet) {
+    if (leftOnSet && !guest()) {
       wireSetter(leftOnSet, function (v) { return post('/api/left-on', { afterMinutes: v }); });
       paintLeftOn();
     }
@@ -4191,7 +4223,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (!house || !access || opening || holding || batching) { return; }
     // The phone's two screens are drawn from the floor plan's file: until it is in (or could not be fetched, and the
     // phone gets the list instead) the placeholders stay, so the plan never drops in after the rest.
-    if (wholeHouse() && NARROW.matches && !flat && !flatFailed) { return; }
+    if (NARROW.matches && !flat && !flatFailed) { return; }
     var link = house.link, up = link === 'CONNECTED';
     status(link);
     var list = targets();
@@ -4758,7 +4790,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     });
   }
   // The buttons the ring hangs on: the round room buttons on the phone's plan and its whole-home power button. The
-  // list of rooms that guests and wide screens see keeps its plain taps: there a finger on the plan must still scroll.
+  // list of room cards (the page when the floor plan could not be fetched) keeps its plain taps.
   var HOLD_ROOMS = 'button.picon[data-room]';
   var HOLD_HOME = '[data-home-power], #homepower';
   attachHoldMenus(document);
@@ -4928,14 +4960,12 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     access = { whole: !!me.whole, kept: true };
     keptScenes = snap.get('scenes', KEPT_FOR);
     try { if (keptScenes) { scenes = JSON.parse(keptScenes); } } catch (e) { keptScenes = null; }
+    setGuest(!access.whole);
     if (access.whole) {
       energy = keptJson('energy');
       placement = keptJson('placement');
     } else {
-      Array.prototype.forEach.call($('rooms').querySelectorAll('[data-whole]'), function (g) { g.remove(); });
-      setPaged(false);
       $('pushask').hidden = true;
-      ghosts = $('rooms').innerHTML;
     }
     replaying = true;
     STREAM_ORDER.forEach(function (name) {
@@ -4947,13 +4977,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     opening = false;
     render();
     holding = true;
-    if (access.whole) {
-      // The opening waits for the floor plan's map too, so it never pops in mid-move (at most 1.8 s, the opening's own cap).
-      try { window.osmosisStartHold = new Promise(function (r) { mapIn = r; }); } catch (e) {}
-      startWholeHouse();
-    } else {
-      snap.drawn();
-    }
+    // The opening waits for the floor plan's map too, so it never pops in mid-move (at most 1.8 s, the opening's own cap).
+    try { window.osmosisStartHold = new Promise(function (r) { mapIn = r; }); } catch (e) {}
+    loadFlat();
+    if (access.whole) { startWholeHouse(); }
   }
 
   // Fresh news while the kept picture shows waits in line; the stream's opening has all arrived once the daylight plan
@@ -5023,7 +5050,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (wholeStarted) { return; }
     wholeStarted = true;
     rememberWhole(true);
-    loadFlat();
     setUpPush();
     loadEnergy();
     setInterval(loadEnergy, 60000);

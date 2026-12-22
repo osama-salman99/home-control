@@ -9,7 +9,7 @@
 <style>html{background:#150E0D}@media (prefers-color-scheme: light){html{background:#F8F2F1}}</style>
 <!-- The first data is asked for here, while the styles and the script still load, rather than once app.js has run: who
      this is, the scenes, and the live stream of the house (what it says before app.js listens is kept for it), plus the
-     floor plan's drawing for someone who saw the whole house last time. app.js takes these over (window.__boot). -->
+     floor plan's drawing. app.js takes these over (window.__boot). -->
 <script>
 (function () {
   var b = window.__boot = { q: [] };
@@ -23,13 +23,11 @@
       es.addEventListener(t, function (e) { if (b.q) { b.q.push(e); } });
     });
     es.addEventListener('error', function () { b.failed = true; });
-    if (localStorage.getItem('home-control-whole-house') === '1') {
-      b.flat = import('/flat.js?v=@OSMOSIS_VERSION@');
-      b.flat.catch(function () {});
-      /* Someone who sees the whole house gets two screens (app.css, html.paged), swiped on a phone and side by side from 720px wide: the
-         placeholders stand that way from the first frame. A guest keeps the list. */
-      document.documentElement.classList.add('paged');
-    }
+    b.flat = import('/flat.js?v=@OSMOSIS_VERSION@');
+    b.flat.catch(function () {});
+    /* The page is two screens (app.css, html.paged), swiped on a phone and side by side from 720px wide: the
+       placeholders stand that way from the first frame. */
+    document.documentElement.classList.add('paged');
   } catch (e) {}
 })();
 </script>
@@ -110,20 +108,19 @@ document.write('<script src="' + osmosisRoot + '/osmosis-start.js?2"><\/script>'
   </header>
   <main id="page"><div class="list" id="rooms">
     <!-- Faint cards where the rooms will appear, until home first answers: three rooms, the speaker, the sensor, energy, then the whole house.
-         data-whole: only for someone who may see the whole house; a guest's page drops them. -->
-    <!-- Two columns on a wide screen: the home at a glance (plan and tiles), then the rooms; on a guest's phone one list. -->
-    <div class="col side" data-whole>
-      <section class="card plan ghost" aria-hidden="true" data-whole><i class="g-plan"></i></section>
-      <div class="minis ghost-minis" aria-hidden="true" data-whole><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section></div>
+         Only shown if the floor plan could not be fetched: the page is then a list of cards, in two columns on a wide screen. -->
+    <div class="col side">
+      <section class="card plan ghost" aria-hidden="true"><i class="g-plan"></i></section>
+      <div class="minis ghost-minis" aria-hidden="true"><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section><section class="card mini ghost"><i class="g-tile"></i><i class="g-val"></i></section></div>
     </div>
     <div class="col main">
       <section class="card ghost" aria-hidden="true"><span class="g-head"><span><i class="g-name" style="--w:100px"></i><span class="g-chips"><i></i><i style="--w:59px"></i></span></span><i class="g-power"></i></span><span class="g-strip"><i></i><i></i><i></i><i></i><i></i></span></section>
       <section class="card ghost" aria-hidden="true"><span class="g-head"><span><i class="g-name" style="--w:138px"></i><span class="g-chips"><i></i><i style="--w:59px"></i></span></span><i class="g-power"></i></span><span class="g-strip"><i></i><i></i><i></i><i></i><i></i></span></section>
       <section class="card ghost" aria-hidden="true"><span class="g-head"><span><i class="g-name" style="--w:118px"></i><span class="g-chips"><i></i><i style="--w:59px"></i></span></span><i class="g-power"></i></span><span class="g-strip"><i></i><i></i><i></i><i></i><i></i></span></section>
-      <section class="card home ghost" aria-hidden="true"><span class="g-head"><span><i class="g-name" style="--w:150px"></i><span class="g-chips"><i></i></span></span></span><span class="g-strip"><i></i><i></i><i></i><i></i><i></i></span><span class="g-follow" data-whole><i></i><i></i></span></section>
+      <section class="card home ghost" aria-hidden="true"><span class="g-head"><span><i class="g-name" style="--w:150px"></i><span class="g-chips"><i></i></span></span></span><span class="g-strip"><i></i><i></i><i></i><i></i><i></i></span><span class="g-follow"><i></i><i></i></span></section>
     </div>
-    <!-- On a phone, for someone who sees the whole house: two screens side by side, the plan with its two round buttons, then the things. -->
-    <div class="pager" aria-hidden="true" data-whole>
+    <!-- The two screens, the plan with its two round buttons, then the things. -->
+    <div class="pager" aria-hidden="true">
       <div class="pscreen plan"><div class="plan-box ghost"><i></i></div><div class="plan-side ghost"><i></i><i></i></div></div>
       <div class="pscreen things"><div class="devs"><section class="card ghost"><i></i></section><section class="card ghost"><i></i></section></div><section class="card trio ghost"><i></i><i></i><i></i></section></div>
     </div>

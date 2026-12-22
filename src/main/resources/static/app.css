@@ -2045,3 +2045,13 @@ html.ios-app .hm-safe { top: calc(max(env(safe-area-inset-top), var(--safe-top-l
     .m-ask-name { margin-top: 0; font-size: 17px; }
     .m-ask-btns { margin-top: 10px; }
 }
+
+/* ── A guest's page ──
+   A guest gets the owner's page. What they may not use (the sensor, the machines, the speaker, the readings, the
+   history, the settings) stands in its place greyed out: no colour, faint, empty and not pressable (app.js lock()).
+   What they may use (the rooms, the scenes, the follow switches) keeps its full colour. */
+html.guest .locked { filter: grayscale(1) contrast(.8); opacity: .42; pointer-events: none; cursor: default; }
+html.guest .locked .locked { filter: none; opacity: 1; }
+html.guest .card.locked { box-shadow: none; }
+/* Where the sensor stands is the owner's to know: a guest's plan has no sensor on it. */
+html.guest .plan-art .eye { display: none; }
