@@ -217,6 +217,31 @@ class MqttGatewayTest {
         }
     }
 
+    /**
+     * A room's bulbs are asked how they really are once its fade is over: Zigbee2MQTT shows a room's bulbs as told
+     * whether they took the message or not, so a bulb left nearly dark would never be sent its order again.
+     */
+    @Test
+    void aRoomsBulbsAreAskedHowTheyAreAfterTheFade() throws Exception {
+        List<String> sent = new ArrayList<>();
+        List<String> asked = new ArrayList<>();
+        MqttGateway gw = wired(sent, new ArrayList<>(), asked);
+        try {
+            asked.clear();
+            gw.send("Kitchen", new Change(true, 254, 156, null, 0.0));
+            gw.send("Kitchen", new Change(null, 200, null, null, 0.0));
+            assertThat(asked).isEmpty();
+            Thread.sleep(MqttGateway.READ_BACK_MS + 400);
+            // Once, for the newest order, and only for what it set (beside the usual check that the bulbs answer).
+            asked.removeIf(a -> a.endsWith("/get {\"state\":\"\"}"));
+            assertThat(asked).isNotEmpty().allMatch(a -> a.endsWith("/get {\"state\":\"\",\"brightness\":\"\"}"))
+                    .anyMatch(a -> a.startsWith("zigbee2mqtt/Kitchen 1/get"));
+            assertThat(asked.stream().distinct().count()).isEqualTo(asked.size());
+        } finally {
+            gw.stop();
+        }
+    }
+
     /** If Zigbee2MQTT never says, the switch-on goes anyway, a moment later. */
     @Test
     void theSwitchOnGoesAnywayIfZigbee2MqttStaysQuiet() throws Exception {
@@ -416,6 +441,10 @@ class MqttGatewayTest {
     }
 
     private static MqttGateway wired(List<String> sent, List<String> settings) throws Exception {
+        return wired(sent, settings, new ArrayList<>());
+    }
+
+    private static MqttGateway wired(List<String> sent, List<String> settings, List<String> asked) throws Exception {
         Standby standby = mock(Standby.class);
         when(standby.active()).thenReturn(true);
         MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", standby);
@@ -427,6 +456,8 @@ class MqttGatewayTest {
             String body = new String((byte[]) i.getArgument(1), StandardCharsets.UTF_8);
             if (topic.endsWith("/set")) {
                 (body.contains("execute_if_off") ? settings : sent).add(topic + " " + body);
+            } else if (topic.endsWith("/get")) {
+                asked.add(topic + " " + body);
             }
             return null;
         });

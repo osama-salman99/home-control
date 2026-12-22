@@ -180,6 +180,17 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     record Order(Change change, long at) {
     }
 
+    /**
+     * How long after a room's fade ends each of its bulbs is asked how it really is. A message to a room goes to all
+     * its bulbs at once with no answer from any of them, and Zigbee2MQTT then shows each bulb as told, whether it took
+     * the message or not: the bedroom once stayed nearly dark after a theme for the whole home while Zigbee2MQTT
+     * said it was at full. Asked, the bulb says its real state and level, so a bulb that ended up wrong is sent its
+     * order again a moment later (see {@code Lights.settle}).
+     */
+    static final long READ_BACK_MS = 1500;
+    /** The asking still to come after each room's latest order, by room. */
+    private final Map<String, ScheduledFuture<?>> readBacks = new ConcurrentHashMap<>();
+
     /** Where each order's timings go (see {@link LightTimings}); none in tests unless given. */
     private volatile LightTimings timings;
     /** Orders not yet heard at the lights, by the name they went to, with how long each step took. */
@@ -737,6 +748,9 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             }, HEARD_WITHIN_MS);
         }
         List<String> members = model.members(name);
+        if (!members.isEmpty()) {
+            readBack(name, change);
+        }
         long now = System.currentTimeMillis();
         for (String b : members.isEmpty() ? List.of(name) : members) {
             if (Boolean.TRUE.equals(change.on()) || change.on() == null && change.brightness() != null) {
@@ -744,6 +758,32 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             } else if (Boolean.FALSE.equals(change.on())) {
                 switching.remove(b);
             }
+        }
+    }
+
+    /** Asks each bulb of {@code room} how it is once {@code change}'s fade is over; a newer order asks later instead. */
+    private void readBack(String room, Change change) {
+        long fade = Math.round((change.transition() == null ? Lights.FADE : change.transition()) * 1000);
+        String ask = Zigbee2Mqtt.ask(change);
+        ScheduledFuture<?> next = schedule(() -> {
+            readBacks.remove(room);
+            if (!standby.active()) {
+                return;
+            }
+            for (String bulb : model.members(room)) {
+                if (busy(bulb)) {
+                    continue;
+                }
+                try {
+                    publish(base + "/" + bulb + "/get", ask);
+                } catch (IllegalStateException e) {
+                    return;
+                }
+            }
+        }, fade + READ_BACK_MS);
+        ScheduledFuture<?> before = readBacks.put(room, next);
+        if (before != null) {
+            before.cancel(false);
         }
     }
 

@@ -440,6 +440,25 @@ public final class Zigbee2Mqtt {
     }
 
     /** What to send on {@code <name>/get} so a bulb says how it is. */
+    /**
+     * What to ask a bulb after {@code change}: whether it is on, and what the change set (its level, warmth or
+     * colour), each a read the bulb answers.
+     */
+    public static String ask(Change change) {
+        ObjectNode p = JSON.createObjectNode();
+        p.put("state", "");
+        if (change.brightness() != null || Boolean.TRUE.equals(change.on())) {
+            p.put("brightness", "");
+        }
+        if (change.warmth() != null) {
+            p.put("color_temp", "");
+        }
+        if (change.colour() != null) {
+            p.put("color", "");
+        }
+        return p.toString();
+    }
+
     public static String askAll() {
         return "{\"state\":\"\",\"brightness\":\"\",\"color_temp\":\"\",\"color\":\"\"}";
     }
