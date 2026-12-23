@@ -47,6 +47,7 @@ import work.osmosis.homecontrol.web.FakeLogin;
         // Totals in memory only, so a test run leaves no file behind.
         "home.energy.file=",
         "home.sensor.record-dir=",
+        "home.sensor.rooms-file=",
         "home.left-on.file=",
         // The lights rule off (see the class): following the pretend sensor it switches the kitchen in the
         // background, and the tests that check nothing was sent would fail now and then under load.
@@ -191,6 +192,34 @@ class ApiTest {
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/sensor/spot").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"x\": 1, \"z\": 1}"))
                 .andExpect(status().is3xxRedirection());
+    }
+
+    @Test
+    void listsTheSensorsByNumberAndLabelsOneWithARoom() throws Exception {
+        mvc.perform(get("/api/sensors").cookie(SIGNED_IN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].number").value(1))
+                .andExpect(jsonPath("$[0].now.co2").isNumber())
+                .andExpect(jsonPath("$[1].now.present").value(true))
+                .andExpect(jsonPath("$[1].now.co2").isEmpty())
+                .andExpect(jsonPath("$[1].room").isEmpty())
+                .andExpect(jsonPath("$[2].now.online").value(false));
+        mvc.perform(post("/api/sensors/2/room").cookie(SIGNED_IN).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"room\": \"KITCHEN\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[1].room").value("KITCHEN"));
+        mvc.perform(post("/api/sensors/2/room").cookie(SIGNED_IN).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"room\": null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[1].room").isEmpty());
+        mvc.perform(post("/api/sensors/9/room").cookie(SIGNED_IN).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"room\": \"KITCHEN\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/api/sensors/2/room").cookie(SIGNED_IN).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"room\": \"GARAGE\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/sensors")).andExpect(status().is3xxRedirection());
     }
 
     @Test

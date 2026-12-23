@@ -63,6 +63,9 @@ home:
     base-topic: zigbee2mqtt
     # The radar sensor's ESPHome topic prefix.
     sensor-topic: ${HOME_SENSOR_TOPIC:sensor/}
+    # Further radar sensors' prefixes, comma-separated (HOME_MORE_SENSOR_TOPICS): numbers 2, 3 and so on in this
+    # order. They are recorded and shown, and switch no lights. Empty: only the one above.
+    more-sensor-topics: ${HOME_MORE_SENSOR_TOPICS:}
   daylight:
     # The share of the brightest daylight the living room is kept at, as picked on the page.
     file: data/daylight.json
@@ -96,6 +99,8 @@ home:
     # (a year, about 1 GB, to learn from). The page plays back and charts the last keep-days of it.
     # Only on the VPS, and only shown to someone signed in. Empty to record nothing.
     record-dir: data/sensor
+    # The room picked on the page for each sensor, by number. Empty to keep them in memory only.
+    rooms-file: data/sensor-rooms.json
     record-keep-days: 365
     keep-days: 7
     # "I'm in the living room" / "I'm not": one line per tap with what the sensor saw, read later by hand.

@@ -86,6 +86,7 @@ the same way (upper case, dots and dashes as underscores).
 | `HOME_MQTT_PASSWORD` | *(empty)* | Its password. |
 | `HOME_MQTT_BASE_TOPIC` | `zigbee2mqtt` | Zigbee2MQTT's base topic (the `<base>` above). |
 | `HOME_SENSOR_TOPIC` | `sensor/` | The radar sensor's ESPHome topic prefix. |
+| `HOME_MORE_SENSOR_TOPICS` | *(empty)* | Further radar sensors' prefixes, comma-separated: sensors 2, 3 and so on. They are recorded and shown with a room picker, and switch no lights yet. |
 | `HOME_PRICE_PER_KWH` | `0.30` | What a kWh costs, for the energy card. |
 | `HOME_SHARED_WITH` | *(empty)* | One other site (its origin) that may read the sensor and the lights with the visitor's login, such as a floor-plan app. Empty: none. |
 | `HOME_ALERTS_NTFY_URL` | *(empty)* | An ntfy topic's full address, used when the phone has no push sign-up. Empty: no ntfy. Anyone who knows a topic's name can read it, so pick a long random one. |

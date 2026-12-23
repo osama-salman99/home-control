@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.List;
+import java.util.function.IntConsumer;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -221,6 +222,13 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     }
     private final LivingSensor sensor = new LivingSensor();
     private final List<Runnable> sensorListeners = new CopyOnWriteArrayList<>();
+    /** The further sensors by number, from 2 up, each with its topic prefix. */
+    private final Map<Integer, Further> further = new LinkedHashMap<>();
+    private final List<IntConsumer> furtherListeners = new CopyOnWriteArrayList<>();
+
+    private record Further(String prefix, LivingSensor sensor) {
+    }
+
     private final Map<String, Machine> laundry = new ConcurrentHashMap<>();
     private final List<Runnable> laundryListeners = new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -242,14 +250,41 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                        @Value("${home.mqtt.username:}") String username,
                        @Value("${home.mqtt.password:}") String password,
                        @Value("${home.mqtt.base-topic:zigbee2mqtt}") String base,
-                       @Value("${home.mqtt.sensor-topic:sensor/}") String sensorTopic, Standby standby) {
+                       @Value("${home.mqtt.sensor-topic:sensor/}") String sensorTopic,
+                       @Value("${home.mqtt.more-sensor-topics:}") List<String> moreSensorTopics, Standby standby) {
         this.url = url.trim();
-        this.SENSOR = sensorTopic.endsWith("/") ? sensorTopic : sensorTopic + "/";
+        this.SENSOR = prefix(sensorTopic);
+        for (String t : moreSensorTopics) {
+            if (!t.isBlank()) {
+                further.put(further.size() + 2, new Further(prefix(t), new LivingSensor()));
+            }
+        }
         this.standby = standby;
         this.username = username;
         this.password = password;
         this.base = base;
         this.link = this.url.isEmpty() ? Link.NOT_SET_UP : Link.CONNECTING;
+    }
+
+    private static String prefix(String topic) {
+        String t = topic.trim();
+        return t.endsWith("/") ? t : t + "/";
+    }
+
+    /** What the app reads of a sensor. */
+    private static List<String> sensorTopics(String prefix) {
+        return List.of(prefix + "status", prefix + "sensor/+/state", prefix + "binary_sensor/+/state",
+                prefix + "select/ld2412_distance_resolution/state");
+    }
+
+    /** The hub is out of reach, so no sensor can be heard. */
+    private void sensorsOffline() {
+        sensor.offline();
+        sensorListeners.forEach(Runnable::run);
+        further.forEach((number, f) -> {
+            f.sensor().offline();
+            furtherListeners.forEach(l -> l.accept(number));
+        });
     }
 
     @PostConstruct
@@ -357,8 +392,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         if (s != null) {
             speaker = s.unreachable();
         }
-        sensor.offline();
-        sensorListeners.forEach(Runnable::run);
+        sensorsOffline();
         setLink(Link.CONNECTING);
     }
 
@@ -386,9 +420,11 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         }
         log.info("Connected to the Pi's message hub");
         toldUnreachable = false;
-        String[] topics = {base + "/bridge/state", base + "/bridge/devices", base + "/bridge/groups",
-                base + "/+", base + "/+/availability", base + "/bridge/logging", base + "/" + Zigbee2Mqtt.NETWORK_MAP_REPLY, SPEAKER_STATE, LAUNDRY + "+/state", SENSOR + "status", SENSOR + "sensor/+/state",
-                SENSOR + "binary_sensor/+/state", SENSOR + "select/ld2412_distance_resolution/state"};
+        List<String> listen = new ArrayList<>(List.of(base + "/bridge/state", base + "/bridge/devices", base + "/bridge/groups",
+                base + "/+", base + "/+/availability", base + "/bridge/logging", base + "/" + Zigbee2Mqtt.NETWORK_MAP_REPLY, SPEAKER_STATE, LAUNDRY + "+/state"));
+        listen.addAll(sensorTopics(SENSOR));
+        further.values().forEach(f -> listen.addAll(sensorTopics(f.prefix())));
+        String[] topics = listen.toArray(String[]::new);
         try {
             client.subscribe(topics, new int[topics.length]);
         } catch (MqttException e) {
@@ -409,8 +445,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         if (s != null) {
             speaker = s.unreachable();
         }
-        sensor.offline();
-        sensorListeners.forEach(Runnable::run);
+        sensorsOffline();
         if (!laundry.isEmpty()) {
             laundry.replaceAll((id, m) -> Machine.unreachable(id));
             laundryListeners.forEach(Runnable::run);
@@ -425,6 +460,15 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 sensorListeners.forEach(Runnable::run);
             }
             return;
+        }
+        for (Map.Entry<Integer, Further> e : further.entrySet()) {
+            String prefix = e.getValue().prefix();
+            if (topic.startsWith(prefix)) {
+                if (e.getValue().sensor().accept(topic.substring(prefix.length()), message.getPayload(), message.isRetained())) {
+                    furtherListeners.forEach(l -> l.accept(e.getKey()));
+                }
+                return;
+            }
         }
         if (topic.startsWith(LAUNDRY) && topic.endsWith("/state")) {
             String id = topic.substring(LAUNDRY.length(), topic.length() - "/state".length());
@@ -1100,6 +1144,22 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     @Override
     public void watch(Runnable onReading) {
         sensorListeners.add(onReading);
+    }
+
+    @Override
+    public List<Integer> more() {
+        return List.copyOf(further.keySet());
+    }
+
+    @Override
+    public Reading more(int number) {
+        Further f = further.get(number);
+        return f == null ? null : f.sensor().reading();
+    }
+
+    @Override
+    public void watchMore(IntConsumer onReading) {
+        furtherListeners.add(onReading);
     }
 
     private void publish(String topic, String json) {

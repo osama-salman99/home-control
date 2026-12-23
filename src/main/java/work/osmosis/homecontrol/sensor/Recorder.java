@@ -74,6 +74,12 @@ public class Recorder implements Handover {
         this.clock = clock;
     }
 
+    /** One further sensor's recorder ({@link MoreSensors}, which runs its timers and tells it what was heard). */
+    Recorder(Supplier<Reading> source, Path dir, Duration keep, Supplier<Instant> clock, Standby standby) {
+        this(source, dir, keep, clock);
+        this.standby = standby;
+    }
+
     /** Writes whatever changed since the last call. Called on every message the sensor sends. */
     synchronized void capture() {
         if (dir == null || !standby.active()) {

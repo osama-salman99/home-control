@@ -744,7 +744,7 @@ class LaundryTest {
 
     @Test
     void theHubGatewayHearsOnlyTheTwoMachines() {
-        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", mock(Standby.class));
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), mock(Standby.class));
         List<Integer> heard = new ArrayList<>();
         gw.listenLaundry(() -> heard.add(gw.machines().size()));
         gw.messageArrived("laundry/dryer/state", message("{\"available\":true,\"state\":\"running\"}"));

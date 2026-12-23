@@ -1233,6 +1233,33 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     .say:not(.picked):hover { background: rgba(var(--lift), .11); border-color: rgba(var(--lift), .24); }
 }
 
+/* The sensors by number, like the stickers on them: a row each with what it says now and three rooms to pick from. */
+.nsensors[hidden], .sensor-body h3 .tag[hidden] { display: none; }
+.nsensors ul { list-style: none; margin: 0; padding: 4px 14px; border-radius: 18px; background: rgba(var(--lift), .045); border: 1px solid rgba(var(--lift), .07); }
+.nsensors li { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
+.nsensors li + li { border-top: 1px solid rgba(var(--lift), .08); }
+.nsensors .num { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); background: rgba(var(--lift), .10); border: 1px solid rgba(var(--lift), .16); }
+.nsensors .off .num { color: var(--soft); background: none; }
+.nsensors .names { flex: 1; min-width: 0; }
+.nsensors .bname { display: block; font-size: 15px; font-weight: 500; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nsensors .bname.none { font-weight: 400; color: var(--soft); }
+.nsensors .now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 5px; }
+.nsensors .tag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; line-height: 17px; font-weight: 500; color: var(--text); background: rgba(var(--lift), .08); border: 1px solid rgba(var(--lift), .10); white-space: nowrap; }
+.nsensors .tag.state::before { content: ''; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--soft); }
+.nsensors .tag.state.on::before { border: 0; background: var(--gold); box-shadow: 0 0 6px var(--gold); }
+.nsensors .nair { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nsensors .nair svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.nsensors .rooms { flex: none; display: flex; gap: 8px; }
+.nsensors .rooms button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 13px; cursor: pointer; border: 1px solid rgba(var(--lift), .13); background: rgba(var(--lift), .06); touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background 200ms ease, border-color 200ms ease, transform 200ms cubic-bezier(.2, .8, .3, 1); }
+.nsensors .rooms svg { width: 22px; height: 22px; fill: none; stroke: var(--soft); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke 200ms ease; }
+.nsensors .rooms button:active { transform: scale(.94); background: rgba(var(--lift), .11); transition-duration: 70ms; }
+.nsensors .rooms button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.nsensors .rooms .picked { border-color: color-mix(in srgb, var(--gold) 60%, transparent); background: color-mix(in srgb, var(--gold) 18%, transparent); }
+.nsensors .rooms .picked svg { stroke: var(--gold-ink); }
+@media (hover: hover) and (pointer: fine) {
+    .nsensors .rooms button:not(.picked):hover { background: rgba(var(--lift), .11); border-color: rgba(var(--lift), .24); }
+}
+
 /* Where the sensor stands: its placing state as chips, a sentence on it, then every time it placed itself again. */
 .place { display: flex; flex-direction: column; gap: 8px; }
 .place .top { display: flex; align-items: center; gap: 8px; }

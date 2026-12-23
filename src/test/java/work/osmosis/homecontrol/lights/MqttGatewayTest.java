@@ -33,7 +33,7 @@ class MqttGatewayTest {
     void aConnectLandingAfterTheHandoverIsLetGoOf() throws Exception {
         Standby standby = mock(Standby.class);
         when(standby.active()).thenReturn(false);
-        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", standby);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), standby);
         MqttAsyncClient client = mock(MqttAsyncClient.class);
         Thread callback = Thread.currentThread();
         AtomicBoolean letGo = new AtomicBoolean();
@@ -56,6 +56,48 @@ class MqttGatewayTest {
         assertThat(letGo).as("disconnected from a thread the client allows").isTrue();
     }
 
+    /**
+     * The further sensors are kept apart from the first: what they say reaches neither its reading nor its listeners,
+     * which is what the lights rule goes by.
+     */
+    @Test
+    void theFurtherSensorsNeverReachTheLightsRule() throws Exception {
+        Standby standby = mock(Standby.class);
+        when(standby.active()).thenReturn(true);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/",
+                List.of("sensor-2", "sensor-3/"), standby);
+        MqttAsyncClient client = mock(MqttAsyncClient.class);
+        Field f = MqttGateway.class.getDeclaredField("client");
+        f.setAccessible(true);
+        f.set(gw, client);
+        List<String> first = new ArrayList<>();
+        List<Integer> further = new ArrayList<>();
+        gw.watch(() -> first.add("heard"));
+        gw.watchMore(further::add);
+
+        gw.connectComplete(false, "tcp://127.0.0.1:1");
+        org.mockito.ArgumentCaptor<String[]> topics = org.mockito.ArgumentCaptor.forClass(String[].class);
+        verify(client).subscribe(topics.capture(), any(int[].class));
+        assertThat(topics.getValue()).contains("sensor/status", "sensor-2/status", "sensor-3/sensor/+/state",
+                "sensor-3/binary_sensor/+/state");
+
+        arrive(gw, "sensor-2/status", "online");
+        arrive(gw, "sensor-2/binary_sensor/ld2450_presence/state", "ON");
+        assertThat(gw.more()).containsExactly(2, 3);
+        assertThat(gw.more(2).tracker().presence()).isTrue();
+        assertThat(gw.more(3)).isNull();
+        assertThat(gw.sensor()).isNull();
+        assertThat(first).isEmpty();
+        assertThat(further).isNotEmpty().containsOnly(2);
+
+        gw.connectionLost(new java.io.IOException("gone"));
+        assertThat(gw.more(2).online()).isFalse();
+    }
+
+    private static void arrive(MqttGateway gw, String topic, String body) {
+        gw.messageArrived(topic, new org.eclipse.paho.client.mqttv3.MqttMessage(body.getBytes(StandardCharsets.UTF_8)));
+    }
+
     static final String FAILED_SET = "{\"level\":\"error\",\"message\":\"z2m: Publish 'set' 'color' to 'Kitchen 1' failed: "
             + "'Error: ZCL command 0x0000000000a00005/1 lightingColorCtrl.moveToColor failed (Timeout)'\"}";
 
@@ -68,7 +110,7 @@ class MqttGatewayTest {
     void aBulbThatCannotBeReachedGetsOnlyItsNewestOrderOnceItAnswers() throws Exception {
         Standby standby = mock(Standby.class);
         when(standby.active()).thenReturn(true);
-        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", standby);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), standby);
         MqttAsyncClient client = mock(MqttAsyncClient.class);
         when(client.isConnected()).thenReturn(true);
         when(client.disconnect(anyLong())).thenReturn(mock(IMqttToken.class));
@@ -447,7 +489,7 @@ class MqttGatewayTest {
     private static MqttGateway wired(List<String> sent, List<String> settings, List<String> asked) throws Exception {
         Standby standby = mock(Standby.class);
         when(standby.active()).thenReturn(true);
-        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", standby);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), standby);
         MqttAsyncClient client = mock(MqttAsyncClient.class);
         when(client.isConnected()).thenReturn(true);
         when(client.disconnect(anyLong())).thenReturn(mock(IMqttToken.class));

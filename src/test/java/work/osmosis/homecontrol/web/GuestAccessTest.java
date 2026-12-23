@@ -92,13 +92,13 @@ class GuestAccessTest {
                 "GET /api/where-ask", "GET /api/lights/history", "GET /api/planner/lights",
                 "GET /api/planner/lights/live", "GET /api/push/key", "GET /api/sensor", "GET /api/sensor/footprints",
                 "GET /api/sensor/live", "GET /api/sensor/history", "GET /api/sensor/history/frames",
-                "GET /api/sensor/air", "GET /api/sensor/brightest", "GET /api/sensor/placement")) {
+                "GET /api/sensor/air", "GET /api/sensor/brightest", "GET /api/sensor/placement", "GET /api/sensors")) {
             NEEDS.put(view, "view");
         }
         for (String edit : List.of("POST /api/speaker", "POST /api/laundry/{id}", "POST /api/air/levels",
                 "POST /api/daylight/plan", "POST /api/left-on", "POST /api/where-ask", "POST /api/feedback",
                 "POST /api/sensor/spot", "POST /api/push/subscription", "POST /api/sensor/recalibrate",
-                "POST /api/sensor/recalibrate/stop", "GET /api/measure/turns", "POST /api/measure/turns")) {
+                "POST /api/sensor/recalibrate/stop", "POST /api/sensors/{number}/room", "GET /api/measure/turns", "POST /api/measure/turns")) {
             NEEDS.put(edit, "edit");
         }
     }
@@ -131,7 +131,7 @@ class GuestAccessTest {
      * refusal comes before the body is read, and anyone let through gets a 400.
      */
     private static MockHttpServletRequestBuilder ask(String endpoint, Cookie who) {
-        String[] mp = endpoint.replace("{id}", "washer").split(" ");
+        String[] mp = endpoint.replace("{id}", "washer").replace("{number}", "2").split(" ");
         if (mp[0].equals("GET")) {
             return get(mp[1]).cookie(who).accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM);
         }
