@@ -1704,7 +1704,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // a program, a setting, the rinse switch, "cleaned", on or off. Shown with a waiting look, never as if it had already
   // happened; each ask ends when the machine's report shows it, or after PENDING_MS. A preset is a program and then
   // its settings, sent to the machine a few seconds apart, so the machine takes longer to show all of it.
-  var PENDING_MS = 8000, PRESET_MS = 15000;
+  // Switched on or off, the dryer says so only 5 to 15 seconds later.
+  var PENDING_MS = 8000, PRESET_MS = 15000, POWER_MS = 30000;
   var machineAsks = {};
   function asks(id) {
     return machineAsks[id] || (machineAsks[id] = { act: null, preset: null, program: null, set: {}, rinse: null, cleaned: null, power: null });
@@ -1830,8 +1831,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function machinePower(id) {
     var m = machine(id), a = asks(id);
     if (!m || a.power) { return; }
-    var entry = { value: !(m.available && m.state !== 'off'), until: Date.now() + PENDING_MS };
-    tellMachine(id, { action: 'power', value: entry.value ? 'on' : 'off' }, function () { a.power = entry; }, function () { if (a.power === entry) { a.power = null; } });
+    var entry = { value: !(m.available && m.state !== 'off'), until: Date.now() + POWER_MS };
+    tellMachine(id, { action: 'power', value: entry.value ? 'on' : 'off' }, function () { a.power = entry; }, function () { if (a.power === entry) { a.power = null; } }, POWER_MS);
   }
 
   // What a preset sets on the machine, each as a small picture with its number on the button and in words for a
@@ -2133,7 +2134,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var fault = on && m.error ? (FAULTS[String(m.error).toUpperCase()] || 'Error ' + m.error) : '';
 
     // The head: the state as a chip, then one chip per thing worth knowing, each only while it applies.
-    var chips = !on ? state('Off') : running ? state(STAGE_DOING[m.phase] || 'Running', true) : paused ? state('Paused')
+    var chips = ask.power ? state(ask.power.value ? 'Switching on…' : 'Switching off…') : !on ? state('Off') : running ? state(STAGE_DOING[m.phase] || 'Running', true) : paused ? state('Paused')
       : done ? state(d && d.wrinklePrevent ? 'Wrinkle Prevent' : 'Done', true) : state('Ready');
     if (on && m.remoteStart) { chips += tag('Smart Control on'); }
     if (fault) { chips += tag(fault, true); }
@@ -2142,8 +2143,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // The power button, where the machine can be switched from afar and is within reach.
     var pw = el.querySelector('.m-power'), remote = m.available && m.power === true;
     if (pw.hidden !== !remote) { pw.hidden = !remote; }
-    pw.classList.toggle('on', on);
-    pw.setAttribute('aria-pressed', String(on));
+    // Lit or not as asked, dimmed until the machine says so itself.
+    var lamp = ask.power ? ask.power.value : on;
+    pw.classList.toggle('on', lamp);
+    pw.setAttribute('aria-pressed', String(lamp));
     pw.classList.toggle('busy', !!ask.power);
     if (pw.disabled !== !!ask.power) { pw.disabled = !!ask.power; }
     // Programs and presets can be put on between cycles, and on a machine that is off if it can be switched on from here.
