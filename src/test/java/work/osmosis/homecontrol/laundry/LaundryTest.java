@@ -960,7 +960,7 @@ class LaundryTest {
     }
 
     @Test
-    void aPresetPutsItsProgramOnAndThenItsSettingsOneAtATimeAndNeverInACycle() {
+    void aPresetPutsItsProgramOnAndThenItsSettingsTogetherAndNeverInACycle() {
         Fake f = new Fake();
         Instant[] now = {Instant.parse("2026-12-06T14:00:00Z")};
         Laundry l = new Laundry(f, mock(WebPush.class), mock(Ntfy.class), null, () -> now[0]);
@@ -993,8 +993,7 @@ class LaundryTest {
         }
         assertThat(f.sent).containsExactly(
                 "washer {\"action\":\"set\",\"path\":\"course/vs/0\",\"body\":{\"x.com.samsung.da.options\":[\"Course_1B\"]}}",
-                "washer {\"action\":\"set\",\"path\":\"washer/vs/0\",\"body\":{\"x.com.samsung.da.waterTemperature\":\"90\"}}",
-                "washer {\"action\":\"set\",\"path\":\"washer/vs/0\",\"body\":{\"x.com.samsung.da.spinLevel\":\"1200\"}}");
+                "washer {\"action\":\"set\",\"path\":\"washer/vs/0\",\"body\":{\"x.com.samsung.da.waterTemperature\":\"90\",\"x.com.samsung.da.spinLevel\":\"1200\"}}");
 
         // A dryer that is off is switched on first; a cycle started at the machine meanwhile stops the rest.
         f.sent.clear();
@@ -1075,9 +1074,7 @@ class LaundryTest {
         }
         assertThat(f2.sent).containsExactly(
                 "washer {\"action\":\"set\",\"path\":\"course/vs/0\",\"body\":{\"x.com.samsung.da.options\":[\"Course_1B\"]}}",
-                "washer {\"action\":\"set\",\"path\":\"washer/vs/0\",\"body\":{\"x.com.samsung.da.waterTemperature\":\"90\"}}",
-                "washer {\"action\":\"set\",\"path\":\"washer/vs/0\",\"body\":{\"x.com.samsung.da.spinLevel\":\"1200\"}}",
-                "washer {\"action\":\"set\",\"path\":\"washer/vs/0\",\"body\":{\"x.com.samsung.da.rinseCycles\":\"3\"}}");
+                "washer {\"action\":\"set\",\"path\":\"washer/vs/0\",\"body\":{\"x.com.samsung.da.waterTemperature\":\"90\",\"x.com.samsung.da.spinLevel\":\"1200\",\"x.com.samsung.da.rinseCycles\":\"3\"}}");
 
         // A program that is no preset goes by its own name; one that can't be picked from afar is not offered.
         f2.say("washer", wash("running", "1C", false));

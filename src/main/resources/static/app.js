@@ -1703,8 +1703,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // What the page has just asked of each machine and the machine has not yet shown in a report: an action, a preset,
   // a program, a setting, the rinse switch, "cleaned", on or off. Shown with a waiting look, never as if it had already
   // happened; each ask ends when the machine's report shows it, or after PENDING_MS. A preset is a program and then
-  // its settings, sent to the machine a few seconds apart, so the machine takes longer to show all of it.
-  // Switched on or off, the dryer says so only 5 to 15 seconds later.
+  // its settings, one after the other, so the machine takes longer to show all of it.
+  // Switched on or off, the dryer can take some seconds to say so.
   var PENDING_MS = 8000, PRESET_MS = 15000, POWER_MS = 30000;
   var machineAsks = {};
   function asks(id) {

@@ -67,9 +67,9 @@ import work.osmosis.homecontrol.notify.WebPush;
  * program and then started. The washer only takes a start from afar while Smart Control is on at its own panel,
  * so without it the wash simply ends there. Nothing is ever sent to a machine in the middle of a cycle.
  *
- * <p>What the page asks goes to a machine one thing at a time, a few seconds apart: a machine that is given a
+ * <p>What the page asks goes to a machine one thing at a time, half a second apart: a machine that is given a
  * program needs a moment before it takes that program's settings, and one being switched on before it takes a
- * program. What is still waiting is dropped the moment the machine starts a cycle.
+ * program. A program's settings go together in one message. What is still waiting is dropped the moment the machine starts a cycle.
  *
  * <p>The dryer's anti-crease is always on: the dryer clears it after each load, so whenever it
  * reports it off between cycles it is put back on, and every program, preset or repeat sent to the dryer ends with
@@ -151,8 +151,11 @@ public class Laundry implements Handover {
      * comes to, it holds its end for hours and ignores every program and start until it is told to stop; that stop is then sent.
      */
     static final long LET_GO_MS = 90_000;
-    /** The pause between two things sent to one machine. */
-    static final long GAP_MS = 3_000;
+    /**
+     * The pause between two things sent to one machine. Tried on both on 2026-12-23: a program and its settings 0.3 s
+     * apart end up just as they do 3 s apart.
+     */
+    static final long GAP_MS = 500;
     /** The dryer's anti-crease, kept on; a program that won't take it is asked again only after this long. */
     static final String CREASE = "wrinklePrevent";
     static final long CREASE_AGAIN_MS = 10 * 60_000;
@@ -732,7 +735,7 @@ public class Laundry implements Handover {
             if (afresh) {
                 q.clear();
             }
-            commands.forEach(c -> q.add(json.writeValueAsString(c)));
+            together(commands).forEach(c -> q.add(json.writeValueAsString(c)));
         }
         next(m.id(), false);
     }
@@ -844,6 +847,23 @@ public class Laundry implements Handover {
                     + now.plusMinutes(takes).format(DateTimeFormatter.ofPattern("HH:mm")) + " at the earliest");
         }
         return String.format("%02d:%02d:00", minutes / 60, minutes % 60);
+    }
+
+    /** Settings that follow each other as one message: the machine takes them all at once. */
+    private static List<Map<String, Object>> together(List<Map<String, Object>> commands) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> c : commands) {
+            Map<String, Object> last = out.isEmpty() ? null : out.getLast();
+            if (last != null && "washer/vs/0".equals(c.get("path")) && "washer/vs/0".equals(last.get("path"))) {
+                Map<String, Object> body = new LinkedHashMap<>();
+                ((Map<?, ?>) last.get("body")).forEach((k, v) -> body.put((String) k, v));
+                ((Map<?, ?>) c.get("body")).forEach((k, v) -> body.put((String) k, v));
+                out.set(out.size() - 1, write("washer/vs/0", body));
+            } else {
+                out.add(c);
+            }
+        }
+        return out;
     }
 
     /** The dryer's anti-crease, put on after a program and its settings, for a dryer that has it. */
