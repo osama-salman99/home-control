@@ -31,11 +31,26 @@ public class SensorList {
 
     @GetMapping("/api/sensors/{number}/co2")
     public History.Series co2(@PathVariable int number, @RequestParam(defaultValue = "1d") String range) {
-        History.Series series = sensors.co2(number, SensorHistory.span(range));
-        if (series == null) {
+        return recorded(number, sensors.co2(number, SensorHistory.span(range)));
+    }
+
+    /** One letter a minute for the days kept, as {@code /api/sensor/history} gives for the first sensor. */
+    @GetMapping("/api/sensors/{number}/history")
+    public History.Outline history(@PathVariable int number) {
+        return recorded(number, sensors.outline(number));
+    }
+
+    /** What it saw at {@code at} (milliseconds since 1970), then five times a second for up to 30 seconds. */
+    @GetMapping("/api/sensors/{number}/history/frames")
+    public List<MoreSensors.Moment> frames(@PathVariable int number, @RequestParam long at, @RequestParam(defaultValue = "0") int seconds) {
+        return recorded(number, sensors.moments(number, at, seconds));
+    }
+
+    private static <T> T recorded(int number, T found) {
+        if (found == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Nothing is recorded for a sensor " + number);
         }
-        return series;
+        return found;
     }
 
     @RequiresPrivilege(Access.EDIT)

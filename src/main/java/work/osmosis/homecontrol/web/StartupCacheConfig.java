@@ -41,7 +41,7 @@ class StartupCacheConfig {
      * draws its logo from (otherwise asked for again on every open, twice). The floor plan is not among them: it is
      * made from the home file at start-up and never kept.
      */
-    private static final Set<String> VERSIONED = Set.of("/app.css", "/brand.css", "/app.js", "/sensor-view.js", "/favicon.svg");
+    private static final Set<String> VERSIONED = Set.of("/app.css", "/brand.css", "/app.js", "/sensor-view.js", "/timeline.js", "/favicon.svg");
 
     /** A library whose file name carries its own version ({@code /vendor/three-0.170.0.module.min.js}): never anything else. */
     private static final Pattern SELF_VERSIONED = Pattern.compile("/vendor/[A-Za-z0-9._-]+-\\d+\\.\\d+\\.\\d+[A-Za-z0-9._-]*\\.js");

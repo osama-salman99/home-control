@@ -62,6 +62,10 @@ public class MoreSensors implements Handover {
     public record Spot(int n, double x, double y) {
     }
 
+    /** What a sensor saw at a moment; null while it was off or nothing was recorded. */
+    public record Moment(long at, Seen seen) {
+    }
+
     /** The room to give a sensor; null takes the label off. */
     public record Request(FloorPlan.Room room) {
     }
@@ -114,6 +118,18 @@ public class MoreSensors implements Handover {
     public History.Series co2(int number, History.Span span) {
         History h = histories.get(number);
         return h == null ? null : h.series(History.Air.CO2, span);
+    }
+
+    /** When one sensor saw anyone over the days kept, a letter a minute; null when nothing is recorded for it. */
+    public History.Outline outline(int number) {
+        History h = histories.get(number);
+        return h == null ? null : h.outline();
+    }
+
+    /** What one sensor saw at a moment, then five times a second; null when nothing is recorded for it. */
+    public List<Moment> moments(int number, long at, int seconds) {
+        History h = histories.get(number);
+        return h == null ? null : h.frames(at, seconds).stream().map(f -> new Moment(f.at(), Seen.of(f.reading()))).toList();
     }
 
     /** Whether the home has a sensor with this number. */

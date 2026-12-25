@@ -692,39 +692,39 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 #sensorview .sv-stage::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 1px 3px var(--shadow), inset 0 0 0 1px var(--glass-edge); }
 #sensorview .sv-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 /* The floating controls: small frosted pills over the picture. */
-#sensorview .sv-clock, #sensorview .sv-modes, #sensorview .sv-replay { position: absolute; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 14px; background: var(--glass-touch); border: 1px solid var(--glass-edge); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 2px 8px var(--shadow); }
-#sensorview .sv-clock { top: 10px; left: 10px; }
+:is(#sensorview, .seen-view) .sv-clock, #sensorview .sv-modes, :is(#sensorview, .seen-view) .sv-replay { position: absolute; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 14px; background: var(--glass-touch); border: 1px solid var(--glass-edge); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 2px 8px var(--shadow); }
+:is(#sensorview, .seen-view) .sv-clock { top: 10px; left: 10px; }
 #sensorview .sv-modes { top: 10px; right: 10px; }
-#sensorview .sv-replay { bottom: 10px; left: 50%; transform: translateX(-50%); }
-#sensorview .sv-replay:not(:has(button:not([hidden]))) { display: none; }
-#sensorview .sv-live, #sensorview .sv-play, #sensorview .sv-speed, #sensorview .sv-day, #sensorview .sv-modes button {
+:is(#sensorview, .seen-view) .sv-replay { bottom: 10px; left: 50%; transform: translateX(-50%); }
+:is(#sensorview, .seen-view) .sv-replay:not(:has(button:not([hidden]))) { display: none; }
+:is(#sensorview, .seen-view) .sv-live, :is(#sensorview, .seen-view) .sv-play, :is(#sensorview, .seen-view) .sv-speed, :is(#sensorview, .seen-view) .sv-day, #sensorview .sv-modes button {
     position: relative; font: inherit; font-size: 14px; font-weight: 500; min-height: 38px; padding: 0 10px; border-radius: 11px; border: 0; cursor: pointer;
     touch-action: manipulation; -webkit-tap-highlight-color: transparent; color: var(--soft); background: transparent; transition: background .15s, color .15s;
 }
 /* The pill's own edge takes the tap too, so each button is touched 44 tall. */
-#sensorview .sv-clock button::after, #sensorview .sv-modes button::after, #sensorview .sv-replay button::after { content: ''; position: absolute; inset: -4px 0; }
+:is(#sensorview, .seen-view) .sv-clock button::after, #sensorview .sv-modes button::after, :is(#sensorview, .seen-view) .sv-replay button::after { content: ''; position: absolute; inset: -4px 0; }
 #sensorview .sv-modes button { width: 44px; padding: 0; display: grid; place-items: center; }
 #sensorview .sv-modes svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #sensorview .sv-modes button[aria-pressed="true"] { color: var(--text); background: rgba(var(--lift), .14); }
-#sensorview .sv-live { display: inline-flex; align-items: center; gap: 7px; padding-left: 9px; }
-#sensorview .sv-live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--soft); box-sizing: border-box; }
-#sensorview .sv-live[aria-pressed="true"] { color: var(--text); }
-#sensorview .sv-live[aria-pressed="true"]::before { border: 0; background: var(--gold); box-shadow: 0 0 8px var(--gold); }
+:is(#sensorview, .seen-view) .sv-live { display: inline-flex; align-items: center; gap: 7px; padding-left: 9px; }
+:is(#sensorview, .seen-view) .sv-live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--soft); box-sizing: border-box; }
+:is(#sensorview, .seen-view) .sv-live[aria-pressed="true"] { color: var(--text); }
+:is(#sensorview, .seen-view) .sv-live[aria-pressed="true"]::before { border: 0; background: var(--gold); box-shadow: 0 0 8px var(--gold); }
 /* Live needs no clock beside it; looking back, the moment shown does. */
-#sensorview .sv-when { padding: 0 8px 0 2px; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
-#sensorview .sv-live[aria-pressed="true"] + .sv-when { display: none; }
-#sensorview .sv-play { width: 34px; padding: 0; display: grid; place-items: center; color: var(--text); }
-#sensorview .sv-play[hidden], #sensorview .sv-speed[hidden], #sensorview .sv-play svg[hidden] { display: none; }
-#sensorview .sv-play svg { width: 18px; height: 18px; fill: currentColor; }
-#sensorview .sv-speed { min-width: 40px; padding: 0 8px; font-variant-numeric: tabular-nums; }
+:is(#sensorview, .seen-view) .sv-when { padding: 0 8px 0 2px; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+:is(#sensorview, .seen-view) .sv-live[aria-pressed="true"] + .sv-when { display: none; }
+:is(#sensorview, .seen-view) .sv-play { width: 34px; padding: 0; display: grid; place-items: center; color: var(--text); }
+:is(#sensorview, .seen-view) .sv-play[hidden], :is(#sensorview, .seen-view) .sv-speed[hidden], :is(#sensorview, .seen-view) .sv-play svg[hidden] { display: none; }
+:is(#sensorview, .seen-view) .sv-play svg { width: 18px; height: 18px; fill: currentColor; }
+:is(#sensorview, .seen-view) .sv-speed { min-width: 40px; padding: 0 8px; font-variant-numeric: tabular-nums; }
 /* The day, sunk into the sheet; the arrows step a day either way. */
-#sensorview .sv-striprow { display: flex; align-items: stretch; gap: 2px; margin-top: 10px; padding: 4px; border-radius: 16px; background: var(--recess, rgba(0, 0, 0, .3)); box-shadow: inset 0 1px 3px var(--shadow); }
-@media (prefers-color-scheme: light) { #sensorview .sv-striprow { --recess: var(--track); } }
-#sensorview .sv-day { width: 44px; min-height: 0; padding: 0; font-size: 20px; line-height: 1; }
-#sensorview .sv-strip { flex: 1; min-width: 0; height: 52px; display: block; touch-action: none; cursor: ew-resize; }
-#sensorview button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-#sensorview .sv-live:active, #sensorview .sv-play:active, #sensorview .sv-speed:active, #sensorview .sv-day:active, #sensorview .sv-modes button:active { background: rgba(var(--lift), .12); }
-#sensorview button:disabled { opacity: .3; cursor: default; }
+:is(#sensorview, .seen-view) .sv-striprow { display: flex; align-items: stretch; gap: 2px; margin-top: 10px; padding: 4px; border-radius: 16px; background: var(--recess, rgba(0, 0, 0, .3)); box-shadow: inset 0 1px 3px var(--shadow); }
+@media (prefers-color-scheme: light) { :is(#sensorview, .seen-view) .sv-striprow { --recess: var(--track); } }
+:is(#sensorview, .seen-view) .sv-day { width: 44px; min-height: 0; padding: 0; font-size: 20px; line-height: 1; }
+:is(#sensorview, .seen-view) .sv-strip { flex: 1; min-width: 0; height: 52px; display: block; touch-action: none; cursor: ew-resize; }
+:is(#sensorview, .seen-view) button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+:is(#sensorview, .seen-view) .sv-live:active, :is(#sensorview, .seen-view) .sv-play:active, :is(#sensorview, .seen-view) .sv-speed:active, :is(#sensorview, .seen-view) .sv-day:active, #sensorview .sv-modes button:active { background: rgba(var(--lift), .12); }
+:is(#sensorview, .seen-view) button:disabled { opacity: .3; cursor: default; }
 /* Where the user really is: the dot's own yellow on the button, a cross beside it to take the dot away. */
 #sensorview .sv-here { --here: #ffd84a; display: flex; gap: 8px; margin-top: 10px; }
 #sensorview .sv-here-go, #sensorview .sv-here-clear {
@@ -756,7 +756,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 #panel:has(#sensorview) { --c: var(--gold); }
 @media (hover: hover) and (pointer: fine) {
     #sensorview .sv-here-go:not(:disabled):hover, #sensorview .sv-here-clear:hover { background: rgba(var(--lift), .14); }
-    #sensorview .sv-live:hover, #sensorview .sv-play:hover, #sensorview .sv-speed:hover, #sensorview .sv-day:not(:disabled):hover, #sensorview .sv-modes button:hover { color: var(--text); }
+    :is(#sensorview, .seen-view) .sv-live:hover, :is(#sensorview, .seen-view) .sv-play:hover, :is(#sensorview, .seen-view) .sv-speed:hover, :is(#sensorview, .seen-view) .sv-day:not(:disabled):hover, #sensorview .sv-modes button:hover { color: var(--text); }
 }
 
 /* ── Sensor card: a small map of the flat lit where people are, the air beside it, one switch for every room ── */
@@ -1233,21 +1233,46 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     .say:not(.picked):hover { background: rgba(var(--lift), .11); border-color: rgba(var(--lift), .24); }
 }
 
-/* The sensors by number, like the stickers on them: a card each with what it says now, three rooms to pick from, what it
-   sees from where it hangs, and its CO₂. */
-.nsensors[hidden], .sensor-body h3 .tag[hidden] { display: none; }
-.nsensors ul { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }
-.nsensors li { min-width: 0; padding: 14px; border-radius: 18px; background: rgba(var(--lift), .045); border: 1px solid rgba(var(--lift), .07); }
-.nsensors .nhead { display: flex; align-items: center; gap: 12px; }
-.nsensors .fan { display: block; width: 100%; max-width: 440px; margin: 14px auto 0; transition: opacity 250ms ease; }
-.nsensors .off .fan { opacity: .4; }
+/* The sheet's tabs: the home, then each sensor by its number, its dot lit while it sees someone. They stay put while the
+   view under them scrolls, and the sheet keeps its height, so a tab never moves from under the finger. */
+#panel:has(> .sensor-body) { height: 200vh; }
+#panel > .sensor-body { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+@media (min-width: 720px) and (min-height: 600px) { #panel:has(> .sensor-body) { height: auto; } #panel > .sensor-body { padding-bottom: 24px; } }
+@media (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 480px) { #panel:has(> .sensor-body) { height: auto; } }
+.stabs { flex: none; display: flex; gap: 4px; margin: 6px 20px 10px; padding: 4px; border-radius: 16px; background: rgba(0, 0, 0, .3); box-shadow: inset 0 1px 3px var(--shadow); }
+@media (prefers-color-scheme: light) { .stabs { background: var(--track); } }
+.stabs[hidden], .home-view[hidden], .sensor-body h3 .tag[hidden] { display: none; }
+.stabs button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 12px; background: transparent; color: var(--soft); font: inherit; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background 150ms ease, color 150ms ease; }
+.stabs button[aria-selected="true"] { background: var(--glass-hi); color: var(--text); box-shadow: 0 1px 3px var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .08); }
+.stabs button:active { background: rgba(var(--lift), .12); }
+.stabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.stabs i { width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--soft); transition: background 200ms ease, border-color 200ms ease; }
+.stabs .lit i { border-color: var(--gold); background: var(--gold); box-shadow: 0 0 6px var(--gold); }
+.stabs .off i { visibility: hidden; }
+@media (hover: hover) and (pointer: fine) { .stabs button:hover { color: var(--text); } }
+.from-right { animation: from-right 220ms cubic-bezier(.2, .8, .3, 1); }
+.from-left { animation: from-left 220ms cubic-bezier(.2, .8, .3, 1); }
+@keyframes from-right { from { opacity: 0; transform: translateX(24px); } }
+@keyframes from-left { from { opacity: 0; transform: translateX(-24px); } }
+@media (prefers-reduced-motion: reduce) { .from-right, .from-left { animation-name: sv-in; } }
+
+#panel:has(> .sensor-body) .sub .tag.state.on::before { background: var(--gold); box-shadow: 0 0 6px var(--gold); }
+
+/* One sensor: when it is shown and its room, what it sees from where it hangs, its last days, its CO₂. */
+.seen-view .nhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; }
+#panel .seen-view .sv-clock { position: static; margin-right: auto; box-shadow: none; }
+.seen-view .seen-stage { position: relative; margin-top: 8px; }
+/* In the corner beside the fan, where the sensor sees nothing. */
+#panel .seen-view .sv-replay { left: 0; bottom: 0; transform: none; }
+.seen-view .fan { display: block; width: 100%; max-width: 330px; margin: 0 auto; transition: opacity 250ms ease; }
+.seen-view.off .fan { opacity: .4; }
 /* Its own prefix on every part: the page's drifting glow is .field, and once pulled the shaded area off its rings. */
 .fan .fan-field { fill: rgba(var(--lift), .07); }
 .fan .fan-ring { fill: none; stroke: rgba(var(--lift), .13); stroke-width: 1; }
 .fan text { fill: var(--soft); font-size: 11px; font-variant-numeric: tabular-nums; }
 .fan .fan-eye { fill: var(--soft); }
 .fan .fan-who, .fan .fan-echo { opacity: 0; }
-.fan .fan-who { transition: transform 500ms linear, opacity 250ms ease; }
+.fan .fan-who { transition: transform var(--glide, 500ms) linear, opacity 250ms ease; }
 .fan .fan-echo { transition: opacity 250ms ease; }
 .fan .fan-who.here, .fan .fan-echo.here { opacity: 1; }
 .fan .fan-who circle { fill: var(--gold); }
@@ -1255,27 +1280,20 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .fan .fan-echo path { fill: none; stroke: var(--amber); stroke-width: 3; stroke-linecap: round; }
 .fan .fan-echo text { fill: var(--text); font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .fan .fan-who { transition: opacity 250ms ease; } }
-.nsensors .air-body { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(var(--lift), .08); }
-.nsensors .air-body[hidden] { display: none; }
-.nsensors .air-body .ranges { margin-bottom: 0; }
-.nsensors .num { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); background: rgba(var(--lift), .10); border: 1px solid rgba(var(--lift), .16); }
-.nsensors .off .num { color: var(--soft); background: none; }
-.nsensors .names { flex: 1; min-width: 0; }
-.nsensors .bname { display: block; font-size: 15px; font-weight: 500; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nsensors .bname.none { font-weight: 400; color: var(--soft); }
-.nsensors .now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 5px; }
-.nsensors .tag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; line-height: 17px; font-weight: 500; color: var(--text); background: rgba(var(--lift), .08); border: 1px solid rgba(var(--lift), .10); white-space: nowrap; }
-.nsensors .tag.state::before { content: ''; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--soft); }
-.nsensors .tag.state.on::before { border: 0; background: var(--gold); box-shadow: 0 0 6px var(--gold); }
-.nsensors .rooms { flex: none; display: flex; gap: 8px; }
-.nsensors .rooms button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 13px; cursor: pointer; border: 1px solid rgba(var(--lift), .13); background: rgba(var(--lift), .06); touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background 200ms ease, border-color 200ms ease, transform 200ms cubic-bezier(.2, .8, .3, 1); }
-.nsensors .rooms svg { width: 22px; height: 22px; fill: none; stroke: var(--soft); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke 200ms ease; }
-.nsensors .rooms button:active { transform: scale(.94); background: rgba(var(--lift), .11); transition-duration: 70ms; }
-.nsensors .rooms button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.nsensors .rooms .picked { border-color: color-mix(in srgb, var(--gold) 60%, transparent); background: color-mix(in srgb, var(--gold) 18%, transparent); }
-.nsensors .rooms .picked svg { stroke: var(--gold-ink); }
+.seen-view .air-body { margin-top: 8px; }
+.seen-view .air-body .readout { margin-bottom: 4px; }
+.seen-view .air-body[hidden] { display: none; }
+.seen-view .air-body .ranges { margin: 8px 0 0; }
+@media (min-width: 720px) and (min-height: 600px) { .seen-view .fan { max-width: 440px; } .seen-view .air-body .plot { max-width: 440px; margin: 0 auto; } }
+.seen-view .rooms { flex: none; display: flex; gap: 8px; }
+.seen-view .rooms button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 13px; cursor: pointer; border: 1px solid rgba(var(--lift), .13); background: rgba(var(--lift), .06); touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background 200ms ease, border-color 200ms ease, transform 200ms cubic-bezier(.2, .8, .3, 1); }
+.seen-view .rooms svg { width: 22px; height: 22px; fill: none; stroke: var(--soft); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke 200ms ease; }
+.seen-view .rooms button:active { transform: scale(.94); background: rgba(var(--lift), .11); transition-duration: 70ms; }
+.seen-view .rooms button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.seen-view .rooms .picked { border-color: color-mix(in srgb, var(--gold) 60%, transparent); background: color-mix(in srgb, var(--gold) 18%, transparent); }
+.seen-view .rooms .picked svg { stroke: var(--gold-ink); }
 @media (hover: hover) and (pointer: fine) {
-    .nsensors .rooms button:not(.picked):hover { background: rgba(var(--lift), .11); border-color: rgba(var(--lift), .24); }
+    .seen-view .rooms button:not(.picked):hover { background: rgba(var(--lift), .11); border-color: rgba(var(--lift), .24); }
 }
 
 /* Where the sensor stands: its placing state as chips, a sentence on it, then every time it placed itself again. */

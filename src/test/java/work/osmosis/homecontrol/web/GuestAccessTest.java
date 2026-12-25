@@ -92,7 +92,8 @@ class GuestAccessTest {
                 "GET /api/where-ask", "GET /api/lights/history", "GET /api/planner/lights",
                 "GET /api/planner/lights/live", "GET /api/push/key", "GET /api/sensor", "GET /api/sensor/footprints",
                 "GET /api/sensor/live", "GET /api/sensor/history", "GET /api/sensor/history/frames",
-                "GET /api/sensor/air", "GET /api/sensor/brightest", "GET /api/sensor/placement", "GET /api/sensors", "GET /api/sensors/{number}/co2")) {
+                "GET /api/sensor/air", "GET /api/sensor/brightest", "GET /api/sensor/placement", "GET /api/sensors", "GET /api/sensors/{number}/co2",
+                "GET /api/sensors/{number}/history", "GET /api/sensors/{number}/history/frames")) {
             NEEDS.put(view, "view");
         }
         for (String edit : List.of("POST /api/speaker", "POST /api/laundry/{id}", "POST /api/air/levels",

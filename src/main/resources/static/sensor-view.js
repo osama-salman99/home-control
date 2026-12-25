@@ -10,6 +10,8 @@ import * as THREE from '/vendor/three-0.170.0.module.min.js';
 // The floor plan, at the same version as this file (the page loads both as ?v=<release>), so a new release never
 // mixes with an old cached copy and the page and this view share the one module.
 const { WIDTH, DEPTH, INNER, WALLS, GLAZING, AREAS, OTHER_ROOMS, areaAt } = await import('/flat.js' + new URL(import.meta.url).search);
+// The last days to look back through, as each sensor's own view has them.
+const { timeline, CLOCK, REPLAY, STRIP } = await import('/timeline.js' + new URL(import.meta.url).search);
 
 const TRACKER_HALF = Math.PI / 3;      // the tracker sees 60 degrees either side
 const RANGE_HALF = Math.PI * 75 / 180; // the range radar 75
@@ -63,10 +65,6 @@ const TAP_PX = 8;                      // a finger that moves less than this is 
 const TAP_MS = 600;                    // and lifts again within this
 const SAVED_MS = 2000;                 // a saved dot stays this long, then goes
 const TRAIL_POINTS = 80;               // five readings a second for eight seconds, with room to spare
-const DAY = 86400000;
-const CHUNK_S = 30;                    // playback is fetched this many seconds at a time
-const FRAME_MS = 200;                  // five frames a second, as recorded
-const SPEEDS = [1, 2, 4, 8];            // playback speeds, stepped through by the speed button
 
 let view = null;
 
@@ -131,18 +129,6 @@ function reach(angle) {
 
 function metres(m) { return m == null ? '–' : m.toFixed(m < 10 ? 1 : 0) + ' m'; }
 
-function pad(n) { return String(n).padStart(2, '0'); }
-
-// "Today 18:42:05", "Yesterday 18:42:05", or the weekday.
-function when(t) {
-  const d = new Date(t), now = new Date();
-  const day = (x) => x.getFullYear() * 1000 + x.getMonth() * 40 + x.getDate();
-  const yd = new Date(now);
-  yd.setDate(now.getDate() - 1);
-  const name = day(d) === day(now) ? 'Today' : day(d) === day(yd) ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'short' });
-  return name + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
-}
-
 function label(text, colour, size) {
   const c = document.createElement('canvas');
   const px = 48;
@@ -194,29 +180,16 @@ function build(host, sayEl) {
   root.innerHTML =
     '<div class="sv-stage">' +
       '<canvas class="sv-canvas" aria-label="The flat, with what the sensor sees"></canvas>' +
-      '<div class="sv-clock">' +
-        '<button type="button" class="sv-live" aria-pressed="true" title="Back to what it sees now">Live</button>' +
-        '<span class="sv-when"></span>' +
-      '</div>' +
+      CLOCK +
       '<div class="sv-modes" role="group" aria-label="Look from">' +
         '<button type="button" data-mode="above" aria-label="From above" title="The whole flat from above">' +
           '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3" width="15" height="18" rx="2"/><path d="M4.5 12.5h8.5M13 3v13"/></svg></button>' +
         '<button type="button" data-mode="eye" aria-label="Sensor\u2019s eye" title="As the sensor sees it, 120\u00b0 across">' +
           '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.8"/></svg></button>' +
       '</div>' +
-      '<div class="sv-replay">' +
-        '<button type="button" class="sv-play" aria-label="Play" hidden>' +
-          '<svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>' +
-          '<svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' +
-        '</button>' +
-        '<button type="button" class="sv-speed" aria-label="Playback speed: normal" hidden>1\u00d7</button>' +
-      '</div>' +
+      REPLAY +
     '</div>' +
-    '<div class="sv-striprow">' +
-      '<button type="button" class="sv-day" data-day="1" aria-label="The day before">\u2039</button>' +
-      '<canvas class="sv-strip" aria-label="The last 24 hours; drag along it to look back"></canvas>' +
-      '<button type="button" class="sv-day" data-day="-1" aria-label="The day after" disabled>\u203a</button>' +
-    '</div>' +
+    STRIP +
     // Where the user really is: tap the floor for a dot, then say so. Kept with what the sensor saw, for tuning.
     '<div class="sv-here">' +
       '<button type="button" class="sv-here-clear" aria-label="Take the dot away" title="Take the dot away" hidden>' +
@@ -593,7 +566,7 @@ function build(host, sayEl) {
       return { n: t.n, sensorX: t.x, sensorY: t.y, x: f.x, z: f.z };
     }) : [];
     const p = shown;
-    const body = { x: here.spot.x, z: here.spot.z, at: looking && wanted != null ? Math.round(wanted) : Date.now(), seen,
+    const body = { x: here.spot.x, z: here.spot.z, at: time.at != null ? Math.round(time.at) : Date.now(), seen,
       placement: { x: p.x, z: p.z, height: p.height, facing: p.facing * 180 / Math.PI } };
     showHere('saving');
     send(body).then(() => {
@@ -677,236 +650,25 @@ function build(host, sayEl) {
     place();
   }, { passive: false });
 
-  // The last 24 hours, one letter a minute from the recording; drag along it to look back.
-  const strip = root.querySelector('.sv-strip');
-  const sctx = strip.getContext('2d');
-  const liveBtn = root.querySelector('.sv-live');
-  const playBtn = root.querySelector('.sv-play');
-  const speedBtn = root.querySelector('.sv-speed');
-  const whenEl = root.querySelector('.sv-when');
-  const dayBtns = root.querySelectorAll('.sv-day');
-  let outline = null;
-  let dayBack = 0;
-  let looking = false;   // at the recording rather than live
-  let wanted = null;     // the moment asked for
-  let playing = false;
-  let speed = 1;
-  const span = () => { const end = Date.now() - dayBack * DAY; return { start: end - DAY, end }; };
-  const RANK = { '0': 1, 's': 2, '1': 3, '2': 3, '3': 3 };
-  const letterAt = (t) => {
-    if (!outline) { return '.'; }
-    const i = Math.floor((t - outline.from) / outline.step);
-    return i >= 0 && i < outline.minutes.length ? outline.minutes[i] : '.';
-  };
-  const drawStrip = () => {
-    const dpr = Math.min(2, (window.devicePixelRatio || 1) * (strip.currentCSSZoom || 1));
-    const w = strip.clientWidth, h = strip.clientHeight;
-    if (!w || !h) { return; }
-    if (strip.width !== Math.round(w * dpr) || strip.height !== Math.round(h * dpr)) {
-      strip.width = Math.round(w * dpr); strip.height = Math.round(h * dpr);
+  // The last days, to look back through under the picture.
+  const time = timeline({
+    root, api: '/api/sensor/history',
+    show: (f) => {
+      shown = placedAt(f.at);
+      if (f.reading) { take(f.reading); } else { nothing(); }
+    },
+    jumped: clearTrails,
+    live: () => {
+      shown = SENSOR;
+      if (lastLive) { take(lastLive); } else { sayEl.textContent = 'Waiting for the sensor…'; }
     }
-    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    sctx.clearRect(0, 0, w, h);
-    sctx.beginPath();
-    sctx.roundRect(0, 0, w, h, 8);
-    sctx.fillStyle = 'rgba(' + colours.lift + ', .06)';
-    sctx.fill();
-    sctx.save();
-    sctx.clip();
-    const { start, end } = span();
-    const now = Date.now();
-    const head = 16, barH = h - head - 4;
-    const step = outline ? outline.step : DAY;
-    const fills = ['', 'rgba(' + colours.lift + ', .16)', '#' + colours.still.getHexString(), '#' + colours.person.getHexString()];
-    for (let x = 0; x < w; x++) {
-      const t0 = start + x / w * DAY, t1 = start + (x + 1) / w * DAY;
-      if (t0 > now) { break; }
-      let best = 0;
-      for (let t = t0; t < t1 && best < 3; t += step) { best = Math.max(best, RANK[letterAt(t)] || 0); }
-      if (!best) { continue; }
-      const hh = best === 1 ? barH * 0.3 : best === 2 ? barH * 0.65 : barH;
-      sctx.fillStyle = fills[best];
-      sctx.fillRect(x, head + barH - hh, 1, hh);
-    }
-    sctx.font = '500 11px Manrope, system-ui, sans-serif';
-    sctx.textBaseline = 'top';
-    const d = new Date(start);
-    d.setMinutes(0, 0, 0);
-    for (; d.getTime() <= end; d.setHours(d.getHours() + 1)) {
-      const t = d.getTime();
-      if (d.getHours() % 6 || t < start) { continue; }
-      const x = Math.round((t - start) / DAY * w);
-      sctx.fillStyle = 'rgba(' + colours.lift + ', .22)';
-      sctx.fillRect(x, 0, 1, h);
-      // A label that would run off the right-hand end is left out; the line alone still marks the hour.
-      const label = pad(d.getHours()) + ':00';
-      if (x + 4 + sctx.measureText(label).width > w) { continue; }
-      sctx.fillStyle = colours.soft;
-      sctx.fillText(label, x + 4, 2);
-    }
-    if (looking && wanted != null && wanted >= start && wanted <= end) {
-      const x = Math.round((wanted - start) / DAY * w);
-      sctx.fillStyle = colours.text;
-      sctx.fillRect(x - 1, 0, 2, h);
-    }
-    sctx.restore();
-  };
-  const paintDays = () => {
-    const days = outline ? Math.ceil((Date.now() - outline.from) / DAY) : 1;
-    dayBtns[0].disabled = dayBack + 1 >= days;
-    dayBtns[1].disabled = dayBack === 0;
-  };
-  const loadOutline = () => {
-    fetch('/api/sensor/history', { credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : null)).catch(() => null)
-      .then((o) => {
-        if (!view) { return; }
-        if (o && typeof o.minutes === 'string') { outline = o; }
-        paintDays();
-        drawStrip();
-      });
-  };
-  let whenText = '';
-  const paintTime = () => {
-    liveBtn.setAttribute('aria-pressed', String(!looking));
-    playBtn.hidden = !looking;
-    playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
-    // An svg has no hidden property, so the attribute is set directly.
-    playBtn.querySelector('.i-play').toggleAttribute('hidden', playing);
-    playBtn.querySelector('.i-pause').toggleAttribute('hidden', !playing);
-    speedBtn.hidden = !looking;
-    speedBtn.textContent = speed + '\u00d7';
-    speedBtn.setAttribute('aria-label', 'Playback speed: ' + (speed === 1 ? 'normal' : speed + ' times'));
-    const text = looking && wanted != null ? when(wanted) : 'Now';
-    if (text !== whenText) { whenEl.textContent = text; whenText = text; }
-  };
-
-  // One frame at a time while dragging: the latest asked for wins, one request in flight.
-  let inflight = false;
-  let again = false;
-  const frames = (at, seconds) => fetch('/api/sensor/history/frames?at=' + Math.round(at) + '&seconds=' + seconds, { credentials: 'same-origin' })
-    .then((r) => (r.ok ? r.json() : [])).catch(() => []);
-  const show = (f) => {
-    wanted = f.at;
-    shown = placedAt(f.at);
-    if (f.reading) { take(f.reading); } else { nothing(); }
-  };
-  const fetchFrame = () => {
-    if (inflight) { again = true; return; }
-    inflight = true;
-    const t = wanted;
-    frames(t, 0).then((fs) => {
-      inflight = false;
-      if (!view) { return; }
-      if (again) { again = false; fetchFrame(); return; }
-      if (!looking || playing || wanted !== t) { return; }
-      show(fs[0] || { at: t, reading: null });
-      drawStrip();
-    });
-  };
-  const seek = (t) => {
-    pause();
-    looking = true;
-    wanted = Math.min(t, Date.now() - 1000);
-    clearTrails();
-    paintTime();
-    drawStrip();
-    fetchFrame();
-  };
-
-  // Playing: fetched half a minute at a time, paced by the clock at the chosen speed, back to live once it catches up.
-  let buffer = [];
-  let from = 0, began = 0;
-  let fetching = false, more = true;
-  let timer = 0;
-  const fetchChunk = (at) => {
-    fetching = true;
-    frames(at, CHUNK_S).then((fs) => {
-      fetching = false;
-      if (!view || !playing) { return; }
-      if (!fs.length) { more = false; return; }
-      buffer.push(...fs);
-      // Fewer than asked for: the recording ran into now.
-      if (fs.length < 1 + CHUNK_S * 1000 / FRAME_MS) { more = false; }
-    });
-  };
-  const step = () => {
-    const due = from + (performance.now() - began) * speed;
-    if (due >= Date.now() - 1000) { goLive(); return; }
-    while (buffer.length && buffer[0].at <= due) { show(buffer.shift()); }
-    const lastAt = buffer.length ? buffer[buffer.length - 1].at : Math.max(wanted || 0, due);
-    // Ten seconds' warning at any speed, so a fast playback never runs out of fetched frames.
-    if (!fetching && more && lastAt - due < 10000 * speed) { fetchChunk(lastAt + FRAME_MS); }
-    if (!buffer.length && !fetching && !more) { goLive(); return; }
-    paintTime();
-    drawStrip();
-  };
-  const play = () => {
-    if (!looking || playing || wanted == null) { return; }
-    playing = true;
-    from = wanted;
-    began = performance.now();
-    buffer = [];
-    more = true;
-    fetchChunk(from);
-    timer = setInterval(step, FRAME_MS);
-    paintTime();
-  };
-  const pause = () => {
-    if (!playing) { return; }
-    playing = false;
-    clearInterval(timer);
-    buffer = [];
-    paintTime();
-  };
-  const goLive = () => {
-    pause();
-    looking = false;
-    wanted = null;
-    dayBack = 0;
-    clearTrails();
-    shown = SENSOR;
-    if (lastLive) { take(lastLive); } else { sayEl.textContent = 'Waiting for the sensor…'; }
-    paintTime();
-    loadOutline();
-  };
-  liveBtn.addEventListener('click', () => { if (looking) { goLive(); } });
-  playBtn.addEventListener('click', () => { if (playing) { pause(); } else { play(); } });
-  speedBtn.addEventListener('click', () => {
-    // Mid-play, carry on from where it is now at the new speed.
-    if (playing) { from += (performance.now() - began) * speed; began = performance.now(); }
-    speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
-    paintTime();
   });
-  dayBtns.forEach((b) => b.addEventListener('click', () => {
-    const d = Number(b.dataset.day);
-    dayBack = Math.max(0, dayBack + d);
-    paintDays();
-    if (looking && wanted != null) { seek(wanted - d * DAY); } else { drawStrip(); }
-  }));
-  let scrubbing = false;
-  const scrubTo = (e) => {
-    const r = strip.getBoundingClientRect();
-    const { start, end } = span();
-    const t = start + Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width))) * DAY;
-    seek(Math.min(t, end));
-  };
-  strip.addEventListener('pointerdown', (e) => {
-    strip.setPointerCapture(e.pointerId);
-    scrubbing = true;
-    scrubTo(e);
-  });
-  strip.addEventListener('pointermove', (e) => { if (scrubbing) { scrubTo(e); } });
-  const scrubEnd = () => { scrubbing = false; };
-  strip.addEventListener('pointerup', scrubEnd);
-  strip.addEventListener('pointercancel', scrubEnd);
 
   const resize = () => {
     const w = stage.clientWidth, h = stage.clientHeight;
     renderer.setSize(w, h, false);
     camera.aspect = w / Math.max(1, h);
     place();
-    drawStrip();
   };
   // The sheet slides and the phone turns: the picture follows its own size, not the window's.
   const sized = new ResizeObserver(resize);
@@ -980,7 +742,7 @@ function build(host, sayEl) {
       try { r = JSON.parse(e.data); } catch (err) { return; /* the next one is whole */ }
       lastLive = r;
       heardAt = performance.now();
-      if (!looking) { take(r); }
+      if (!time.looking) { take(r); }
     });
     es.onerror = () => {
       if (es.readyState === 2) { clearTimeout(retry); retry = setTimeout(connect, 3000); }
@@ -988,9 +750,7 @@ function build(host, sayEl) {
   };
   connect();
   loadFootprints();
-  loadOutline();
   const footTimer = setInterval(loadFootprints, 15000);
-  const outlineTimer = setInterval(() => { if (!looking) { loadOutline(); } }, 60000);
 
   // A new place redraws the whole view from there.
   const takePlacement = (p) => {
@@ -998,16 +758,16 @@ function build(host, sayEl) {
     const a = placement && placement.placement, b = p.placement;
     const moved = !a || a.x !== b.x || a.z !== b.z || a.height !== b.height || a.facing !== b.facing;
     usePlacement(p);
-    if (moved && !looking) { close(true); }
+    if (moved && !time.looking) { close(true); }
   };
   const placementTimer = setInterval(() => { loadPlacement().then(takePlacement); }, 60000);
   const staleTimer = setInterval(() => {
-    if (!looking && lastLive && performance.now() - heardAt > 30000) { tell([chip('No word for a while')]); }
+    if (!time.looking && lastLive && performance.now() - heardAt > 30000) { tell([chip('No word for a while')]); }
   }, 5000);
 
   const onVisible = () => {
-    if (document.hidden) { cancelAnimationFrame(frame); frame = 0; pause(); if (es) { es.close(); es = null; } }
-    else if (!frame) { last = performance.now(); tick(); connect(); if (!looking) { loadOutline(); } }
+    if (document.hidden) { cancelAnimationFrame(frame); frame = 0; if (es) { es.close(); es = null; } }
+    else if (!frame) { last = performance.now(); tick(); connect(); }
   };
   document.addEventListener('visibilitychange', onVisible);
 
@@ -1016,9 +776,8 @@ function build(host, sayEl) {
     cancelAnimationFrame(frame);
     clearTimeout(here.timer);
     clearInterval(placementTimer);
-    pause();
+    time.close();
     clearInterval(footTimer);
-    clearInterval(outlineTimer);
     clearInterval(staleTimer);
     clearTimeout(retry);
     if (es) { es.close(); }

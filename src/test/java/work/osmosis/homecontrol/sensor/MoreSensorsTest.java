@@ -93,6 +93,25 @@ class MoreSensorsTest {
     }
 
     @Test
+    void eachSensorCanBeLookedBackAt(@TempDir Path dir) {
+        Home home = new Home();
+        MoreSensors sensors = sensors(home, dir);
+        home.hear("status", "online");
+        home.hear("sensor/ld2450_target-1_x/state", "-788");
+        home.hear("sensor/ld2450_target-1_y/state", "1620");
+        home.hear("binary_sensor/ld2450_presence/state", "ON");
+        sensors.flush();
+        assertThat(sensors.outline(2).minutes()).endsWith("1");
+        assertThat(sensors.outline(3).minutes()).matches("\\.+");
+        List<MoreSensors.Moment> now = sensors.moments(2, Instant.now().toEpochMilli(), 0);
+        assertThat(now).hasSize(1);
+        assertThat(now.getFirst().seen().people()).containsExactly(new MoreSensors.Spot(1, 0.788, 1.62));
+        assertThat(sensors.moments(2, Instant.now().minus(Duration.ofHours(2)).toEpochMilli(), 0).getFirst().seen()).isNull();
+        assertThat(sensors.outline(4)).isNull();
+        assertThat(sensors.moments(4, 0, 0)).isNull();
+    }
+
+    @Test
     void eachSensorHasACo2ChartOfItsOwn(@TempDir Path dir) {
         Home home = new Home();
         MoreSensors sensors = sensors(home, dir);
