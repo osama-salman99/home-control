@@ -938,7 +938,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var icon = { 'Living room': SOFA, 'Kitchen': POT, 'Bedroom': BED };
     body.innerHTML =
       '<div class="totals">' + total('Today', 1) + total('Last 7 days', 7) + total('Last 30 days', 30) + '</div>' +
-      '<div class="ehead"><h3>Each day</h3>' + (usual > 0 ? '<span class="eusual"><i aria-hidden="true"></i>Usual ' + kwh(usual) + '</span>' : '') + '</div>' +
+      '<section class="part"><div class="ehead"><h3>Each day</h3>' + (usual > 0 ? '<span class="eusual"><i aria-hidden="true"></i>Usual ' + kwh(usual) + '</span>' : '') + '</div>' +
       '<p class="readout"></p>' +
       // One control for the whole chart, not a button per day (each was a 24 pt sliver): tap or slide along it to pick a day,
       // or step through the days with the arrow keys.
@@ -947,8 +947,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         days.map(function (d, n) {
           return '<span class="eday' + (n === days.length - 1 ? ' now' : '') + '" data-day="' + esc(d.date) + '">' +
             '<i style="--h:' + (d.wh > 0 ? Math.max(3, d.wh / top * 100) : 0).toFixed(1) + '%"></i></span>';
-        }).join('') + '</div><div class="axis"><span>' + esc(dateName(days[0].date)) + '</span><span>' + (days.length > 1 ? 'Today' : '') + '</span></div></div>' +
-      '<h3>By room ' + (span >= 30 ? 'over the last 30 days' : 'since ' + esc(dateName(energy.days[0].date))) + '</h3>' +
+        }).join('') + '</div><div class="axis"><span>' + esc(dateName(days[0].date)) + '</span><span>' + (days.length > 1 ? 'Today' : '') + '</span></div></div></section>' +
+      '<section class="part"><h3>By room ' + (span >= 30 ? 'over the last 30 days' : 'since ' + esc(dateName(energy.days[0].date))) + '</h3>' +
       '<div class="shares">' + energy.rooms.map(function (r) {
         var share = used > 0 ? Math.round(r.wh / used * 100) : 0;
         return '<div class="share"><span class="sname">' + (icon[r.name] || BOLT) + esc(r.name) + '</span>' +
@@ -956,7 +956,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
           '<span class="meter"><i style="--w:' + (r.wh / most * 100).toFixed(1) + '%"></i></span>' +
           '<span class="sfoot"><span>' + share + '% of the total</span><span>' + euro(r.wh) + '</span>' +
             '<span class="' + (r.watts > 0 ? 'on' : '') + '">' + watts(r.watts) + ' now</span></span></div>';
-      }).join('') + '</div>';
+      }).join('') + '</div></section>';
     var choose = function (date) {
       if (!sheet) { return; } // closed while its chart was still settling
       var d = days.filter(function (x) { return x.date === date; })[0];
@@ -1207,7 +1207,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
           setterHtml('eveningFrom', WORK, 'When the evening starts at the earliest', 'joint') +
           setterHtml('evening', SUNSET, 'How bright the lamps come on in the evening', 'seg') +
           setterHtml('bedtime', BED, 'When the night starts', 'joint') +
-          setterHtml('night', MOON, 'How bright the lamps come on at night', 'seg') + '</div>') + [measure].map(function (m) {
+          setterHtml('night', MOON, 'How bright the lamps come on at night', 'seg') + '</div>') + '<div class="part">' + [measure].map(function (m) {
         return '<section class="chart" data-what="' + m.what + '"><p class="readout"></p><div class="plot"></div></section>';
       }).join('') +
       '<div class="ranges" role="group" aria-label="How far back">' +
@@ -1215,7 +1215,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       '</div>' +
       // What the sensor reads now beside what the lamps aim for, kept live.
       (what === 'light' ? '<div class="now-aim"><span class="fact now">' + SUN + '<b></b></span><span class="fact aim">' + TARGET + '<b></b></span></div>' : '') +
-      '</div>';
+      '</div></div>';
     panel.querySelector('[data-close]').addEventListener('click', closeSheet);
     ['day', 'eveningFrom', 'evening', 'bedtime', 'night'].forEach(function (key) {
       var el = panel.querySelector('.levels [data-set="' + key + '"]');
@@ -2666,17 +2666,17 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       '<div class="stabs" role="tablist" aria-label="Which sensor" hidden></div>' +
       '<div class="panel-body sensor-body"><div class="home-view">' +
       '<div class="sv-host"></div>' +
-      '<h3><span>Where are you?</span><span class="noted"></span></h3>' +
+      '<section class="part"><h3><span>Where are you?</span><span class="noted"></span></h3>' +
       '<div class="ask">' + pill('LIVING_ROOM', SOFA, 'Living room', 'Living room') + pill('KITCHEN', POT, 'Kitchen', 'Kitchen') +
-        pill('BEDROOM', BED, 'Bedroom', 'Bedroom') + pill('NONE', OUT, 'Not here', 'Not in any of them, or not at home') + '</div>' +
-      '<h3>How often it\u2019s right</h3><div class="learn"><div class="lroom lwait"></div><div class="lroom lwait"></div></div>' +
+        pill('BEDROOM', BED, 'Bedroom', 'Bedroom') + pill('NONE', OUT, 'Not here', 'Not in any of them, or not at home') + '</div></section>' +
+      '<section class="part"><h3>How often it\u2019s right</h3><div class="learn"><div class="lroom lwait"></div><div class="lroom lwait"></div></div>' +
       '<div class="lefton whereask"><div class="follow"><div class="names"><span class="bname">Ask where I am</span></div>' +
-        '<button class="sw" type="button" role="switch" aria-checked="false" aria-label="Ask me where I am 8 times a day"></button></div></div>' +
-      '<h3><span>Placement</span><span class="tag ofone" hidden>Sensor 1</span></h3>' +
+        '<button class="sw" type="button" role="switch" aria-checked="false" aria-label="Ask me where I am 8 times a day"></button></div></div></section>' +
+      '<section class="part"><h3><span>Placement</span><span class="tag ofone" hidden>Sensor 1</span></h3>' +
       '<div class="place"><div class="top"><div class="row"></div><button class="recal" type="button"></button></div>' +
       '<div class="learning" hidden><div class="spots" aria-hidden="true"><i></i><i></i><i></i></div><p class="how"></p></div>' +
       '<ol></ol>' +
-      '<button class="more" type="button" hidden></button></div></div></div>';
+      '<button class="more" type="button" hidden></button></div></section></div></div>';
     panel.querySelector('[data-close]').addEventListener('click', closeSheet);
     panel.querySelectorAll('[data-say]').forEach(function (b) {
       b.addEventListener('click', function () { say(b.getAttribute('data-say')); });
@@ -3295,13 +3295,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // Each room's own switch, in its sheet; a guest gets it too.
   function followHtml(room) {
-    return '<div class="reflex" data-room="' + esc(room) + '" hidden><h3>Sensor</h3><div class="follow"><div class="names"><span class="bname">Follow the sensor</span>' +
+    return '<div class="reflex part" data-room="' + esc(room) + '" hidden><h3>Sensor</h3><div class="follow"><div class="names"><span class="bname">Follow the sensor</span>' +
       '<small></small></div><button class="sw" type="button" role="switch" data-follow="' + esc(room) + '" aria-label="Follow the sensor"></button></div></div>';
   }
 
   // The phone is told when a light or the speaker has been on this long with nobody seen.
   function leftOnHtml() {
-    return '<div class="lefton' + (guest() ? ' locked' : '') + '"><h3>Reminders</h3><div class="follow"><div class="names"><span class="bname">Left on with nobody home</span></div>' +
+    return '<div class="lefton part' + (guest() ? ' locked' : '') + '"><h3>Reminders</h3><div class="follow"><div class="names"><span class="bname">Left on with nobody home</span></div>' +
       setterHtml('lefton', BELL, 'How long something is on with nobody seen before the phone is told') + '</div></div>';
   }
 
@@ -3490,8 +3490,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   function logHtml() {
     // A guest sees the heading, greyed out, and never the history.
-    if (guest()) { return '<div class="log locked"><button class="log-head" type="button" aria-label="History">' + '<h3>History</h3>' + CHEVRON + '</button></div>'; }
-    return '<div class="log" hidden><button class="log-head" type="button" aria-expanded="false" aria-controls="log-body">' +
+    if (guest()) { return '<div class="log part locked"><button class="log-head" type="button" aria-label="History">' + '<h3>History</h3>' + CHEVRON + '</button></div>'; }
+    return '<div class="log part" hidden><button class="log-head" type="button" aria-expanded="false" aria-controls="log-body">' +
       '<h3>History</h3>' + CHEVRON + '</button><div class="log-slot" id="log-body"><div class="log-inner">' +
       '<ol></ol><button class="more" type="button" hidden></button></div></div></div>';
   }
@@ -4020,7 +4020,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var room = t.kind === 'room' ? t.name : null;
     var group = function (kind, title) {
       var list = scenes.filter(function (s) { return s.kind === kind; });
-      return list.length ? '<h3>' + title + '</h3><div class="tiles">' + list.map(function (s) { return tileHtml(s); }).join('') + '</div>' : '';
+      return list.length ? '<section class="part"><h3>' + title + '</h3><div class="tiles">' + list.map(function (s) { return tileHtml(s); }).join('') + '</div></section>' : '';
     };
     var bulbRow = function (n, inRoom) {
       return '<div class="bulb" data-light="' + esc(n) + '"><i class="dot"></i><span class="bname">' + esc(shortName(n, inRoom)) + '</span>' +
@@ -4038,10 +4038,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (rest.length) { groups.push({ name: null, lights: rest }); }
     }
     groups = groups.filter(function (g) { return g.lights.length; });
-    var bulbs = t.members.length > 1 ? '<h3>Lights</h3>' + groups.map(function (g) {
+    var bulbs = t.members.length > 1 ? '<section class="part"><h3>Lights</h3>' + groups.map(function (g) {
       return '<div class="bulbs">' + (room ? '' : '<h4>' + esc(g.name || 'Other') + '</h4>') +
         g.lights.map(function (n) { return bulbRow(n, g.name); }).join('') + '</div>';
-    }).join('') : '';
+    }).join('') + '</section>' : '';
     var panel = $('panel');
     panel.innerHTML =
       '<div class="grab" aria-hidden="true"></div>' +
@@ -4049,13 +4049,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         '<button class="power" type="button" aria-label="' + esc(t.name) + ' on or off">' + POWER + '</button>' +
         '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
       '<div class="panel-body">' +
-        sliderHtml('bri', 'Brightness', SUN, t.name + ' brightness') + whyNowHtml() +
+        '<section class="part">' + sliderHtml('bri', 'Brightness', SUN, t.name + ' brightness') + whyNowHtml() + '</section>' +
         group('white', 'Whites') + group('colour', 'Colour scenes') +
-        '<h3>Warmth</h3>' + sliderHtml('warmth', 'Cool to warm', null, t.name + ' warmth') +
-        '<h3>Any colour</h3><div class="swatches">' + COLOURS.map(function (c) {
+        '<section class="part"><h3>Warmth</h3>' + sliderHtml('warmth', 'Cool to warm', null, t.name + ' warmth') +
+        '</section><section class="part"><h3>Any colour</h3><div class="swatches">' + COLOURS.map(function (c) {
           return '<button class="swatch" type="button" style="--s:' + c + '" data-colour="' + pure(c) + '" aria-label="Colour ' + c + '"></button>';
-        }).join('') + '</div>' + bulbs + (REFLEX_ROOMS[room] ? followHtml(room) : '') +
-        (t.kind === 'all' && !homeCard ? '<div class="reflex all" hidden><h3>Sensor</h3>' + followAllHtml() + '</div>' : '') +
+        }).join('') + '</div></section>' + bulbs + (REFLEX_ROOMS[room] ? followHtml(room) : '') +
+        (t.kind === 'all' && !homeCard ? '<div class="reflex all part" hidden><h3>Sensor</h3>' + followAllHtml() + '</div>' : '') +
         (t.kind === 'all' ? leftOnHtml() : '') + logHtml() +
       '</div>';
     wire(panel, t);
@@ -4102,7 +4102,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   function closeSheet(ms) {
     if (!sheet) { return; }
-    ms = typeof ms === 'number' ? ms : 320;
+    ms = typeof ms === 'number' ? ms : 300;
     if (sheet.dispose) { sheet.dispose(); }
     sheet = null;
     unsettle();
@@ -4111,7 +4111,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // Closed in the middle of a drag (its room switched off at the wall), it still slides away rather than vanishing.
     $('panel').classList.remove('dragging');
     $('panel').style.transform = '';
-    $('panel').style.transitionDuration = ms !== 320 ? Math.round(ms) + 'ms, 320ms' : '';
+    $('panel').style.transitionDuration = ms !== 300 ? Math.round(ms) + 'ms, 300ms' : '';
     setTimeout(function () {
       if (!sheet) { s.hidden = true; $('panel').innerHTML = ''; plainPanel($('panel')); $('panel').style.height = ''; $('panel').style.transitionTimingFunction = ''; $('panel').style.transitionDuration = ''; $('panel').classList.remove('half'); }
     }, ms);
@@ -4252,17 +4252,17 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       };
       var here = pick(at), began = pick(start0), flung = pick(aim);
       var to = flung > here ? Math.min(flung, Math.max(here, began + 1)) : Math.max(flung, Math.min(here, began - 1));
-      // The 320 ms slide starts at the finger's own speed and eases to a stop, so letting go never jolts it: the start of its
+      // The 300 ms slide starts at the finger's own speed and eases to a stop, so letting go never jolts it: the start of its
       // curve is bent to that speed (a finger that had stopped starts it from rest).
       var glide = function (to, ms) {
         var far = Math.abs(to - at);
         var steep = far > 1 && v * (to - at) > 0 ? Math.abs(v) * ms / far : 0;
         var x1 = steep > 5 ? 1 / steep : 0.2, y1 = Math.min(1, 0.2 * steep);
-        panel.style.transitionTimingFunction = 'cubic-bezier(' + x1.toFixed(3) + ', ' + y1.toFixed(3) + ', .3, 1), cubic-bezier(.2, .8, .3, 1)';
+        panel.style.transitionTimingFunction = 'cubic-bezier(' + x1.toFixed(3) + ', ' + y1.toFixed(3) + ', .2, 1), cubic-bezier(.2, .8, .2, 1)';
       };
-      // Pulled away, it leaves no faster than the finger was going: a slow pull closes over up to half a second.
+      // Pulled away, it leaves no faster than the finger was going: a slow pull closes over up to 400 ms.
       if (to === stops.length) {
-        var away = v > 0 ? Math.max(220, Math.min(480, 1.6 * (s.room - at) / v)) : 320;
+        var away = v > 0 ? Math.max(200, Math.min(400, 1.6 * (s.room - at) / v)) : 300;
         glide(s.room, away);
         closeSheet(away);
         return;
@@ -4271,7 +4271,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       panel.classList.toggle('half', toLow);
       var goal = (toLow ? rest : base) - base;
       var moves = Math.abs(at - base - goal) > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-      glide(goal + base, 320);
+      glide(goal + base, 300);
       panel.style.transform = 'translateY(' + goal + 'px)';
       settle(toLow ? s.low : 0, moves);
     }
