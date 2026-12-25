@@ -7,11 +7,13 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import work.osmosis.homecontrol.sensor.History;
 import work.osmosis.homecontrol.sensor.MoreSensors;
 
-/** The home's sensors by number, what each says now, and the room the owner picked for it. */
+/** The home's sensors by number, what each says and sees now, its CO2 over time, and the room the owner picked for it. */
 @RestController
 @RequiresPrivilege(Access.VIEW)
 public class SensorList {
@@ -25,6 +27,15 @@ public class SensorList {
     @GetMapping("/api/sensors")
     public List<MoreSensors.Entry> all() {
         return sensors.all();
+    }
+
+    @GetMapping("/api/sensors/{number}/co2")
+    public History.Series co2(@PathVariable int number, @RequestParam(defaultValue = "1d") String range) {
+        History.Series series = sensors.co2(number, SensorHistory.span(range));
+        if (series == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Nothing is recorded for a sensor " + number);
+        }
+        return series;
     }
 
     @RequiresPrivilege(Access.EDIT)

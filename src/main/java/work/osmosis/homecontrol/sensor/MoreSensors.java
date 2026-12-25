@@ -38,8 +38,28 @@ public class MoreSensors implements Handover {
 
     private static final Logger log = LoggerFactory.getLogger(MoreSensors.class);
 
-    /** One sensor for the page: its number, the room picked for it (null for none yet) and what it says now. */
-    public record Entry(int number, FloorPlan.Room room, Sensors.Summary now) {
+    /** One sensor for the page: its number, the room picked for it (null for none yet), what it says and what it sees now. */
+    public record Entry(int number, FloorPlan.Room room, Sensors.Summary now, Seen seen) {
+    }
+
+    /**
+     * What a sensor sees from where it hangs, in metres, wherever that is: up to three people on the floor in front of
+     * it, and how far away its range radar feels something moving and something still (null for nothing), in no direction.
+     */
+    public record Seen(List<Spot> people, Double moving, Double still) {
+
+        static Seen of(Reading r) {
+            if (r == null || !r.online()) {
+                return null;
+            }
+            Reading.Range g = r.range();
+            return new Seen(r.tracker().targets().stream().map(t -> new Spot(t.n(), t.x(), t.y())).toList(),
+                    g.presence() && g.moving() ? g.movingDistance() : null, g.presence() && g.still() ? g.stillDistance() : null);
+        }
+    }
+
+    /** One person: which of the tracker's slots, how far to the right of straight ahead and how far ahead. */
+    public record Spot(int n, double x, double y) {
     }
 
     /** The room to give a sensor; null takes the label off. */
@@ -50,20 +70,25 @@ public class MoreSensors implements Handover {
     private final Sensors first;
     private final Path file;
     private final Map<Integer, Recorder> recorders = new TreeMap<>();
+    private final Map<Integer, History> histories = new TreeMap<>();
     private final Map<Integer, FloorPlan.Room> rooms = new TreeMap<>();
     private final ObjectMapper json = new ObjectMapper();
 
     @Autowired
-    public MoreSensors(SensorGateway gateway, Sensors first, @Value("${home.sensor.rooms-file:}") String file,
+    public MoreSensors(SensorGateway gateway, Sensors first, History firstHistory, @Value("${home.sensor.rooms-file:}") String file,
                        @Value("${home.sensor.record-dir:}") String recordDir,
-                       @Value("${home.sensor.record-keep-days:365}") int keepDays, Standby standby) {
+                       @Value("${home.sensor.record-keep-days:365}") int keepDays,
+                       @Value("${home.sensor.keep-days:7}") int chartDays, Standby standby) {
         this.gateway = gateway;
         this.first = first;
         this.file = file.isBlank() ? null : Path.of(file);
+        histories.put(1, firstHistory);
         if (!recordDir.isBlank()) {
             Path dir = Path.of(recordDir);
             for (int n : gateway.more()) {
-                recorders.put(n, new Recorder(() -> gateway.more(n), dir.resolveSibling(dir.getFileName() + "-" + n),
+                Path own = dir.resolveSibling(dir.getFileName() + "-" + n);
+                histories.put(n, new History(own, Duration.ofDays(chartDays), Instant::now));
+                recorders.put(n, new Recorder(() -> gateway.more(n), own,
                         Duration.ofDays(keepDays), Instant::now, standby));
             }
             if (standby.active()) {
@@ -77,11 +102,18 @@ public class MoreSensors implements Handover {
     /** Every sensor, the first one first. */
     public synchronized List<Entry> all() {
         List<Entry> out = new ArrayList<>();
-        out.add(new Entry(1, rooms.get(1), first.summary()));
+        out.add(new Entry(1, rooms.get(1), first.summary(), Seen.of(gateway.sensor())));
         for (int n : gateway.more()) {
-            out.add(new Entry(n, rooms.get(n), Sensors.summary(gateway.more(n))));
+            Reading r = gateway.more(n);
+            out.add(new Entry(n, rooms.get(n), Sensors.summary(r), Seen.of(r)));
         }
         return out;
+    }
+
+    /** The CO2 one sensor measured, as a chart; null when nothing is recorded for it. */
+    public History.Series co2(int number, History.Span span) {
+        History h = histories.get(number);
+        return h == null ? null : h.series(History.Air.CO2, span);
     }
 
     /** Whether the home has a sensor with this number. */

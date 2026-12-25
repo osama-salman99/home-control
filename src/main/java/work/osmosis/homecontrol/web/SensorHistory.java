@@ -50,13 +50,16 @@ public class SensorHistory {
             case "light" -> History.Air.LIGHT;
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "what is co2 or light");
         };
-        History.Span span = switch (range) {
+        return history.series(air, span(range));
+    }
+
+    static History.Span span(String range) {
+        return switch (range) {
             case "1h" -> History.Span.HOUR;
             case "1d" -> History.Span.DAY;
             case "7d" -> History.Span.WEEK;
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "range is 1h, 1d or 7d");
         };
-        return history.series(air, span);
     }
 
     /**

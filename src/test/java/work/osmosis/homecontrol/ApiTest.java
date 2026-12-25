@@ -204,7 +204,14 @@ class ApiTest {
                 .andExpect(jsonPath("$[1].now.present").value(true))
                 .andExpect(jsonPath("$[1].now.co2").isEmpty())
                 .andExpect(jsonPath("$[1].room").isEmpty())
+                .andExpect(jsonPath("$[1].seen.people.length()").value(1))
+                .andExpect(jsonPath("$[1].seen.people[0].y").isNumber())
+                .andExpect(jsonPath("$[2].seen").isEmpty())
                 .andExpect(jsonPath("$[2].now.online").value(false));
+        mvc.perform(get("/api/sensors/1/co2").param("range", "1h").cookie(SIGNED_IN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mean.length()").value(240));
+        mvc.perform(get("/api/sensors/1/co2").param("range", "2h").cookie(SIGNED_IN)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/sensors/9/co2").cookie(SIGNED_IN)).andExpect(status().isNotFound());
         mvc.perform(post("/api/sensors/2/room").cookie(SIGNED_IN).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"room\": \"KITCHEN\"}"))
                 .andExpect(status().isOk())

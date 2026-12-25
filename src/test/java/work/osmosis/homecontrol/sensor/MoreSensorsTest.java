@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.IntConsumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -52,8 +55,8 @@ class MoreSensorsTest {
     }
 
     private static MoreSensors sensors(Home home, Path dir) {
-        return new MoreSensors(home, new Sensors(home), dir.resolve("rooms.json").toString(),
-                dir.resolve("sensor").toString(), 365, Standby.alone());
+        return new MoreSensors(home, new Sensors(home), new History(dir.resolve("sensor"), Duration.ofDays(7), Instant::now),
+                dir.resolve("rooms.json").toString(), dir.resolve("sensor").toString(), 365, 7, Standby.alone());
     }
 
     @Test
@@ -66,6 +69,39 @@ class MoreSensorsTest {
         again.setRoom(3, null);
         assertThat(sensors(home, dir).all()).extracting(MoreSensors.Entry::room).containsOnlyNulls();
         assertThatThrownBy(() -> again.setRoom(4, Room.KITCHEN)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void eachSensorShowsWhatItSeesFromWhereItHangs(@TempDir Path dir) {
+        Home home = new Home();
+        MoreSensors sensors = sensors(home, dir);
+        home.hear("status", "online");
+        MoreSensors.Seen nobody = sensors.all().get(1).seen();
+        assertThat(nobody.people()).isEmpty();
+        assertThat(nobody.moving()).isNull();
+        assertThat(nobody.still()).isNull();
+        assertThat(sensors.all().get(2).seen()).isNull();
+        home.hear("sensor/ld2450_target-1_x/state", "-788");
+        home.hear("sensor/ld2450_target-1_y/state", "1620");
+        home.hear("sensor/ld2412_still_distance/state", "169");
+        assertThat(sensors.all().get(1).seen()).isEqualTo(new MoreSensors.Seen(List.of(new MoreSensors.Spot(1, 0.788, 1.62)), null, null));
+        home.hear("binary_sensor/ld2412_presence/state", "ON");
+        home.hear("binary_sensor/ld2412_still_target/state", "ON");
+        assertThat(sensors.all().get(1).seen().still()).isEqualTo(1.69);
+        home.hear("status", "offline");
+        assertThat(sensors.all().get(1).seen()).isNull();
+    }
+
+    @Test
+    void eachSensorHasACo2ChartOfItsOwn(@TempDir Path dir) {
+        Home home = new Home();
+        MoreSensors sensors = sensors(home, dir);
+        home.hear("status", "online");
+        home.hear("sensor/co2/state", "612");
+        sensors.stop();
+        assertThat(sensors.co2(2, History.Span.HOUR).mean()).hasSize(240);
+        assertThat(sensors.co2(1, History.Span.HOUR).mean()).allMatch(Objects::isNull);
+        assertThat(sensors.co2(4, History.Span.HOUR)).isNull();
     }
 
     @Test

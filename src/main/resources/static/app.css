@@ -1233,11 +1233,30 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     .say:not(.picked):hover { background: rgba(var(--lift), .11); border-color: rgba(var(--lift), .24); }
 }
 
-/* The sensors by number, like the stickers on them: a row each with what it says now and three rooms to pick from. */
+/* The sensors by number, like the stickers on them: a card each with what it says now, three rooms to pick from, what it
+   sees from where it hangs, and its CO₂. */
 .nsensors[hidden], .sensor-body h3 .tag[hidden] { display: none; }
-.nsensors ul { list-style: none; margin: 0; padding: 4px 14px; border-radius: 18px; background: rgba(var(--lift), .045); border: 1px solid rgba(var(--lift), .07); }
-.nsensors li { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
-.nsensors li + li { border-top: 1px solid rgba(var(--lift), .08); }
+.nsensors ul { display: grid; gap: 12px; list-style: none; margin: 0; padding: 0; }
+.nsensors li { min-width: 0; padding: 14px; border-radius: 18px; background: rgba(var(--lift), .045); border: 1px solid rgba(var(--lift), .07); }
+.nsensors .nhead { display: flex; align-items: center; gap: 12px; }
+.nsensors .fan { display: block; width: 100%; max-width: 440px; margin: 14px auto 0; transition: opacity 250ms ease; }
+.nsensors .off .fan { opacity: .4; }
+.fan .field { fill: rgba(var(--lift), .07); }
+.fan .ring { fill: none; stroke: rgba(var(--lift), .13); stroke-width: 1; }
+.fan text { fill: var(--soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.fan .eye { fill: var(--soft); }
+.fan .who, .fan .echo { opacity: 0; }
+.fan .who { transition: transform 500ms linear, opacity 250ms ease; }
+.fan .echo { transition: opacity 250ms ease; }
+.fan .who.here, .fan .echo.here { opacity: 1; }
+.fan .who circle { fill: var(--gold); }
+.fan .who .halo { opacity: .22; }
+.fan .echo path { fill: none; stroke: var(--amber); stroke-width: 3; stroke-linecap: round; }
+.fan .echo text { fill: var(--text); font-weight: 500; }
+@media (prefers-reduced-motion: reduce) { .fan .who { transition: opacity 250ms ease; } }
+.nsensors .air-body { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(var(--lift), .08); }
+.nsensors .air-body[hidden] { display: none; }
+.nsensors .air-body .ranges { margin-bottom: 0; }
 .nsensors .num { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); background: rgba(var(--lift), .10); border: 1px solid rgba(var(--lift), .16); }
 .nsensors .off .num { color: var(--soft); background: none; }
 .nsensors .names { flex: 1; min-width: 0; }
@@ -1247,8 +1266,6 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .nsensors .tag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; line-height: 17px; font-weight: 500; color: var(--text); background: rgba(var(--lift), .08); border: 1px solid rgba(var(--lift), .10); white-space: nowrap; }
 .nsensors .tag.state::before { content: ''; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--soft); }
 .nsensors .tag.state.on::before { border: 0; background: var(--gold); box-shadow: 0 0 6px var(--gold); }
-.nsensors .nair { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.nsensors .nair svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .nsensors .rooms { flex: none; display: flex; gap: 8px; }
 .nsensors .rooms button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 13px; cursor: pointer; border: 1px solid rgba(var(--lift), .13); background: rgba(var(--lift), .06); touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background 200ms ease, border-color 200ms ease, transform 200ms cubic-bezier(.2, .8, .3, 1); }
 .nsensors .rooms svg { width: 22px; height: 22px; fill: none; stroke: var(--soft); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke 200ms ease; }
