@@ -1241,19 +1241,20 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .nsensors .nhead { display: flex; align-items: center; gap: 12px; }
 .nsensors .fan { display: block; width: 100%; max-width: 440px; margin: 14px auto 0; transition: opacity 250ms ease; }
 .nsensors .off .fan { opacity: .4; }
-.fan .field { fill: rgba(var(--lift), .07); }
-.fan .ring { fill: none; stroke: rgba(var(--lift), .13); stroke-width: 1; }
+/* Its own prefix on every part: the page's drifting glow is .field, and once pulled the shaded area off its rings. */
+.fan .fan-field { fill: rgba(var(--lift), .07); }
+.fan .fan-ring { fill: none; stroke: rgba(var(--lift), .13); stroke-width: 1; }
 .fan text { fill: var(--soft); font-size: 11px; font-variant-numeric: tabular-nums; }
-.fan .eye { fill: var(--soft); }
-.fan .who, .fan .echo { opacity: 0; }
-.fan .who { transition: transform 500ms linear, opacity 250ms ease; }
-.fan .echo { transition: opacity 250ms ease; }
-.fan .who.here, .fan .echo.here { opacity: 1; }
-.fan .who circle { fill: var(--gold); }
-.fan .who .halo { opacity: .22; }
-.fan .echo path { fill: none; stroke: var(--amber); stroke-width: 3; stroke-linecap: round; }
-.fan .echo text { fill: var(--text); font-weight: 500; }
-@media (prefers-reduced-motion: reduce) { .fan .who { transition: opacity 250ms ease; } }
+.fan .fan-eye { fill: var(--soft); }
+.fan .fan-who, .fan .fan-echo { opacity: 0; }
+.fan .fan-who { transition: transform 500ms linear, opacity 250ms ease; }
+.fan .fan-echo { transition: opacity 250ms ease; }
+.fan .fan-who.here, .fan .fan-echo.here { opacity: 1; }
+.fan .fan-who circle { fill: var(--gold); }
+.fan .fan-who .fan-halo { opacity: .22; }
+.fan .fan-echo path { fill: none; stroke: var(--amber); stroke-width: 3; stroke-linecap: round; }
+.fan .fan-echo text { fill: var(--text); font-weight: 500; }
+@media (prefers-reduced-motion: reduce) { .fan .fan-who { transition: opacity 250ms ease; } }
 .nsensors .air-body { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(var(--lift), .08); }
 .nsensors .air-body[hidden] { display: none; }
 .nsensors .air-body .ranges { margin-bottom: 0; }

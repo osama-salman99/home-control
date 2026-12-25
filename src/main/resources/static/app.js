@@ -2794,18 +2794,18 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   function fanHtml() {
     var marks = [2, 4, 6].map(function (m) {
-      return '<path class="ring" d="' + fanArc(m) + '"/><text x="' + (FAN.x + m * FAN.m * Math.sin(Math.PI / 3) + 5).toFixed(1) + '" y="' + (FAN.y - m * FAN.m / 2 + 9).toFixed(1) + '">' + m + ' m</text>';
+      return '<path class="fan-ring" d="' + fanArc(m) + '"/><text x="' + (FAN.x + m * FAN.m * Math.sin(Math.PI / 3) + 5).toFixed(1) + '" y="' + (FAN.y - m * FAN.m / 2 + 9).toFixed(1) + '">' + m + ' m</text>';
     }).join('');
     return '<svg class="fan" viewBox="0 0 ' + FAN.w + ' ' + FAN.h + '" role="img">' +
-      '<path class="field" d="' + fanArc(SEES) + 'L' + FAN.x + ' ' + FAN.y + 'Z"/>' + marks +
-      '<g class="echo"><path/><text text-anchor="middle"/></g>' +
-      [1, 2, 3].map(function (n) { return '<g class="who" data-n="' + n + '"><circle class="halo" r="13"/><circle r="6.5"/></g>'; }).join('') +
-      '<circle class="eye" cx="' + FAN.x + '" cy="' + FAN.y + '" r="5"/></svg>';
+      '<path class="fan-field" d="' + fanArc(SEES) + 'L' + FAN.x + ' ' + FAN.y + 'Z"/>' + marks +
+      '<g class="fan-echo"><path/><text text-anchor="middle"/></g>' +
+      [1, 2, 3].map(function (n) { return '<g class="fan-who" data-n="' + n + '"><circle class="fan-halo" r="13"/><circle r="6.5"/></g>'; }).join('') +
+      '<circle class="fan-eye" cx="' + FAN.x + '" cy="' + FAN.y + '" r="5"/></svg>';
   }
 
   function paintFan(svg, seen) {
     var people = seen ? seen.people : [];
-    svg.querySelectorAll('.who').forEach(function (g) {
+    svg.querySelectorAll('.fan-who').forEach(function (g) {
       var p = people.filter(function (q) { return q.n === +g.getAttribute('data-n'); })[0];
       if (p) {
         var far = Math.sqrt(p.x * p.x + p.y * p.y), k = far > SEES ? SEES / far : 1;
@@ -2817,7 +2817,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       g.classList.toggle('here', !!p);
     });
     var away = !seen || people.length ? null : seen.still != null ? seen.still : seen.moving;
-    var echo = svg.querySelector('.echo');
+    var echo = svg.querySelector('.fan-echo');
     echo.classList.toggle('here', away != null);
     if (away != null) {
       var at = Math.max(0.4, Math.min(SEES, away)), label = (Math.round(away * 10) / 10) + ' m', t = echo.querySelector('text');
