@@ -98,6 +98,69 @@ class WalkTest {
         }
     }
 
+    @Test
+    void aNewReleaseInTheMiddleDoesNotCostTheWalk(@TempDir Path dir) throws Exception {
+        Walk old = walk(dir);
+        int count = old.view().dots().size();
+        old.start();
+        for (int i = 0; i < 4; i++) {
+            stand(old, false);
+        }
+        // The fifth dot is being read when the house is handed over.
+        person = new double[] {old.view().dots().get(4).x(), old.view().dots().get(4).z()};
+        pass(old, 1000);
+        old.here(false);
+        pass(old, 1000);
+        old.release();
+        // The page may still reach the old copy for a moment: it shows the walk, and takes no step.
+        assertThat(old.view().stage()).isEqualTo(Walk.Stage.HOLDING);
+        assertThatThrownBy(() -> old.here(false)).isInstanceOf(Walk.Refused.class).hasMessageContaining("updating");
+        assertThatThrownBy(old::stop).isInstanceOf(Walk.Refused.class);
+
+        Walk next = walk(dir);
+        next.take();
+        assertThat(Files.exists(dir.resolve(Walk.OPEN))).isFalse();
+        Walk.View v = next.view();
+        assertThat(v.stage()).isEqualTo(Walk.Stage.HOLDING);
+        assertThat(v.at()).isEqualTo(4);
+        assertThat(v.left()).as("read afresh").isEqualTo(v.seconds());
+        assertThat(v.dots().subList(0, 4)).allSatisfy(d -> assertThat(d.stood()).isEqualTo(Walk.Stood.ON));
+        while (next.view().stage() == Walk.Stage.HOLDING) {
+            pass(next, Walk.TICK);
+        }
+        for (int i = 5; i < count; i++) {
+            stand(next, false);
+        }
+        // The dots walked before the release count like the ones after it.
+        assertThat(next.view().found()).as("%s", next.view()).hasSize(2).allSatisfy(f -> {
+            assertThat(f.dots()).as("%s", f).isGreaterThanOrEqualTo(6);
+            assertThat(f.placed()).as("%s", f).isTrue();
+            assertThat(f.after()).as("%s", f).isLessThan(0.3);
+        });
+        // The result is handed over too, so the page still shows it after an update; a copy that takes the house
+        // with nothing left for it starts clean.
+        next.release();
+        Walk third = walk(dir);
+        third.take();
+        assertThat(third.view().stage()).isEqualTo(Walk.Stage.DONE);
+        assertThat(third.view().found()).isEqualTo(next.view().found());
+        third.take();
+        assertThat(third.view().stage()).isEqualTo(Walk.Stage.NONE);
+    }
+
+    @Test
+    void aWalkLeftLongAgoIsNotTakenUp(@TempDir Path dir) {
+        Walk old = walk(dir);
+        old.start();
+        stand(old, false);
+        old.release();
+        now += Walk.IDLE + 1000;
+        Walk next = walk(dir);
+        next.take();
+        assertThat(next.view().stage()).isEqualTo(Walk.Stage.NONE);
+        assertThat(Files.exists(dir.resolve(Walk.OPEN))).isFalse();
+    }
+
     static double turned(Placement a, Placement b) {
         return Math.abs(Math.IEEEremainder(a.facing() - b.facing(), 360));
     }

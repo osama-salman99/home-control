@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -25,6 +26,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.handover.Handover;
 import work.osmosis.homecontrol.home.Home;
 import work.osmosis.homecontrol.reflex.FloorPlan;
 import work.osmosis.homecontrol.sensor.MoreSensors;
@@ -42,11 +44,13 @@ import work.osmosis.homecontrol.sensor.Reading;
  * that saw too few dots, or that does no better, stays where it was. Nothing here switches a light.
  *
  * <p>The walk is kept in memory by the copy that has the house and is over after ten quiet minutes. What it heard is
- * written to a folder next to the jar, to be fitted again later with a better method.
+ * written to a folder next to the jar, to be fitted again later with a better method. A copy handing the house over
+ * in the middle of a walk (a new release) puts the walk in that folder for the other copy, which goes on with it at
+ * the same dot, so an update never costs the person their walk.
  */
 @Service
 @org.springframework.context.annotation.DependsOn("homeFile")
-public class Walk {
+public class Walk implements Handover {
 
     private static final Logger log = LoggerFactory.getLogger(Walk.class);
 
@@ -102,6 +106,14 @@ public class Walk {
     private record Heard(long at, int sensor, List<double[]> people) {
     }
 
+    /** A walk in the middle, as one copy leaves it for the other. */
+    private record Open(Stage stage, List<Dot> dots, Map<Integer, long[]> windows, List<Heard> heard, int at, long touched,
+                        boolean near, List<Found> found) {
+    }
+
+    /** The file a walk in the middle is handed over in, inside the walks' folder. */
+    static final String OPEN = "open.json";
+
     static final long TICK = 200;
     /** How long someone is read on a dot, longer while no sensor sees them, and from how long before they said so (ms). */
     static final long HOLD = 6000, HOLD_MOST = 15_000, BEFORE = 1000;
@@ -136,6 +148,8 @@ public class Walk {
     private long since, touched;
     private boolean near;
     private List<Found> found;
+    /** The other copy has the house: the page may still look for a moment, and nothing changes any more. */
+    private boolean released;
 
     @Autowired
     public Walk(Placements placements, MoreSensors sensors, @Value("${home.sensor.walks-dir:}") String dir) {
@@ -175,6 +189,7 @@ public class Walk {
     }
 
     public synchronized View start() {
+        mine();
         List<Dot> spots = spots();
         if (spots.stream().filter(d -> d.pose() == Pose.STAND).count() < LEAST) {
             throw new Refused("The home file names no spots to stand on");
@@ -193,6 +208,7 @@ public class Walk {
 
     /** The person is on the dot, or as near to it as they can get. */
     public synchronized View here(boolean near) {
+        mine();
         if (stage != Stage.GOING) {
             throw new Refused("There is no dot to stand on now");
         }
@@ -204,6 +220,7 @@ public class Walk {
 
     /** Nobody can stand on this one: on to the next dot. */
     public synchronized View skip() {
+        mine();
         if (stage != Stage.GOING && stage != Stage.HOLDING) {
             throw new Refused("There is no dot to skip now");
         }
@@ -214,6 +231,7 @@ public class Walk {
 
     /** Back to the dot before, to stand on it again. */
     public synchronized View back() {
+        mine();
         if (stage == Stage.HOLDING) {
             stage = Stage.GOING;
         } else if (stage == Stage.GOING && at > 0) {
@@ -228,8 +246,69 @@ public class Walk {
     }
 
     public synchronized View stop() {
+        mine();
         clear();
         return view();
+    }
+
+    /** Refuses a step in the second or two between handing the house over and the page reaching the other copy. */
+    private void mine() {
+        if (released) {
+            throw new Refused("One moment, the app is updating");
+        }
+    }
+
+    /** Leaves a walk in the middle on the disk for the other copy, and still shows it until the page gets there. */
+    @Override
+    public synchronized void release() {
+        released = true;
+        if (dir == null || stage == Stage.NONE || stage == Stage.WORKING) {
+            return;
+        }
+        try {
+            Files.createDirectories(dir);
+            Path tmp = dir.resolve(OPEN + ".tmp");
+            Files.writeString(tmp, json.writeValueAsString(new Open(stage, dots, windows, heard, at, touched, near, found)),
+                    StandardCharsets.UTF_8);
+            Files.move(tmp, dir.resolve(OPEN), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            log.info("Left the calibration walk at dot {} for the other copy", at + 1);
+        } catch (IOException | JacksonException e) {
+            log.warn("Could not leave the calibration walk for the other copy in {}: {}", dir, e.getMessage());
+        }
+    }
+
+    /** Goes on with the walk the other copy left, if it left one; a dot that was being read is read afresh. */
+    @Override
+    public synchronized void take() {
+        released = false;
+        clear();
+        Path file = dir == null ? null : dir.resolve(OPEN);
+        if (file == null || !Files.exists(file)) {
+            return;
+        }
+        try {
+            Open o = json.readValue(Files.readString(file, StandardCharsets.UTF_8), Open.class);
+            Files.delete(file);
+            long now = clock.getAsLong();
+            if (o.stage() == null || o.dots() == null || now - o.touched() > IDLE) {
+                return;
+            }
+            dots.addAll(o.dots());
+            if (o.windows() != null) {
+                windows.putAll(o.windows());
+            }
+            if (o.heard() != null) {
+                heard.addAll(o.heard());
+            }
+            at = o.at();
+            near = o.near();
+            found = o.found();
+            stage = o.stage();
+            since = touched = now;
+            log.info("Going on with the calibration walk at dot {}", at + 1);
+        } catch (IOException | JacksonException e) {
+            log.warn("Could not go on with the calibration walk in {}: {}", file, e.getMessage());
+        }
     }
 
     private void clear() {
@@ -260,7 +339,7 @@ public class Walk {
     /** Five times a second while a walk is on: hears every sensor, and finishes a dot that has been read. */
     void tick() {
         synchronized (this) {
-            if (stage == Stage.NONE || stage == Stage.DONE) {
+            if (released || stage == Stage.NONE || stage == Stage.DONE) {
                 return;
             }
             long now = clock.getAsLong();
