@@ -69,6 +69,7 @@ self.addEventListener('notificationclick', function (event) {
       if ('focus' in open[i]) {
         // The app is already open: tell it what the notification was for (the question opens its answers).
         if (url.indexOf('ask=where') >= 0) { open[i].postMessage({ open: 'ask' }); }
+        if (url.indexOf('ask=calibrate') >= 0) { open[i].postMessage({ open: 'calibrate' }); }
         return open[i].focus();
       }
     }

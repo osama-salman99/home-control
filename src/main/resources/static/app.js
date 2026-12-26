@@ -3260,13 +3260,25 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // A tap on the phone's "Where are you?" notification opens the four answers: from a fresh start through the link,
   // or, with the app already open, through a word from the service worker.
-  var askOnOpen = new URLSearchParams(location.search).get('ask') === 'where';
-  if (askOnOpen) { history.replaceState(null, '', location.pathname); }
+  // The monthly "Time to calibrate" notification opens the same sheet on the walk's section.
+  var openFor = new URLSearchParams(location.search).get('ask');
+  var askOnOpen = openFor === 'where', calibrateOnOpen = openFor === 'calibrate';
+  if (openFor) { history.replaceState(null, '', location.pathname); }
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', function (e) {
+      if (e.data && e.data.open === 'calibrate') { calibrateOnOpen = true; if (sensorCard) { openForCalibration(); } return; }
       if (!e.data || e.data.open !== 'ask') { return; }
       if (sensorCard) { if (!sensorPanel()) { closeSheet(); openSensorSheet(true); } else { showSensorTab(0); } } else { askOnOpen = true; }
     });
+  }
+
+  // The Sensors sheet on its home tab, with the section that starts the walk in view.
+  function openForCalibration() {
+    calibrateOnOpen = false;
+    if (guest()) { return; }
+    if (!sensorPanel()) { closeSheet(); openSensorSheet(true); } else if (!sheet.walking) { showSensorTab(0); }
+    var part = sensorPanel() && sensorPanel().querySelector('.place');
+    if (part && !sheet.walking) { setTimeout(function () { if (part.isConnected) { part.scrollIntoView({ block: 'center' }); } }, 450); }
   }
 
   // The open sensor sheet, if that is what is showing.
@@ -4126,6 +4138,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       paintMap();
       paintAirCard();
       if (askOnOpen) { askOnOpen = false; if (!sensorPanel()) { closeSheet(); openSensorSheet(true); } }
+      if (calibrateOnOpen) { openForCalibration(); }
     }
     if (tiles && laundry) {
       laundry.forEach(function (m) {
@@ -4260,6 +4273,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (sensor) {
       paintAirCard();
       if (askOnOpen) { askOnOpen = false; if (!sensorPanel()) { closeSheet(); openSensorSheet(true); } }
+      if (calibrateOnOpen) { openForCalibration(); }
     }
     paintLaundry();
     paintFollowAll();

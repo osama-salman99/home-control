@@ -20,6 +20,7 @@ and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's 
 - **The calibration walk.** The page shows one dot after another on the floor plan; you stand on each for six seconds
   and every sensor is read. All sensors are then placed together: where each hangs, which way it faces and how far it
   leans, also using every moment two of them saw you on the way. A place that does no better than the old one is not used.
+  A month after the last walk the phone is reminded to walk again.
 - **Energy.** Each bulb's draw is estimated from how it is set and its model's figures, added up per day, and
   shown with a cost per kWh. Good to about a quarter either way: nothing measures it.
 - **Light history.** One line per change, with what made it: the page, the sensor rule, the daylight rule, or
