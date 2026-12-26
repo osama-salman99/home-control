@@ -373,6 +373,18 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     }).join(', ') + (base ? ', ' + base : '');
   }
 
+  // Two colours share the space evenly, the first at the start and the second at the end, softly met in the middle.
+  function halves(a, b, strength, flow) {
+    return 'linear-gradient(' + (flow || 'to bottom') + ', ' + [[a, 15], [b, 85]].map(function (p) {
+      return 'color-mix(in srgb, ' + p[0] + ' ' + strength + '%, transparent) ' + p[1] + '%';
+    }).join(', ') + ')';
+  }
+
+  // A lit button's colours over its first one: pools of two would leave the second as a patch in one corner.
+  function mixed(cs) {
+    return cs.length < 2 ? 'none' : cs.length === 2 ? halves(cs[0], cs[1], 100) : pools(cs.slice(1).concat(cs[0]), 100);
+  }
+
   // A single colour fills all five places evenly rather than sitting in one corner.
   // The same spread as the server's: a room with as many bulbs as colours runs through them; a smaller one
   // takes them evenly from end to end, so it shows the whole palette.
@@ -1505,9 +1517,14 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       '<span class="minfo"><span class="mname">' + LAUNDRY[id].name + '</span><span class="mnow"></span></span></button>';
   }
 
+  // The machines as they stand: the dryer first, on top of the washer.
+  function stacked() {
+    return (laundry || []).slice().sort(function (a, b) { return (a.id === 'dryer' ? 0 : 1) - (b.id === 'dryer' ? 0 : 1); });
+  }
+
   function paintWash() {
     var tints = [], done = true;
-    (laundry || []).forEach(function (m) {
+    stacked().forEach(function (m) {
       var el = laundryCards[m.id];
       if (!el) { return; }
       var n = machineNow(m), left = n.busy && m.minutesLeft != null;
@@ -1526,7 +1543,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var lit = tints.length > 0;
     washCard.style.setProperty('--c', lit ? tints[0] : 'var(--soft)');
     washCard.style.setProperty('--glow', lit ? '0.45' : '0');
-    var theme = lit ? pools(spread(tints), done ? 40 : 55) : 'none';
+    // With both lit, each colour stands behind its own machine: --flow (app.css) runs the way the two are laid out.
+    var theme = !lit ? 'none' : tints.length < 2 ? pools(spread(tints), done ? 40 : 55)
+      : halves(tints[0], tints[1], done ? 40 : 55, 'var(--flow)');
     if (washCard.themeKey !== theme) { washCard.themeKey = theme; washCard.style.setProperty('--theme', theme); }
     washCard.classList.toggle('lit', lit);
   }
@@ -1536,7 +1555,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function paintWashSpot() {
     var b = planEl && planEl.querySelector('.pwash');
     if (!b) { return; }
-    var tints = (laundry || []).filter(function (m) { if (!LAUNDRY[m.id]) { return false; } var n = machineNow(m); return n.running || n.done; })
+    var tints = stacked().filter(function (m) { if (!LAUNDRY[m.id]) { return false; } var n = machineNow(m); return n.running || n.done; })
       .map(function (m) { return LAUNDRY[m.id].tint; });
     b.classList.toggle('lit', tints.length > 0);
     if (tints.length) { litLook(b, tints, 160); }
@@ -3904,8 +3923,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     devs.className = 'devs';
     // A guest is shown every one of these in place, greyed out and empty (lock): the machines, the speaker, the readings.
     var locked = guest() ? ' locked' : '';
-    var machines = (guest() ? [{ id: 'washer' }, { id: 'dryer' }] : laundry || []).filter(function (m) { return LAUNDRY[m.id]; })
-      .sort(function (a, b) { return (a.id === 'dryer' ? 0 : 1) - (b.id === 'dryer' ? 0 : 1); });
+    var machines = (guest() ? [{ id: 'dryer' }, { id: 'washer' }] : stacked()).filter(function (m) { return LAUNDRY[m.id]; });
     if (machines.length) {
       washCard = document.createElement('section');
       washCard.className = 'card washcard' + locked;
@@ -4601,10 +4619,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (el.litKey === key) { return; }
     el.litKey = key;
     el.style.setProperty('--c', cs[0]);
-    el.style.setProperty('--theme', cs.length > 1 ? pools(cs.slice(1).concat(cs[0]), 100) : 'none');
+    el.style.setProperty('--theme', mixed(cs));
     el.style.setProperty('--glow', (0.3 + 0.7 * brightness / 254).toFixed(2));
     el.style.setProperty('--ink', inkOn(cs));
     el.style.setProperty('--g', glowHex(cs[0]));
+    // Two colours: each end of the button shines in its own.
+    el.classList.toggle('duo', cs.length === 2);
+    if (cs.length === 2) { el.style.setProperty('--c2', cs[1]); el.style.setProperty('--g2', glowHex(cs[1])); }
   }
 
   // What to draw with on top of these colours of light: dark on a pale light, pale on a deep one.
@@ -4996,7 +5017,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (!m.on) { return; }
     var cs = s.shades.length ? s.shades : [miredHex(s.warmth)];
     power.style.setProperty('--c', cs[0]);
-    power.style.setProperty('--theme', cs.length > 1 ? pools(cs.slice(1).concat(cs[0]), 100) : 'none');
+    power.style.setProperty('--theme', mixed(cs));
     power.style.setProperty('--ink', inkOn(cs));
   }
 
