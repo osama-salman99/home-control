@@ -34,6 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 import work.osmosis.homecontrol.handover.Handover;
 import work.osmosis.homecontrol.handover.Standby;
 import work.osmosis.homecontrol.sensor.History;
+import work.osmosis.homecontrol.sensor.HomePresence;
 import work.osmosis.homecontrol.sensor.Sensors;
 
 /**
@@ -92,8 +93,8 @@ public class WhereAsk implements Handover {
 
     @Autowired
     public WhereAsk(Sensors sensors, WebPush push, @Value("${home.where-ask.file:data/where-ask.json}") String file,
-                    Standby standby, History history) {
-        this(sensors, push, file.isBlank() ? null : Path.of(file), Instant::now, new Random(), history::outline,
+                    Standby standby, HomePresence home) {
+        this(sensors, push, file.isBlank() ? null : Path.of(file), Instant::now, new Random(), home::outline,
                 Executors.newSingleThreadExecutor(r -> {
                     Thread t = new Thread(r, "where-ask");
                     t.setDaemon(true);
@@ -241,7 +242,7 @@ public class WhereAsk implements Handover {
         return day.atTime(FROM).plusMinutes(minute).atZone(Home.zoneId()).toInstant();
     }
 
-    /** Whether the sensor saw anyone in the time up to {@code now}; true when it cannot tell. */
+    /** Whether any sensor saw anyone in the time up to {@code now}; true when it cannot tell. */
     boolean seenWithin(Instant now, Duration back) {
         History.Outline o;
         try {

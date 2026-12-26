@@ -27,7 +27,11 @@ import work.osmosis.homecontrol.lights.LightGateway;
 import work.osmosis.homecontrol.lights.Lights;
 import work.osmosis.homecontrol.lights.Link;
 import work.osmosis.homecontrol.lights.Room;
+import work.osmosis.homecontrol.handover.Standby;
+import work.osmosis.homecontrol.sensor.History;
+import work.osmosis.homecontrol.sensor.HomePresence;
 import work.osmosis.homecontrol.sensor.LivingSensor;
+import work.osmosis.homecontrol.sensor.MoreSensors;
 import work.osmosis.homecontrol.sensor.Reading;
 import work.osmosis.homecontrol.sensor.SensorGateway;
 import work.osmosis.homecontrol.sensor.Sensors;
@@ -54,7 +58,8 @@ class LeftOnAlertTest {
     }
 
     LeftOnAlert alert() {
-        return new LeftOnAlert(new Sensors(radar), new Lights(bulbs, 30, 10), new Speakers(speaker), push, ntfy,
+        HomePresence home = new HomePresence(new MoreSensors(radar, new Sensors(radar), new History("", 7), "", "", 1, 1, Standby.alone()));
+        return new LeftOnAlert(home, new Lights(bulbs, 30, 10), new Speakers(speaker), push, ntfy,
                 dir.resolve("left-on.json"), () -> now, Runnable::run);
     }
 
@@ -77,6 +82,40 @@ class LeftOnAlertTest {
         after(Duration.ofMinutes(30), a);
         verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
         assertThat(a.told()).isTrue();
+    }
+
+    @Test
+    void someoneSeenOnlyByTheBedroomSensorIsHome() {
+        bulbs.on.add("Kitchen 1");
+        LeftOnAlert a = alert();
+        radar.someone(false);
+        radar.bedroom("online", true);
+        after(Duration.ofHours(3), a);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+        assertThat(a.told()).isFalse();
+        // They leave: the hour counts from then.
+        radar.bedroom("online", false);
+        after(Duration.ofMinutes(59), a);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+        after(Duration.ofMinutes(1), a);
+        verify(push).send("Kitchen is still on", "Nobody has been seen at home for an hour.", "/", "left-on");
+    }
+
+    @Test
+    void aBedroomSensorThatIsNotAnsweringRulesNobodyOut() {
+        bulbs.on.add("Kitchen 1");
+        LeftOnAlert a = alert();
+        radar.someone(false);
+        radar.bedroom("online", false);
+        after(Duration.ofMinutes(30), a);
+        radar.bedroom("offline", false);
+        after(Duration.ofHours(2), a);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+        radar.bedroom("online", false);
+        after(Duration.ofMinutes(59), a);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+        after(Duration.ofMinutes(1), a);
+        verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -239,6 +278,37 @@ class LeftOnAlertTest {
     static class Radar implements SensorGateway {
         final LivingSensor sensor = new LivingSensor();
         final List<Runnable> watchers = new ArrayList<>();
+        /** A second sensor, in the bedroom, once it has said anything. */
+        LivingSensor bedroom;
+        final List<java.util.function.IntConsumer> moreWatchers = new ArrayList<>();
+
+        @Override
+        public List<Integer> more() {
+            return bedroom == null ? List.of() : List.of(2);
+        }
+
+        @Override
+        public Reading more(int number) {
+            return bedroom == null ? null : bedroom.reading();
+        }
+
+        @Override
+        public void watchMore(java.util.function.IntConsumer onReading) {
+            moreWatchers.add(onReading);
+        }
+
+        void bedroom(String status, boolean there) {
+            if (bedroom == null) {
+                bedroom = new LivingSensor();
+            }
+            bedroom.accept("status", status.getBytes(StandardCharsets.UTF_8));
+            // A sensor that went away says nothing more: a reading would count as hearing from it again.
+            if (status.equals("online")) {
+                bedroom.accept("binary_sensor/ld2450_presence/state", (there ? "ON" : "OFF").getBytes(StandardCharsets.UTF_8));
+                bedroom.accept("binary_sensor/ld2412_presence/state", (there ? "ON" : "OFF").getBytes(StandardCharsets.UTF_8));
+            }
+            moreWatchers.forEach(w -> w.accept(2));
+        }
 
         Radar() {
             online();

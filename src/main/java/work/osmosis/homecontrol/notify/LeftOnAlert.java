@@ -33,20 +33,21 @@ import work.osmosis.homecontrol.lights.House;
 import work.osmosis.homecontrol.lights.Light;
 import work.osmosis.homecontrol.lights.Lights;
 import work.osmosis.homecontrol.lights.Room;
-import work.osmosis.homecontrol.sensor.Sensors;
+import work.osmosis.homecontrol.sensor.HomePresence;
 import work.osmosis.homecontrol.speaker.Speaker;
 import work.osmosis.homecontrol.speaker.Speakers;
 
 /**
  * Tells the phone when something is still on in an empty home: once a light or the speaker has been on for
- * {@link #AFTER_MINUTES} minutes (or what the owner picks on the page) with nobody seen at all. The wait counts from
+ * {@link #AFTER_MINUTES} minutes (or what the owner picks on the page) with nobody seen at all, by any sensor in any
+ * room ({@link HomePresence}): someone asleep in the bedroom is home. The wait counts from
  * the later of the two: the home going empty, or that thing coming on, so a lamp switched on from the phone while
  * away gets the whole wait rather than being told about at once. Whether
  * the lights follow the sensor makes no difference; a light it could not switch off, or one outside its rooms, is
  * exactly what this is for.
  *
- * <p>Once per empty spell: it is told again only after the sensor has seen someone, or after everything has been
- * off. While the sensor itself is not answering nobody can be ruled out, so the count starts over. Since when the
+ * <p>Once per empty spell: it is told again only after a sensor has seen someone, or after everything has been
+ * off. While one of the sensors is not answering nobody can be ruled out, so the count starts over. Since when the
  * home has been empty and whether the phone has been told are kept next to the jar, so a deploy neither restarts
  * the hour nor sends it twice; so is since when each thing has been on.
  */
@@ -75,7 +76,7 @@ public class LeftOnAlert implements Handover {
         }
     }
 
-    private final Sensors sensors;
+    private final HomePresence home;
     private final Lights lights;
     private final Speakers speakers;
     private final WebPush push;
@@ -100,18 +101,18 @@ public class LeftOnAlert implements Handover {
     private int afterMinutes = AFTER_MINUTES;
 
     @Autowired
-    public LeftOnAlert(Sensors sensors, Lights lights, Speakers speakers, WebPush push, Ntfy ntfy,
+    public LeftOnAlert(HomePresence home, Lights lights, Speakers speakers, WebPush push, Ntfy ntfy,
                        @Value("${home.left-on.file:data/left-on.json}") String file, Standby standby) {
-        this(sensors, lights, speakers, push, ntfy, file.isBlank() ? null : Path.of(file), Instant::now,
+        this(home, lights, speakers, push, ntfy, file.isBlank() ? null : Path.of(file), Instant::now,
                 Executors.newSingleThreadExecutor(r -> daemon(r, "left-on-alert")));
         this.standby = standby;
         timer = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "left-on-look"));
         timer.scheduleWithFixedDelay(this::check, LOOK_SECONDS, LOOK_SECONDS, TimeUnit.SECONDS);
     }
 
-    LeftOnAlert(Sensors sensors, Lights lights, Speakers speakers, WebPush push, Ntfy ntfy, Path file,
+    LeftOnAlert(HomePresence home, Lights lights, Speakers speakers, WebPush push, Ntfy ntfy, Path file,
                 Supplier<Instant> clock, Executor sender) {
-        this.sensors = sensors;
+        this.home = home;
         this.lights = lights;
         this.speakers = speakers;
         this.push = push;
@@ -120,7 +121,7 @@ public class LeftOnAlert implements Handover {
         this.clock = clock;
         this.sender = sender;
         load();
-        sensors.watch(this::check);
+        home.watch(this::check);
     }
 
     private static Thread daemon(Runnable r, String name) {
@@ -186,12 +187,12 @@ public class LeftOnAlert implements Handover {
         if (!standby.active()) {
             return;
         }
-        Sensors.Summary s = sensors.summary();
+        HomePresence.Now s = home.now();
         Instant now = clock.get();
         List<String> on;
         long minutes;
         synchronized (this) {
-            if (s == null || !s.online() || s.present()) {
+            if (!s.empty()) {
                 // Someone is home, or nobody can be ruled out: the next empty spell starts afresh.
                 if (emptySince != null || told || !onSince.isEmpty()) {
                     emptySince = null;
