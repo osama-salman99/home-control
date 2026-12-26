@@ -2508,6 +2508,49 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // A room on the plan was tapped (its floor or its icon): its sheet opens; a room with no lights of its own shows
   // what the sensor sees instead.
+  // A tap on a room opens its sheet; two in a row switch every other room off and leave this one as it is. The sheet
+  // waits WAIT_TWICE ms for a second tap, and only while another room is lit: otherwise there is nothing to wait for. A
+  // slower second tap, up to TWICE ms after the first, finds the sheet already coming up: it goes away again.
+  var WAIT_TWICE = 230, TWICE = 420;
+  var roomTap = null, secondTap = null;
+  function roomTaps(b, name) {
+    b.addEventListener('click', function (e) {
+      // From the keyboard it opens at once.
+      if (e.detail === 0 || !otherRooms(name).length) { openRoom(name); return; }
+      if (roomTap) { clearTimeout(roomTap.timer); }
+      roomTap = { name: name, at: e.timeStamp, x: e.clientX, y: e.clientY, timer: setTimeout(function () { openRoom(name); }, WAIT_TWICE) };
+    });
+  }
+  // Heard on the window, before anything on the sheet that may lie under the second tap by now.
+  window.addEventListener('pointerdown', function (e) {
+    var t = roomTap;
+    roomTap = secondTap = null;
+    if (!t) { return; }
+    var near = Math.abs(e.clientX - t.x) < 40 && Math.abs(e.clientY - t.y) < 40;
+    if (e.timeStamp - t.at < TWICE && near && e.isPrimary && e.button === 0) {
+      clearTimeout(t.timer);
+      secondTap = t.name;
+      if (sheet) { e.stopPropagation(); }
+    } else if (!sheet) { clearTimeout(t.timer); }
+  }, true);
+  window.addEventListener('click', function (e) {
+    var name = secondTap;
+    secondTap = null;
+    // Held rather than tapped, the ring has opened on it.
+    if (!name || e.detail === 0 || (menu && menu.open)) { return; }
+    e.stopPropagation();
+    e.preventDefault();
+    closeSheet();
+    onlyRoom(name);
+  }, true);
+  // The other rooms with a light on.
+  function otherRooms(name) {
+    return cards.map(function (c) { return c.target; }).filter(function (t) {
+      return t.kind === 'room' && t.name !== name && settable(t) && summary(t.members).on > 0;
+    });
+  }
+  function onlyRoom(name) { otherRooms(name).forEach(function (t) { change(t, { on: false }); }); }
+
   function openRoom(name) {
     var card = cards.filter(function (c) { return c.target.kind === 'room' && c.target.name === name; })[0];
     if (!card) { if (sensor && !guest()) { openSensorSheet(); } } else if (settable(card.target)) { openSheet(card.target); }
@@ -2539,7 +2582,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       lock(planEl);
     }
     planEl.querySelectorAll('.proom, .picon').forEach(function (b) {
-      b.addEventListener('click', function () { openRoom(b.getAttribute('data-room')); });
+      roomTaps(b, b.getAttribute('data-room'));
     });
     attachHoldMenus(planEl);
     var box = planEl.querySelector('.plan-art');
