@@ -2756,7 +2756,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       '<section class="part"><h3>How often it\u2019s right</h3><div class="learn"><div class="lroom lwait"></div><div class="lroom lwait"></div></div>' +
       '<div class="lefton whereask"><div class="follow"><div class="names"><span class="bname">Ask where I am</span></div>' +
         '<button class="sw" type="button" role="switch" aria-checked="false" aria-label="Ask me where I am 8 times a day"></button></div></div></section>' +
-      '<section class="part"><h3><span>Placement</span><span class="tag ofone" hidden>Sensor 1</span></h3>' +
+      '<section class="part"><h3><span>Placement</span><span class="tag ofone" hidden></span></h3>' +
       '<div class="place"><div class="top"><div class="row"></div><button class="recal" type="button"></button></div>' +
       '<div class="learning" hidden><div class="spots" aria-hidden="true"><i></i><i></i><i></i></div><p class="how"></p></div>' +
       '<ol></ol>' +
@@ -2849,6 +2849,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       .then(again);
   }
 
+  function roomName(room) { return (SENSOR_ROOMS.filter(function (r) { return r[0] === room; })[0] || [])[2]; }
+
+  // A sensor goes by its room's name once it has one, else by its number.
+  function sensorName(s) { return roomName(s.room) || 'Sensor ' + s.number; }
+
   function sensorOf(number) { return sensorList.filter(function (s) { return s.number === number; })[0]; }
 
   // The tab opened last, so a look at one sensor is a tap away next time too. 0 is the home.
@@ -2863,11 +2868,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (!bar) { return; }
     var many = sensorList.length > 1;
     bar.hidden = !many;
-    panel.querySelector('.ofone').hidden = !many;
+    var followed = sensorList.filter(function (s) { return s.followed; })[0];
+    panel.querySelector('.ofone').hidden = !many || !followed;
+    if (followed) { panel.querySelector('.ofone').textContent = sensorName(followed); }
     if (!many) { return; }
     if (bar.children.length !== sensorList.length + 1) {
       bar.innerHTML = '<button type="button" role="tab" data-tab="0">Home</button>' + sensorList.map(function (s) {
-        return '<button type="button" role="tab" data-tab="' + s.number + '">' + s.number + '<i></i></button>';
+        return '<button type="button" role="tab" data-tab="' + s.number + '"><span></span><i></i></button>';
       }).join('');
       bar.querySelectorAll('[data-tab]').forEach(function (b) {
         b.addEventListener('click', function () { showSensorTab(+b.getAttribute('data-tab')); });
@@ -2877,9 +2884,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       var n = +b.getAttribute('data-tab'), s = n && sensorOf(n), on = !!(s && s.now && s.now.online);
       b.setAttribute('aria-selected', String(n === sheet.tab));
       if (!n) { return; }
+      var label = b.querySelector('span'), short = s && roomName(s.room) || String(n);
+      if (label.textContent !== short) { label.textContent = short; }
       b.classList.toggle('lit', on && s.now.present);
       b.classList.toggle('off', !on);
-      b.setAttribute('aria-label', 'Sensor ' + n + (!on ? ', off' : s.now.present ? ', sees someone' : ''));
+      b.setAttribute('aria-label', (s ? sensorName(s) : 'Sensor ' + n) + (!on ? ', off' : s.now.present ? ', sees someone' : ''));
     });
   }
 
@@ -3048,9 +3057,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (box.hidden) { return; }
     // The last picked time's line stays, faint, until the new one is here.
     box.classList.toggle('loading', !!air && air.range !== airRange);
-    var m = { label: 'CO₂ of sensor ' + n, now: 'CO₂ now', fmt: co2, least: 200, lines: function () {
-      // Only the first sensor's air is told to the phone.
-      return [{ at: OUTSIDE, name: 'Outside', fit: true }].concat(n === 1 ? [{ at: levels.notifyAt, name: 'Notify' }] : [], [{ at: STUFFY, name: 'Stuffy' }]);
+    var of = sensorOf(n);
+    var m = { label: 'CO₂, ' + (of ? sensorName(of) : 'sensor ' + n), now: 'CO₂ now', fmt: co2, least: 200, lines: function () {
+      // Only the living room's air is told to the phone.
+      return [{ at: OUTSIDE, name: 'Outside', fit: true }].concat(of && of.followed ? [{ at: levels.notifyAt, name: 'Notify' }] : [], [{ at: STUFFY, name: 'Stuffy' }]);
     } };
     var choose = paintChart(box, m, air && air.series, air && air.range, function (k) { if (sheet) { sheet.pick = k; } });
     if (!air && failed) { box.querySelector('.plot').innerHTML = '<p class="note">' + READ_FAIL + '</p>'; }
@@ -3073,15 +3083,15 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var panel = sensorPanel(), view = panel && panel.querySelector('.seen-view'), s = view && sensorOf(sheet.tab);
     if (!s) { return; }
     var room = roomPick && roomPick.number === s.number ? roomPick.room : s.room;
-    var named = SENSOR_ROOMS.filter(function (r) { return r[0] === room; })[0];
+    var named = roomName(room);
     var past = sheet.past, on = !!(s.now && s.now.online), seen = past ? past.seen : s.seen;
     // Looking back, the line and the picture tell of that moment; the tabs keep telling of now.
     if (!sheet.time || !sheet.time.looking) { paintFan(view.querySelector('.fan'), s.seen, SEEN_MS); }
     view.classList.toggle('off', past ? !past.seen : !on);
     var there = past ? !!(seen && (seen.people.length || seen.moving != null || seen.still != null)) : on && s.now.present;
-    panel.querySelector('h2').textContent = 'Sensor ' + s.number;
+    panel.querySelector('h2').textContent = named || 'Sensor ' + s.number;
     setHtml(panel.querySelector('.head .sub'), (past && !seen ? state('Nothing recorded') : !past && !on ? state('Off') : state(there ? 'Someone' : 'Nobody', there)) +
-      tag(named ? named[2] : 'No room yet'));
+      tag(named ? 'Sensor ' + s.number : 'No room yet'));
     view.querySelectorAll('[data-to]').forEach(function (b) {
       var picked = b.getAttribute('data-to') === room;
       b.classList.toggle('picked', picked);

@@ -9,6 +9,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -26,20 +27,25 @@ import work.osmosis.homecontrol.handover.Standby;
 import work.osmosis.homecontrol.reflex.FloorPlan;
 
 /**
- * All the home's sensors by number, and the room each one is in. Number 1 is the one the lights rule follows; the
- * others ({@link SensorGateway#more()}) are only recorded and shown. The room is a label the owner picks on the page:
+ * All the home's sensors by number, and the room each one is in. One of them stands in
+ * the living room and is the one the lights rule follows ({@link SensorGateway#number()}); the others
+ * ({@link SensorGateway#more()}) are only recorded and shown. The room is a label the owner picks on the page:
  * it switches nothing and moves nothing.
  *
- * <p>Each further sensor is recorded like the first ({@link Recorder}), in a folder of its own beside the first one's:
- * {@code <record-dir>-2}, {@code <record-dir>-3}.
+ * <p>The followed sensor is recorded in {@code <record-dir>}, whichever number it has, so the living room's recordings
+ * go on when another sensor takes its place. Each other one is recorded the same way ({@link Recorder}) in a folder of
+ * its own beside it: {@code <record-dir>-2} for number 2.
  */
 @Service
 public class MoreSensors implements Handover {
 
     private static final Logger log = LoggerFactory.getLogger(MoreSensors.class);
 
-    /** One sensor for the page: its number, the room picked for it (null for none yet), what it says and what it sees now. */
-    public record Entry(int number, FloorPlan.Room room, Sensors.Summary now, Seen seen) {
+    /**
+     * One sensor for the page: its number, whether it is the one the living room goes by, the room picked for it (null
+     * for none yet), what it says and what it sees now.
+     */
+    public record Entry(int number, boolean followed, FloorPlan.Room room, Sensors.Summary now, Seen seen) {
     }
 
     /**
@@ -71,7 +77,7 @@ public class MoreSensors implements Handover {
     }
 
     private final SensorGateway gateway;
-    private final Sensors first;
+    private final Sensors followed;
     private final Path file;
     private final Map<Integer, Recorder> recorders = new TreeMap<>();
     private final Map<Integer, History> histories = new TreeMap<>();
@@ -79,14 +85,14 @@ public class MoreSensors implements Handover {
     private final ObjectMapper json = new ObjectMapper();
 
     @Autowired
-    public MoreSensors(SensorGateway gateway, Sensors first, History firstHistory, @Value("${home.sensor.rooms-file:}") String file,
+    public MoreSensors(SensorGateway gateway, Sensors followed, History followedHistory, @Value("${home.sensor.rooms-file:}") String file,
                        @Value("${home.sensor.record-dir:}") String recordDir,
                        @Value("${home.sensor.record-keep-days:365}") int keepDays,
                        @Value("${home.sensor.keep-days:7}") int chartDays, Standby standby) {
         this.gateway = gateway;
-        this.first = first;
+        this.followed = followed;
         this.file = file.isBlank() ? null : Path.of(file);
-        histories.put(1, firstHistory);
+        histories.put(gateway.number(), followedHistory);
         if (!recordDir.isBlank()) {
             Path dir = Path.of(recordDir);
             for (int n : gateway.more()) {
@@ -103,14 +109,16 @@ public class MoreSensors implements Handover {
         load();
     }
 
-    /** Every sensor, the first one first. */
+    /** Every sensor, by number. */
     public synchronized List<Entry> all() {
         List<Entry> out = new ArrayList<>();
-        out.add(new Entry(1, rooms.get(1), first.summary(), Seen.of(gateway.sensor())));
+        int main = gateway.number();
+        out.add(new Entry(main, true, rooms.get(main), followed.summary(), Seen.of(gateway.sensor())));
         for (int n : gateway.more()) {
             Reading r = gateway.more(n);
-            out.add(new Entry(n, rooms.get(n), Sensors.summary(r), Seen.of(r)));
+            out.add(new Entry(n, false, rooms.get(n), Sensors.summary(r), Seen.of(r)));
         }
+        out.sort(Comparator.comparingInt(Entry::number));
         return out;
     }
 
@@ -134,7 +142,7 @@ public class MoreSensors implements Handover {
 
     /** Whether the home has a sensor with this number. */
     public boolean has(int number) {
-        return number == 1 || gateway.more().contains(number);
+        return number == gateway.number() || gateway.more().contains(number);
     }
 
     public synchronized void setRoom(int number, FloorPlan.Room room) {

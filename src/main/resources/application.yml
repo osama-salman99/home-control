@@ -64,8 +64,11 @@ home:
     # The radar sensor's ESPHome topic prefix.
     sensor-topic: ${HOME_SENSOR_TOPIC:sensor/}
     # Further radar sensors' prefixes, comma-separated (HOME_MORE_SENSOR_TOPICS): numbers 2, 3 and so on in this
-    # order. They are recorded and shown, and switch no lights. Empty: only the one above.
+    # order; the one above is number 1. Empty: only that one.
     more-sensor-topics: ${HOME_MORE_SENSOR_TOPICS:}
+    # The number of the sensor that hangs in the living room (HOME_LIVING_ROOM_SENSOR): the lights rule, the floor plan
+    # and the air warning go by it. The others are recorded and shown, and switch no lights.
+    living-room-sensor: ${HOME_LIVING_ROOM_SENSOR:1}
   backup-wifi:
     # The Pi's own Wi-Fi for when the internet is gone (pi/backup-lights), as the owner reads it on the page. Empty: this
     # home has none, and the page says nothing of it.

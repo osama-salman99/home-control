@@ -226,7 +226,9 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     }
     private final LivingSensor sensor = new LivingSensor();
     private final List<Runnable> sensorListeners = new CopyOnWriteArrayList<>();
-    /** The further sensors by number, from 2 up, each with its topic prefix. */
+    /** The number of the sensor above, the one the living room goes by. */
+    private final int sensorNumber;
+    /** The other sensors by number, each with its topic prefix. */
     private final Map<Integer, Further> further = new LinkedHashMap<>();
     private final List<IntConsumer> furtherListeners = new CopyOnWriteArrayList<>();
 
@@ -257,12 +259,20 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                        @Value("${home.mqtt.password:}") String password,
                        @Value("${home.mqtt.base-topic:zigbee2mqtt}") String base,
                        @Value("${home.mqtt.sensor-topic:sensor/}") String sensorTopic,
-                       @Value("${home.mqtt.more-sensor-topics:}") List<String> moreSensorTopics, Standby standby) {
+                       @Value("${home.mqtt.more-sensor-topics:}") List<String> moreSensorTopics,
+                       @Value("${home.mqtt.living-room-sensor:1}") int livingRoomSensor, Standby standby) {
         this.url = url.trim();
-        this.SENSOR = prefix(sensorTopic);
-        for (String t : moreSensorTopics) {
-            if (!t.isBlank()) {
-                further.put(further.size() + 2, new Further(prefix(t), new LivingSensor()));
+        List<String> sensors = new ArrayList<>(List.of(prefix(sensorTopic)));
+        moreSensorTopics.stream().filter(t -> !t.isBlank()).map(MqttGateway::prefix).forEach(sensors::add);
+        boolean known = livingRoomSensor >= 1 && livingRoomSensor <= sensors.size();
+        if (!known) {
+            log.warn("There is no sensor {} to follow in the living room; following sensor 1", livingRoomSensor);
+        }
+        this.sensorNumber = known ? livingRoomSensor : 1;
+        this.SENSOR = sensors.get(sensorNumber - 1);
+        for (int n = 1; n <= sensors.size(); n++) {
+            if (n != sensorNumber) {
+                further.put(n, new Further(sensors.get(n - 1), new LivingSensor()));
             }
         }
         this.standby = standby;
@@ -1165,6 +1175,11 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     @Override
     public void watch(Runnable onReading) {
         sensorListeners.add(onReading);
+    }
+
+    @Override
+    public int number() {
+        return sensorNumber;
     }
 
     @Override

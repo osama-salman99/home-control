@@ -16,19 +16,26 @@ public interface SensorGateway {
     void watch(Runnable onReading);
 
     /**
-     * The numbers of the home's further sensors, from 2 up; the one above is number 1. Nothing that switches a light
-     * listens to these: they are recorded and shown ({@link MoreSensors}) until they have been placed and tried out.
+     * The number of the sensor above, the one the living room goes by: number 1 until another one hangs there.
+     */
+    default int number() {
+        return 1;
+    }
+
+    /**
+     * The numbers of the home's other sensors, lowest first. Nothing that switches a light listens to these: they are
+     * recorded and shown ({@link MoreSensors}) until they have been placed and tried out.
      */
     default List<Integer> more() {
         return List.of();
     }
 
-    /** A further sensor as last heard, or null if it has never said anything. */
+    /** Another sensor as last heard, or null if it has never said anything. */
     default Reading more(int number) {
         return null;
     }
 
-    /** Called after a further sensor's reading changes, with its number. */
+    /** Called after another sensor's reading changes, with its number. */
     default void watchMore(IntConsumer onReading) {
     }
 }

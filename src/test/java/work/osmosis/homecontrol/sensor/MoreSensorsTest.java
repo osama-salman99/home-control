@@ -124,6 +124,37 @@ class MoreSensorsTest {
     }
 
     @Test
+    void theOneInTheLivingRoomKeepsItsNumberAndTheFirstIsRecordedApart(@TempDir Path dir) throws Exception {
+        LivingSensor first = new LivingSensor();
+        Home home = new Home() {
+            @Override
+            public int number() {
+                return 3;
+            }
+
+            @Override
+            public List<Integer> more() {
+                return List.of(1, 2);
+            }
+
+            @Override
+            public Reading more(int number) {
+                return number == 1 ? first.reading() : super.more(number);
+            }
+        };
+        MoreSensors sensors = sensors(home, dir);
+        assertThat(sensors.all()).extracting(MoreSensors.Entry::number).containsExactly(1, 2, 3);
+        assertThat(sensors.all()).extracting(MoreSensors.Entry::followed).containsExactly(false, false, true);
+        assertThat(sensors.has(3)).isTrue();
+        assertThat(sensors.co2(3, History.Span.HOUR)).isNotNull();
+        LivingSensorTest.say(first, "status", "online");
+        home.listener.accept(1);
+        sensors.stop();
+        assertThat(dir.resolve("sensor-1")).isDirectory();
+        assertThat(dir.resolve("sensor-3")).doesNotExist();
+    }
+
+    @Test
     void eachFurtherSensorIsRecordedInAFolderOfItsOwn(@TempDir Path dir) throws Exception {
         Home home = new Home();
         MoreSensors sensors = sensors(home, dir);

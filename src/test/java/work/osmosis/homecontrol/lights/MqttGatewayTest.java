@@ -33,7 +33,7 @@ class MqttGatewayTest {
     void aConnectLandingAfterTheHandoverIsLetGoOf() throws Exception {
         Standby standby = mock(Standby.class);
         when(standby.active()).thenReturn(false);
-        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), standby);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), 1, standby);
         MqttAsyncClient client = mock(MqttAsyncClient.class);
         Thread callback = Thread.currentThread();
         AtomicBoolean letGo = new AtomicBoolean();
@@ -65,7 +65,7 @@ class MqttGatewayTest {
         Standby standby = mock(Standby.class);
         when(standby.active()).thenReturn(true);
         MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/",
-                List.of("sensor-2", "sensor-3/"), standby);
+                List.of("sensor-2", "sensor-3/"), 1, standby);
         MqttAsyncClient client = mock(MqttAsyncClient.class);
         Field f = MqttGateway.class.getDeclaredField("client");
         f.setAccessible(true);
@@ -94,6 +94,32 @@ class MqttGatewayTest {
         assertThat(gw.more(2).online()).isFalse();
     }
 
+    /** Another sensor can hang in the living room: the rule then hears that one, and the first is one of the others. */
+    @Test
+    void theLivingRoomsSensorCanBeAnyOfThem() {
+        Standby standby = mock(Standby.class);
+        when(standby.active()).thenReturn(true);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/",
+                List.of("sensor-2", "sensor-3/"), 3, standby);
+        List<String> followed = new ArrayList<>();
+        List<Integer> others = new ArrayList<>();
+        gw.watch(() -> followed.add("heard"));
+        gw.watchMore(others::add);
+        arrive(gw, "sensor/status", "online");
+        assertThat(followed).isEmpty();
+        assertThat(others).containsOnly(1);
+        arrive(gw, "sensor-3/status", "online");
+        assertThat(followed).isNotEmpty();
+        assertThat(gw.sensor().online()).isTrue();
+        assertThat(gw.number()).isEqualTo(3);
+        assertThat(gw.more()).containsExactly(1, 2);
+        assertThat(gw.more(1).online()).isTrue();
+
+        MqttGateway wrong = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of("sensor-2"), 3, standby);
+        assertThat(wrong.number()).isEqualTo(1);
+        assertThat(wrong.more()).containsExactly(2);
+    }
+
     private static void arrive(MqttGateway gw, String topic, String body) {
         gw.messageArrived(topic, new org.eclipse.paho.client.mqttv3.MqttMessage(body.getBytes(StandardCharsets.UTF_8)));
     }
@@ -110,7 +136,7 @@ class MqttGatewayTest {
     void aBulbThatCannotBeReachedGetsOnlyItsNewestOrderOnceItAnswers() throws Exception {
         Standby standby = mock(Standby.class);
         when(standby.active()).thenReturn(true);
-        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), standby);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), 1, standby);
         MqttAsyncClient client = mock(MqttAsyncClient.class);
         when(client.isConnected()).thenReturn(true);
         when(client.disconnect(anyLong())).thenReturn(mock(IMqttToken.class));
@@ -489,7 +515,7 @@ class MqttGatewayTest {
     private static MqttGateway wired(List<String> sent, List<String> settings, List<String> asked) throws Exception {
         Standby standby = mock(Standby.class);
         when(standby.active()).thenReturn(true);
-        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), standby);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), 1, standby);
         MqttAsyncClient client = mock(MqttAsyncClient.class);
         when(client.isConnected()).thenReturn(true);
         when(client.disconnect(anyLong())).thenReturn(mock(IMqttToken.class));
