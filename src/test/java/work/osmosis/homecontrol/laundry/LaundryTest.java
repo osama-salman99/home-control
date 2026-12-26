@@ -359,10 +359,10 @@ class LaundryTest {
         assertThat(shown.minutesLeft()).isNull();
         assertThat(shown.finishAt()).isNull();
         assertThat(care(l, 0).total()).isEqualTo(1);
-        // It has not let go of its cycle: nothing is sent to it until it does.
-        assertThatThrownBy(() -> l.apply("washer", new Laundry.Request("preset", "hot", null, null)))
+        // It has not let go of its cycle: it can't be started or set until it does.
+        assertThatThrownBy(() -> l.apply("washer", new Laundry.Request("start")))
                 .isInstanceOf(Laundry.Refused.class).hasMessageContaining("still wrapping up");
-        assertThatThrownBy(() -> l.apply("washer", new Laundry.Request("stop")))
+        assertThatThrownBy(() -> l.apply("washer", new Laundry.Request("set", null, "spin", "800")))
                 .isInstanceOf(Laundry.Refused.class).hasMessageContaining("still wrapping up");
         assertThat(f.sent).isEmpty();
         // The same words again, even with the percentage gone back, and then the door: still that one cycle.
@@ -414,6 +414,66 @@ class LaundryTest {
                 + "\"course\":\"Table_03_Course_1F\",\"options\":[\"WrinklePreventRunning_Off\"]}");
         assertThat(l.machines().get(0).detail().wrinklePrevent()).isFalse();
         assertThat(care(l, 0).total()).isEqualTo(1);
+    }
+
+    private static final String TUMBLING = "{\"available\":true,\"state\":\"running\",\"phase\":null,\"minutesLeft\":1,"
+            + "\"progress\":100,\"remoteStart\":%s,\"course\":\"Table_03_Course_51\",\"options\":[\"WrinklePreventRunning_On\"]}";
+    private static final String LET_GO = "{\"available\":true,\"state\":\"ready\",\"minutesLeft\":200,\"progress\":1,"
+            + "\"remoteStart\":true,\"course\":\"Table_03_Course_51\",\"options\":[\"WrinklePreventRunning_Off\"]}";
+    private static final String STOP = "dryer {\"action\":\"stop\"}";
+    private static final String OFF =
+            "dryer {\"action\":\"set\",\"path\":\"power/vs/0\",\"body\":{\"x.com.samsung.da.power\":\"Off\"}}";
+
+    @Test
+    void aDryerOnWrinklePreventCanBeStoppedAndSwitchedOff() {
+        Instant[] now = {Instant.parse("2026-12-26T19:24:00Z")};
+        Fake f = new Fake();
+        Laundry l = new Laundry(f, mock(WebPush.class), mock(Ntfy.class), null, () -> now[0]);
+        l.start();
+        f.say("dryer", TUMBLING.formatted("true"));
+
+        // Stop is all it takes to end the tumbling, and nothing else is sent.
+        l.apply("dryer", new Laundry.Request("stop"));
+        now[0] = now[0].plusSeconds(5);
+        l.next("dryer", true);
+        assertThat(f.sent).containsExactly(STOP);
+        f.say("dryer", LET_GO);
+
+        // Off, on another day: it is stopped first, and switched off once it has let go. A second tap adds nothing.
+        now[0] = now[0].plusSeconds(86_400);
+        f.sent.clear();
+        f.say("dryer", TUMBLING.formatted("true"));
+        l.apply("dryer", new Laundry.Request("power", null, null, "off"));
+        l.apply("dryer", new Laundry.Request("power", null, null, "off"));
+        now[0] = now[0].plusSeconds(3);
+        l.next("dryer", true);
+        assertThat(f.sent).containsExactly(STOP);
+        f.say("dryer", LET_GO);
+        now[0] = now[0].plusSeconds(1);
+        l.next("dryer", true);
+        l.next("dryer", true);
+        assertThat(f.sent).containsExactly(STOP, OFF);
+    }
+
+    @Test
+    void whatWasToFollowIsDroppedWhenTheDryerNeverLetsGo() {
+        Instant[] now = {Instant.parse("2026-12-26T19:24:00Z")};
+        Fake f = new Fake();
+        Laundry l = new Laundry(f, mock(WebPush.class), mock(Ntfy.class), null, () -> now[0]);
+        l.start();
+        // Without Smart Control it listens to nothing: the page is told what to do.
+        f.say("dryer", TUMBLING.formatted("false"));
+        assertThatThrownBy(() -> l.apply("dryer", new Laundry.Request("power", null, null, "off")))
+                .isInstanceOf(Laundry.Refused.class).hasMessageContaining("Press Smart Control");
+        f.say("dryer", TUMBLING.formatted("true"));
+        l.apply("dryer", new Laundry.Request("power", null, null, "off"));
+        now[0] = now[0].plusMillis(Laundry.RELEASE_MS);
+        l.next("dryer", true);
+        // The door is opened much later: the old tap must not switch it off then.
+        f.say("dryer", LET_GO);
+        now[0] = now[0].plusSeconds(1);
+        l.next("dryer", true);
+        assertThat(f.sent).containsExactly(STOP);
     }
 
     @Test

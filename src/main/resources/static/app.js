@@ -1750,11 +1750,15 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return machineAsks[id] || (machineAsks[id] = { act: null, preset: null, program: null, set: {}, rinse: null, cleaned: null, power: null });
   }
 
+  // The dryer turning its finished load on Wrinkle Prevent, for hours if nobody comes: it can be stopped, and lets go
+  // of it (some 5 seconds) before it takes anything else.
+  function tumbling(m) { return m.available && m.state === 'finished' && !!(m.detail && m.detail.wrinklePrevent); }
+
   function settleAsks(m) {
     var a = asks(m.id), now = Date.now(), d = m.detail;
     var busy = m.available && (m.state === 'running' || m.state === 'paused');
     if (a.act && (now > a.act.until || !m.available ||
-        (a.act.what === 'stop' ? !busy : a.act.what === 'pause' ? m.state !== 'running' : m.state === 'running'))) { a.act = null; }
+        (a.act.what === 'stop' ? !busy && !tumbling(m) : a.act.what === 'pause' ? m.state !== 'running' : m.state === 'running'))) { a.act = null; }
     if (a.program && (now > a.program.until || (d && d.course && d.course.toUpperCase() === a.program.code.toUpperCase()))) { a.program = null; }
     if (a.preset) {
       var asked = (m.presets || []).concat(m.again ? [m.again] : []).filter(function (p) { return p.id === a.preset.id; })[0];
@@ -1807,8 +1811,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // A tap on any button in the sheet's body.
   function machineTap(id, b) {
-    var m = machine(id), a = asks(id), until = Date.now() + PENDING_MS, entry;
+    var m = machine(id), a = asks(id), entry;
     if (!m) { return; }
+    var turning = tumbling(m), until = Date.now() + (turning ? POWER_MS : PENDING_MS);
     if (b.hasAttribute('data-more')) {
       // Unfolds or folds the less used presets; nothing is sent.
       sheet.more = !sheet.more;
@@ -1823,32 +1828,33 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (!m.remoteStart) { nudgeHelp(); return; }
       var stands = sheet.playing;
       if (stands) { askStart(id, stands, b); }
-    } else if (b.hasAttribute('data-act') && b.getAttribute('data-act') !== 'stop' && m.state !== 'running' && m.state !== 'paused') {
+    } else if (b.hasAttribute('data-act') && b.getAttribute('data-act') !== 'stop' && !turning && m.state !== 'running' && m.state !== 'paused') {
       // Start, under what is on the dial: the same question as the square's play button, for the preset the machine
       // stands on, else for the program on the dial.
       askStart(id, sheet.playing || dialAsPreset(m), b);
     } else if (b.hasAttribute('data-act')) {
       // Resume is the machine's "start" again.
-      var what = b.getAttribute('data-act') === 'stop' ? 'stop' : m.state === 'running' ? 'pause' : 'start';
+      var what = turning || b.getAttribute('data-act') === 'stop' ? 'stop' : m.state === 'running' ? 'pause' : 'start';
       entry = { what: what, until: until,
         label: what === 'stop' ? 'Stopping…' : what === 'pause' ? 'Pausing…' : m.state === 'paused' ? 'Resuming…' : 'Starting…' };
-      tellMachine(id, { action: what }, function () { a.act = entry; }, function () { if (a.act === entry) { a.act = null; } });
+      tellMachine(id, { action: what }, function () { a.act = entry; }, function () { if (a.act === entry) { a.act = null; } }, until - Date.now());
     } else if (b.hasAttribute('data-preset')) {
       var pid = b.getAttribute('data-preset');
       // The square tapped last is the one that gets the play button when two stand for the same thing.
       sheet.tapped = pid;
       // The preset already on the machine, or the one already being waited for: nothing to send.
       if (a.preset ? a.preset.id === pid : b.getAttribute('aria-pressed') === 'true') { repaintMachine(); return; }
-      entry = { id: pid, until: Date.now() + PRESET_MS };
+      var takes = turning ? POWER_MS : PRESET_MS;
+      entry = { id: pid, until: Date.now() + takes };
       // "Same again" needs no name: the server knows what the machine last ran.
       tellMachine(id, pid === 'again' ? { action: 'again' } : { action: 'preset', code: pid },
-        function () { a.preset = entry; }, function () { if (a.preset === entry) { a.preset = null; } }, PRESET_MS);
+        function () { a.preset = entry; }, function () { if (a.preset === entry) { a.preset = null; } }, takes);
     } else if (b.hasAttribute('data-code')) {
       var code = b.getAttribute('data-code');
       // The program already on the dial, or the one already being waited for: nothing to send.
       if (a.program ? a.program.code === code : b.getAttribute('aria-pressed') === 'true') { return; }
       entry = { code: code, until: until };
-      tellMachine(id, { action: 'program', code: code }, function () { a.program = entry; }, function () { if (a.program === entry) { a.program = null; } });
+      tellMachine(id, { action: 'program', code: code }, function () { a.program = entry; }, function () { if (a.program === entry) { a.program = null; } }, until - Date.now());
     } else if (b.hasAttribute('data-value')) {
       var key = b.parentNode.getAttribute('data-key'), value = b.getAttribute('data-value');
       if (a.set[key] ? a.set[key].value === value : b.getAttribute('aria-pressed') === 'true') { return; }
@@ -2168,7 +2174,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // Switched off at its button and out of reach look the same from here: nothing can be sent to either.
     var on = m.available && m.state !== 'off';
     var running = on && m.state === 'running', paused = on && m.state === 'paused', done = on && m.state === 'finished';
-    var busy = running || paused, idle = on && !busy;
+    var busy = running || paused, idle = on && !busy, turning = tumbling(m);
     var ask = settleAsks(m);
     var fault = on && m.error ? (FAULTS[String(m.error).toUpperCase()] || 'Error ' + m.error) : '';
 
@@ -2278,7 +2284,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // ("Same again" and the preset it was) both are marked alike and the button goes to the one tapped last, else to
     // the first one in sight (one folded under "More" sits far down the sheet). A square folded away shows nothing.
     var can = on && m.remoteStart, act = ask.act, stopping = !!act && act.what === 'stop';
-    var plays = !idle ? null : stands.filter(function (p) { return p.id === sheet.tapped; })[0] ||
+    var plays = !idle || turning ? null : stands.filter(function (p) { return p.id === sheet.tapped; })[0] ||
       standsShown[0] || stands[0] || null;
     if (plays && !unfolded && extra.indexOf(plays) >= 0) { plays = null; }
     sheet.playing = plays;
@@ -2298,16 +2304,19 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (has && !can) { play.setAttribute('aria-disabled', 'true'); } else { play.removeAttribute('aria-disabled'); }
     });
     // A question still open is put away once it can no longer be answered with a start.
-    if (sheet.ask && !(idle && can)) { sheet.ask.close(false); }
+    if (sheet.ask && !(idle && can && !turning)) { sheet.ask.close(false); }
 
     // The actions only work while Smart Control is on at the machine; a machine that is off has none. Between cycles
-    // Start is always here, right under what is on the dial, whether or not a square carries the play button too.
+    // Start is always here, right under what is on the dial, whether or not a square carries the play button too. On
+    // Wrinkle Prevent the same button is Stop.
     q('.m-acts').classList.toggle('open', busy || idle);
     var go = q('.m-go');
-    var kind = running ? 'pause' : 'start';
+    var kind = turning ? 'stop' : running ? 'pause' : 'start';
     if (go.getAttribute('data-kind') !== kind) { go.setAttribute('data-kind', kind); }
-    setMachineButton(go, running ? PAUSE : PLAY, act && !stopping ? act.label : running ? 'Pause' : paused ? 'Resume' : 'Start',
-      !can || !!act, !!act && !stopping);
+    var ending = turning && stopping;
+    setMachineButton(go, turning ? STOP : running ? PAUSE : PLAY,
+      act && (!stopping || ending) ? act.label : turning ? 'Stop' : running ? 'Pause' : paused ? 'Resume' : 'Start',
+      !can || !!act || !!ask.power, !!act && (!stopping || ending));
     setMachineButton(q('.m-stop'), STOP, stopping ? act.label : 'Stop', !can || !!act || !busy, stopping);
     q('.m-help').classList.toggle('open', on && !m.remoteStart);
 
@@ -2319,13 +2328,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var fold = q('.m-fold'), setsOpen = !!sheet.sets && sets.length > 0;
     if (fold.getAttribute('aria-expanded') !== String(setsOpen)) { fold.setAttribute('aria-expanded', String(setsOpen)); }
     q('.m-setsin').classList.toggle('open', setsOpen);
-    paintMachineRows(q('.m-sets .m-rows'), sets, idle, ask);
+    paintMachineRows(q('.m-sets .m-rows'), sets, idle && !turning, ask);
     // The machine's own settings, in the order they are listed here.
     var opts = MACHINE_OPTION_ORDER.map(function (k) {
       return ((d && d.options) || []).filter(function (o) { return o.key === k; })[0];
     }).filter(Boolean);
     q('.m-machine').hidden = !opts.length;
-    paintMachineRows(q('.m-machine .m-rows'), opts, idle, ask);
+    paintMachineRows(q('.m-machine .m-rows'), opts, idle && !turning, ask);
     var rinse = q('.m-rinse'), hasRinse = !!rinse && typeof m.rinseAfter === 'boolean';
     if (rinse) {
       rinse.hidden = !hasRinse;

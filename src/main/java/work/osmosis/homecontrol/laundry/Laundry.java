@@ -152,6 +152,13 @@ public class Laundry implements Handover {
      */
     static final long LET_GO_MS = 90_000;
     /**
+     * How long a machine told to let go of its ended cycle gets before what was to follow is dropped. The dryer lets go
+     * of its Wrinkle Prevent in 5 seconds (2026-12-26), the washer of its wash in up to 40.
+     */
+    static final long RELEASE_MS = 60_000;
+    /** What a machine still holding its ended cycle can be told: it is stopped first, and takes the rest once it let go. */
+    private static final Set<String> LETS_GO = Set.of("stop", "power", "program", "preset", "again");
+    /**
      * The pause between two things sent to one machine. Tried on both on 2026-12-23: a program and its settings 0.3 s
      * apart end up just as they do 3 s apart.
      */
@@ -187,6 +194,8 @@ public class Laundry implements Handover {
     /** What is still to be sent to each machine, in order, and when the last thing went. */
     private final Map<String, Deque<String>> waiting = new HashMap<>();
     private final Map<String, Long> sentAt = new HashMap<>();
+    /** When a machine still holding its ended cycle was told to let go of it. */
+    private final Map<String, Long> released = new HashMap<>();
     private final Set<String> timed = new HashSet<>();
     /** When the dryer was last told to put its anti-crease back on, by the program on its dial. */
     private final Map<String, Long> creaseAsked = new HashMap<>();
@@ -590,9 +599,15 @@ public class Laundry implements Handover {
         if (m == null || !m.available()) {
             throw new IllegalStateException("Can't reach the " + (m == null ? "machine" : m.id()) + " right now");
         }
-        if (ranOut(m)) {
-            // Finished for the owner, but the machine itself still says "running": it is left alone until it lets go.
-            throw new Refused("The " + m.id() + " is still wrapping up its last cycle. Try again in a minute");
+        boolean held = ranOut(m);
+        if (held) {
+            // Finished for the owner, but the machine itself still says "running" (the dryer for hours, on its Wrinkle
+            // Prevent) and takes nothing but a stop. A washer about to get its Rinse+Spin is left alone.
+            if (!LETS_GO.contains(r.action()) || following(m.id())) {
+                throw new Refused("The " + m.id() + " is still wrapping up its last cycle. Try again in a minute");
+            }
+            smartControl(m);
+            m = m.asFinished();
         }
         boolean off = m.state().equals("off");
         List<Map<String, Object>> commands = new ArrayList<>();
@@ -622,11 +637,15 @@ public class Laundry implements Handover {
                 commands.add(Map.of("action", "pause"));
             }
             case "stop" -> {
-                if (!m.busy()) {
+                if (held) {
+                    // Letting go is all there is to it.
+                    afresh = true;
+                } else if (!m.busy()) {
                     throw new Refused("The " + m.id() + " isn't running");
+                } else {
+                    smartControl(m);
+                    commands.add(Map.of("action", "stop"));
                 }
-                smartControl(m);
-                commands.add(Map.of("action", "stop"));
             }
             case "power" -> {
                 if (!Options.switched(m.id())) {
@@ -737,7 +756,36 @@ public class Laundry implements Handover {
             }
             together(commands).forEach(c -> q.add(json.writeValueAsString(c)));
         }
+        if (held) {
+            letGo(m.id());
+        }
         next(m.id(), false);
+    }
+
+    private synchronized boolean following(String id) {
+        return id.equals(WASHER) && follow != null;
+    }
+
+    /** Tells a machine to let go of its ended cycle, once: a second tap while it does so only changes what follows. */
+    private void letGo(String id) {
+        long now = clock.get().toEpochMilli();
+        synchronized (this) {
+            if (now - released.getOrDefault(id, Long.MIN_VALUE / 2) < RELEASE_MS) {
+                return;
+            }
+            released.put(id, now);
+            sentAt.put(id, now);
+        }
+        try {
+            gateway.tellMachine(id, json.writeValueAsString(Map.of("action", "stop")));
+            log.info("Told the {} to let go of its ended cycle", id);
+        } catch (IllegalStateException e) {
+            synchronized (this) {
+                released.remove(id);
+                waiting.getOrDefault(id, new ArrayDeque<>()).clear();
+            }
+            throw e;
+        }
     }
 
     /**
@@ -759,6 +807,12 @@ public class Laundry implements Handover {
                 return;
             }
             Machine m = gateway.machines().stream().filter(x -> x.id().equals(id)).findFirst().orElse(null);
+            if (m != null && ranOut(m) && standby.active()
+                    && now - released.getOrDefault(id, Long.MIN_VALUE / 2) < RELEASE_MS) {
+                // Told to let go of its ended cycle, and not there yet.
+                again(id, GAP_MS);
+                return;
+            }
             // Everything that waits is for a machine between cycles: one that has started gets nothing more.
             if (m == null || !m.available() || m.busy() || !standby.active()) {
                 log.info("Dropping what was still to be sent to the {}", id);
