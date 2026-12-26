@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
@@ -73,7 +74,8 @@ class FeedbackTest {
         work.osmosis.homecontrol.notify.WhereAsk asks = org.mockito.Mockito.mock(work.osmosis.homecontrol.notify.WhereAsk.class);
         Instant q = Instant.parse("2026-11-05T09:00:00Z");
         org.mockito.Mockito.when(asks.answered()).thenReturn(q, (Instant) null);
-        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString(), asks);
+        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString(), asks,
+                () -> Map.of("sensors", List.of(Map.of("number", 2, "room", "KITCHEN", "present", true))));
 
         feedback.note(new Feedback.Request(FloorPlan.Room.KITCHEN));
         feedback.note(new Feedback.Request(FloorPlan.Room.LIVING_ROOM));
@@ -81,6 +83,8 @@ class FeedbackTest {
         List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
         assertThat(Instant.parse(json.readTree(lines.get(0)).path("asked").asString())).isEqualTo(q);
         assertThat(json.readTree(lines.get(1)).has("asked")).as("given without being asked").isFalse();
+        // What the home's other sensors made of the moment goes in the line too.
+        assertThat(json.readTree(lines.get(0)).path("home").path("sensors").get(0).path("room").asString()).isEqualTo("KITCHEN");
     }
 
     @Test

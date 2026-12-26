@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -23,13 +24,16 @@ import work.osmosis.homecontrol.lights.Light;
 import work.osmosis.homecontrol.lights.LightGateway;
 import work.osmosis.homecontrol.lights.Room;
 import work.osmosis.homecontrol.reflex.FloorPlan;
+import work.osmosis.homecontrol.reflex.People;
 import work.osmosis.homecontrol.reflex.Reflex;
 
 /**
  * What the owner says against what the sensor sees. The page's four buttons (the living room, the kitchen, the
  * bedroom, or none of them) each add one line to a file next to the jar: the time, what was said, the sensor's
  * full reading and summary at that moment, which area the floor plan puts each tracked person in and where the
- * sensor stood, what the lights rule took each room to be, and each room's lights. Read later, the lines show where
+ * sensor stood, what the lights rule took each room to be, and each room's lights. That sensor is the living room's;
+ * newer lines also say what every sensor of the home made of the moment ({@code home}): each one's room and whether
+ * it answers and holds someone, what each tracker saw, and the people on the floor all of them together come to. Read later, the lines show where
  * the sensor and the lights rule are right and where they need tuning. The word is then given to the rule, which
  * takes it as read: the named room's lights come on and the others go off at once ({@link Reflex#told}). Older
  * lines, from an earlier pair of buttons ("I'm in the living room" and "I'm not"), say "here" or "away".
@@ -108,17 +112,32 @@ public class Feedback {
     private final Path file;
     /** The phone's question now and then; none in tests. */
     private final WhereAsk asks;
+    /** What every sensor of the home makes of this moment, for the line; nothing in tests of one sensor. */
+    private final Supplier<Map<String, Object>> home;
     private double tokens = BURST;
     private long last = System.nanoTime();
 
     Feedback(Sensors sensors, Reflex reflex, LightGateway lights, History history, ObjectMapper json, String file) {
-        this(sensors, reflex, lights, history, json, file, null);
+        this(sensors, reflex, lights, history, json, file, null, Map::of);
     }
 
     @Autowired
     public Feedback(Sensors sensors, Reflex reflex, LightGateway lights, History history, ObjectMapper json,
-                    @Value("${home.sensor.feedback-file:data/feedback.jsonl}") String file, WhereAsk asks) {
+                    @Value("${home.sensor.feedback-file:data/feedback.jsonl}") String file, WhereAsk asks,
+                    MoreSensors more, HomePresence presence, People people) {
+        this(sensors, reflex, lights, history, json, file, asks, () -> {
+            Map<String, Object> home = new LinkedHashMap<>();
+            home.put("sensors", presence.sensors());
+            home.put("seen", more.live());
+            home.put("people", people.now());
+            return home;
+        });
+    }
+
+    Feedback(Sensors sensors, Reflex reflex, LightGateway lights, History history, ObjectMapper json, String file, WhereAsk asks,
+             Supplier<Map<String, Object>> home) {
         this.asks = asks;
+        this.home = home;
         this.sensors = sensors;
         this.reflex = reflex;
         this.lights = lights;
@@ -145,6 +164,10 @@ public class Feedback {
         line.put("placement", reflex.placement());
         line.put("reflex", reflex.state());
         line.put("lights", lit());
+        Map<String, Object> all = home.get();
+        if (!all.isEmpty()) {
+            line.put("home", all);
+        }
         asked(line);
         reflex.told(r.room());
         keep(line);
