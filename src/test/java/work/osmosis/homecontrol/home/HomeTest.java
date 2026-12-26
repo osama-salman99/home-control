@@ -34,12 +34,14 @@ class HomeTest {
         Path file = dir.resolve("home.json");
         Files.writeString(file, """
                 {"zone": "America/Chicago", "location": {"latitude": 41.9, "longitude": -87.6},
-                 "sensor": {"x": 1, "z": 2, "height": 2.2, "facing": 30}}
+                 "sensor": {"x": 1, "z": 2, "height": 2.2, "facing": 30},
+                 "otherSensors": {"2": {"x": 5, "z": 0.3, "height": 2.4, "facing": 140}}}
                 """);
         new HomeFile(file.toString(), "");
         assertThat(Home.zoneId()).isEqualTo(ZoneId.of("America/Chicago"));
         assertThat(Home.get().location().latitude()).isEqualTo(41.9);
         assertThat(Placement.first()).isEqualTo(new Placement(1, 2, 2.2, 30));
+        assertThat(Home.get().otherSensors()).containsExactly(java.util.Map.entry(2, new Placement(5, 0.3, 2.4, 140)));
         assertThat(Home.get().plan()).isNull();
     }
 

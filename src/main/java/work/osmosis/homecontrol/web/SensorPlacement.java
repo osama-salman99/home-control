@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
+import work.osmosis.homecontrol.home.Home;
 import work.osmosis.homecontrol.placement.Calibrator;
 import work.osmosis.homecontrol.placement.Placement;
 import work.osmosis.homecontrol.placement.Placements;
@@ -31,10 +32,11 @@ public class SensorPlacement {
 
     /**
      * The placement, any move it is placing itself after with the spots it has seen since, the last check and the
-     * recalibrations.
+     * recalibrations; and where the home's other sensors hang, by number.
      */
     public record View(Placement placement, long since, Placements.Relearn relearn, Calibrator.Progress progress,
-                       Placements.Check check, List<Placements.Recalibration> recalibrations) {
+                       Placements.Check check, List<Placements.Recalibration> recalibrations,
+                       Map<Integer, Placement> others) {
     }
 
     static final class TooSoon extends RuntimeException {
@@ -57,8 +59,9 @@ public class SensorPlacement {
     @GetMapping("/api/sensor/placement")
     public View placement() {
         Placements.State s = placements.state();
+        Map<Integer, Placement> others = Home.get().otherSensors();
         return new View(s.placement(), s.since(), s.relearn(), s.relearn() == null ? null : calibrator.progress(), s.check(),
-                s.recalibrations().stream().limit(SHOWN).toList());
+                s.recalibrations().stream().limit(SHOWN).toList(), others == null ? Map.of() : others);
     }
 
     @RequiresPrivilege(Access.EDIT)

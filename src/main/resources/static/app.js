@@ -2652,7 +2652,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     });
   }
 
-  // Where the sensor stands on the map, and the 120\u00b0 of floor it sees, from its placement.
+  // Where the sensors stand on the map, from the living room one's placement and the home file.
   function paintMapSensor() {
     var svg = planEl && planEl.querySelector('.plan-art svg');
     if (!svg || !placement || !placement.placement) { return; }
@@ -2660,6 +2660,16 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var eye = svg.querySelector('.eye');
     eye.setAttribute('cx', p.x);
     eye.setAttribute('cy', p.z);
+    // The other sensors, where the home file says they hang.
+    var others = placement.others || {};
+    svg.querySelectorAll('.eye.other').forEach(function (o) { o.remove(); });
+    Object.keys(others).forEach(function (n) {
+      var o = eye.cloneNode();
+      o.setAttribute('class', 'eye other');
+      o.setAttribute('cx', others[n].x);
+      o.setAttribute('cy', others[n].z);
+      eye.after(o);
+    });
   }
 
   // How many people are in each area, by its name: {"LIVING_ROOM": 1}.
@@ -3239,7 +3249,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       .then(function (p) {
         placementFailed = false;
         placement = p;
-        keepAs('placement', JSON.stringify({ placement: p.placement }));
+        keepAs('placement', JSON.stringify({ placement: p.placement, others: p.others }));
         paintPlace();
         if (!holding) { paintMapSensor(); }
       })

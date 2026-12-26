@@ -110,6 +110,7 @@ Everything about your home lives in one JSON file, read once at start-up; edit i
 | `location` | `{"latitude", "longitude"}`, to about a kilometre, for sunrise and sunset. Missing: day is 07:00 to 19:00. |
 | `plan` | The floor plan (below). Missing: the page lists the rooms, and the sensor rule follows nobody. |
 | `sensor` | `{"x", "z", "height", "facing"}`: where the sensor first stood, in floor metres, its height in metres and its facing in degrees. Missing: a corner of the plan, 2 m up. Once the sensor has placed itself, `data/sensor-placement.json` wins. |
+| `otherSensors` | Where the other sensors hang, by number: `{"2": {"x", "z", "height", "facing"}}`. Only drawn on the floor plan. |
 
 The plan is in metres from the corner at the window wall: `x` across, `z` into the home. The lights rule knows three
 areas: the living room and the bedroom side by side along the window wall, and the kitchen (with any hall) behind them.

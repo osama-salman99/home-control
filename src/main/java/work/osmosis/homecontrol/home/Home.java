@@ -2,6 +2,7 @@ package work.osmosis.homecontrol.home;
 
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import work.osmosis.homecontrol.placement.Placement;
 
 /**
@@ -13,9 +14,10 @@ import work.osmosis.homecontrol.placement.Placement;
  * @param zone the home's time zone, or null for the server's
  * @param location where the home is, to the nearest kilometre, or null
  * @param plan the floor plan, or null
- * @param sensor where the sensor stood before it was ever placed again, or null
+ * @param sensor where the living room's sensor stood before it was ever placed again, or null
+ * @param otherSensors where the home's other sensors hang, by number, for the page's floor plan, or null
  */
-public record Home(String zone, Location location, Plan plan, Placement sensor) {
+public record Home(String zone, Location location, Plan plan, Placement sensor, Map<Integer, Placement> otherSensors) {
 
     /** Where the home is: enough to tell day from night by the sun. */
     public record Location(double latitude, double longitude) {
@@ -51,7 +53,7 @@ public record Home(String zone, Location location, Plan plan, Placement sensor) 
     public record Area(String id, String name, double[] at, double[] icon) {
     }
 
-    private static final Home NONE = new Home(null, null, null, null);
+    private static final Home NONE = new Home(null, null, null, null, null);
     private static volatile Home current = NONE;
 
     /** The home in force. */
