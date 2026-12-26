@@ -45,12 +45,19 @@ final class WalkFit {
     /** All the shared moments together count for at most this many, so a long walk does not outweigh the dots. */
     private static final double PAIRS = 24;
     private static final int ROUNDS = 60;
+    /**
+     * The same hints for a nightly correction ({@link #nudge}), which has no dots to go by: a sensor stays within a
+     * hand's width of where the walk put it, and a day's shared moments count for this many.
+     */
+    private static final double NUDGE_PLACE = 0.1, NUDGE_HEIGHT = 0.05, NUDGE_FACING = 4, NUDGE_LEAN = 2, NUDGE_PAIRS = 200;
 
     private final List<Dot> dots;
     private final List<Sight> sights;
     private final List<Pair> pairs;
     private final Map<Integer, Placement> first;
     private final double[] inner;
+    /** Whether this is a nightly correction: no dots, every sensor free, and each held close to where it is. */
+    private final boolean nudging;
 
     /**
      * @param dots  where the person was asked to stand
@@ -58,11 +65,26 @@ final class WalkFit {
      * @param inner the inside of the outer walls, {x0, z0, x1, z1}: a sensor that was moved hangs somewhere in there
      */
     WalkFit(List<Dot> dots, List<Sight> sights, List<Pair> pairs, Map<Integer, Placement> first, double[] inner) {
+        this(dots, sights, pairs, first, inner, false);
+    }
+
+    private WalkFit(List<Dot> dots, List<Sight> sights, List<Pair> pairs, Map<Integer, Placement> first, double[] inner,
+                    boolean nudging) {
         this.dots = dots;
         this.sights = sights;
         this.pairs = pairs;
         this.first = new TreeMap<>(first);
         this.inner = inner;
+        this.nudging = nudging;
+    }
+
+    /**
+     * A small correction with nobody walking: the places that make the sensors agree best on the moments two of them
+     * saw the same person, each held close to where it is now. Shared moments say how the sensors stand to each other,
+     * not where the walls are, so this can only keep a calibration from drifting; it cannot make one.
+     */
+    static Map<Integer, Placement> nudge(List<Pair> pairs, Map<Integer, Placement> at) {
+        return new WalkFit(List.of(), List.of(), pairs, at, null, true).fit(Set.of(), -1);
     }
 
     /** The place of every sensor; those in {@code kept} stay where they were, and {@code without} is left out (-1 for none). */
@@ -88,7 +110,8 @@ final class WalkFit {
             }
             at.put(n, turned);
         }
-        List<Integer> free = at.keySet().stream().filter(n -> !kept.contains(n) && use.stream().anyMatch(s -> s.sensor() == n)).toList();
+        List<Integer> free = at.keySet().stream().filter(n -> !kept.contains(n) && (nudging
+                ? pairs.stream().anyMatch(p -> p.a() == n || p.b() == n) : use.stream().anyMatch(s -> s.sensor() == n))).toList();
         if (free.isEmpty()) {
             return at;
         }
@@ -164,7 +187,7 @@ final class WalkFit {
             v[base + d * 2] = dots.get(d).x();
             v[base + d * 2 + 1] = dots.get(d).z();
         }
-        double share = pairs.isEmpty() ? 0 : Math.sqrt(Math.min(1, PAIRS / pairs.size()));
+        double share = pairs.isEmpty() ? 0 : Math.sqrt(Math.min(1, (nudging ? NUDGE_PAIRS : PAIRS) / pairs.size()));
         double[] r = residuals(v, at, free, use, picked, loose, share);
         double cost = sum(r), damp = 1e-2;
         for (int round = 0; round < ROUNDS; round++) {
@@ -261,12 +284,13 @@ final class WalkFit {
         }
         for (int i = 0; i < free.size(); i++) {
             Placement p = now.get(free.get(i)), said = first.get(free.get(i));
-            double place = loose.get(free.get(i));
+            double place = nudging ? NUDGE_PLACE : loose.get(free.get(i));
             r[k++] = (p.x() - said.x()) / place;
             r[k++] = (p.z() - said.z()) / place;
-            r[k++] = (p.height() - said.height()) / HEIGHT;
-            r[k++] = place > PLACE ? 0 : Math.IEEEremainder(p.facing() - said.facing(), 360) / FACING;
-            r[k++] = p.lean() / LEAN;
+            r[k++] = (p.height() - said.height()) / (nudging ? NUDGE_HEIGHT : HEIGHT);
+            r[k++] = place > PLACE ? 0 : Math.IEEEremainder(p.facing() - said.facing(), 360) / (nudging ? NUDGE_FACING : FACING);
+            // A walk starts from level; a nightly correction from the lean the walk found.
+            r[k++] = nudging ? (p.lean() - said.lean()) / NUDGE_LEAN : p.lean() / LEAN;
         }
         return r;
     }

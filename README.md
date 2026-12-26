@@ -21,6 +21,10 @@ and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's 
   and every sensor is read. All sensors are then placed together: where each hangs, which way it faces and how far it
   leans, also using every moment two of them saw you on the way. A place that does no better than the old one is not used.
   A month after the last walk the phone is reminded to walk again.
+- Between walks the app checks itself each night: it looks through the day's recordings for the moments two sensors
+  held the same person and at how far apart they put them. A small drift is corrected, a step a night and only when
+  the correction also does better on moments it was not worked out from; a big one (a sensor knocked or moved) asks
+  for a walk on the phone.
 - The floor plan shows who is where from every sensor at once: each sensor's sightings are put on the home's floor
   through its own place, and two sensors holding the same person count them once. A sensor that stops answering is
   named on the plan by its room.

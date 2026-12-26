@@ -3379,7 +3379,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var box = panel.querySelector('.place'), p = placement;
     var row = box.querySelector('.row'), list = box.querySelector('ol'), more = box.querySelector('.more');
     var walks = p ? (p.recalibrations || []) : [];
-    setHtml(row, p && p.walked ? state('Calibrated') + '<span class="count">' + CLOCK + esc(dayName(p.walked)) + '</span>'
+    // The nightly look's word: how closely two sensors agree on where the same person is, and a warning once they no
+    // longer do, which only a walk puts right.
+    var check = p && p.check || {}, agree = check.apart != null && !check.wantsWalk ? '<span class="count">Agree within ' + Math.max(1, Math.round(check.apart * 100)) + ' cm</span>' : '';
+    setHtml(row, p && p.walked ? (check.wantsWalk ? tag('Sensors disagree', true) : state('Calibrated')) + '<span class="count">' + CLOCK + esc(dayName(p.walked)) + '</span>' + agree
       : p ? state('Not calibrated yet') : state(placementFailed ? 'Couldn’t be fetched just now' : 'One moment…'));
     // Folded away until asked for: the card is about now.
     var shown = placeAll ? walks : [];

@@ -21,9 +21,11 @@ class CalibrationReminderTest {
     final Placements placements = new Placements(new ObjectMapper(), "");
     // 11:00 in the example home's time zone.
     Instant now = Instant.parse("2026-10-30T10:00:00Z");
+    /** Whether the nightly look says the sensors have come to disagree. */
+    boolean disagree;
 
     CalibrationReminder reminder() {
-        return new CalibrationReminder(placements, mock(WebPush.class), mock(Ntfy.class), dir.resolve("reminder.json"), () -> now);
+        return new CalibrationReminder(placements, () -> disagree, mock(WebPush.class), mock(Ntfy.class), dir.resolve("reminder.json"), () -> now);
     }
 
     void walked() {
@@ -33,18 +35,18 @@ class CalibrationReminderTest {
     @Test
     void remindsOnceAMonthAfterTheLastWalk() {
         CalibrationReminder r = reminder();
-        assertThat(r.due()).as("never calibrated").isFalse();
+        assertThat(r.due()).as("never calibrated").isNull();
         walked();
         now = now.plus(Duration.ofDays(29));
-        assertThat(r.due()).isFalse();
+        assertThat(r.due()).isNull();
         now = now.plus(Duration.ofDays(1));
-        assertThat(r.due()).isTrue();
-        assertThat(r.due()).as("already reminded").isFalse();
+        assertThat(r.due()).isEqualTo(CalibrationReminder.Why.MONTH);
+        assertThat(r.due()).as("already reminded").isNull();
         // Nobody walked: once more a month on. A restart in between does not remind again.
         now = now.plus(Duration.ofDays(15));
-        assertThat(reminder().due()).isFalse();
+        assertThat(reminder().due()).isNull();
         now = now.plus(Duration.ofDays(15));
-        assertThat(reminder().due()).isTrue();
+        assertThat(reminder().due()).isEqualTo(CalibrationReminder.Why.MONTH);
     }
 
     @Test
@@ -52,13 +54,32 @@ class CalibrationReminderTest {
         CalibrationReminder r = reminder();
         walked();
         now = now.plus(Duration.ofDays(31));
-        assertThat(r.due()).isTrue();
+        assertThat(r.due()).isEqualTo(CalibrationReminder.Why.MONTH);
         now = now.plus(Duration.ofDays(2));
         walked();
         now = now.plus(Duration.ofDays(29));
-        assertThat(r.due()).isFalse();
+        assertThat(r.due()).isNull();
         now = now.plus(Duration.ofDays(1));
-        assertThat(r.due()).isTrue();
+        assertThat(r.due()).isEqualTo(CalibrationReminder.Why.MONTH);
+    }
+
+    @Test
+    void sensorsThatDisagreeAreSaidSoonerAndAgainAfterAWeek() {
+        CalibrationReminder r = reminder();
+        walked();
+        now = now.plus(Duration.ofDays(4));
+        assertThat(r.due()).isNull();
+        disagree = true;
+        assertThat(r.due()).isEqualTo(CalibrationReminder.Why.APART);
+        now = now.plus(Duration.ofDays(6));
+        assertThat(r.due()).as("said this week").isNull();
+        now = now.plus(Duration.ofDays(1));
+        assertThat(r.due()).isEqualTo(CalibrationReminder.Why.APART);
+        // The walk is done: nothing more until a month has gone by.
+        disagree = false;
+        walked();
+        now = now.plus(Duration.ofDays(8));
+        assertThat(r.due()).isNull();
     }
 
     @Test
@@ -67,8 +88,8 @@ class CalibrationReminderTest {
         walked();
         // 23:00 at home a month on: tomorrow morning will do.
         now = now.plus(Duration.ofDays(30)).plus(Duration.ofHours(12));
-        assertThat(r.due()).isFalse();
+        assertThat(r.due()).isNull();
         now = now.plus(Duration.ofHours(11));
-        assertThat(r.due()).isTrue();
+        assertThat(r.due()).isEqualTo(CalibrationReminder.Why.MONTH);
     }
 }

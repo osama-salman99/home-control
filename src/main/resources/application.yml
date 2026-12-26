@@ -111,6 +111,9 @@ home:
     rooms-file: data/sensor-rooms.json
     # What each calibration walk heard, one small file a walk, to be fitted again later. Empty to keep nothing.
     walks-dir: data/walks
+    # What the nightly look at how well the sensors agree found, and when the phone was last reminded to calibrate.
+    self-check-file: data/self-check.json
+    reminder-file: data/calibration-reminder.json
     record-keep-days: 365
     keep-days: 7
     # "I'm in the living room" / "I'm not": one line per tap with what the sensor saw, read later by hand.

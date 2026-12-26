@@ -218,6 +218,14 @@ public class MoreSensors implements Handover {
         return out.entrySet().stream().map(e -> new HomeMoment(e.getKey(), e.getValue())).toList();
     }
 
+    /** What every sensor saw from a moment on, once every {@code step} ms, {@code count} times: for going through hours. */
+    public List<HomeMoment> homeSampled(long at, int count, long step) {
+        Map<Long, List<Live>> out = new TreeMap<>();
+        histories.forEach((n, h) -> h.sampled(at, count, step)
+                .forEach(f -> out.computeIfAbsent(f.at(), t -> new ArrayList<>()).add(new Live(n, Seen.of(f.reading())))));
+        return out.entrySet().stream().map(e -> new HomeMoment(e.getKey(), e.getValue())).toList();
+    }
+
     /** The floor each sensor has seen people on since the app started. */
     public List<Walked> walked() {
         return numbers().stream().map(n -> new Walked(n, n == gateway.number() ? followed.footprints() : footprints.get(n).cells())).toList();

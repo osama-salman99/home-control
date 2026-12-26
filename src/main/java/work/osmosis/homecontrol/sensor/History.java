@@ -156,19 +156,26 @@ public class History {
      * to play with more. Nothing at all while no recording is kept.
      */
     public synchronized List<Frame> frames(long at, int seconds) {
+        return sampled(at, 1 + (int) (Math.max(0, Math.min(seconds, MAX_SECONDS)) * 1000L / FRAME_MS), FRAME_MS);
+    }
+
+    /**
+     * The sensor at {@code at} and then every {@code step} ms, {@code count} times in all: for going through hours of
+     * a recording, where five looks a second would be far too many.
+     */
+    public synchronized List<Frame> sampled(long at, int count, long step) {
         List<Frame> out = new ArrayList<>();
         if (dir == null) {
             return out;
         }
         long now = clock.get().toEpochMilli();
-        int count = 1 + (int) (Math.max(0, Math.min(seconds, MAX_SECONDS)) * 1000L / FRAME_MS);
         TreeMap<Long, Path> files = null;
         Hour h = null;
         int next = 0;
         float[] v = null;
         long heard = 0;
         for (int i = 0; i < count; i++) {
-            long t = at + i * FRAME_MS;
+            long t = at + i * step;
             if (t > now) {
                 break;
             }

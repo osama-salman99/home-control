@@ -49,6 +49,8 @@ import work.osmosis.homecontrol.web.FakeLogin;
         "home.sensor.record-dir=",
         "home.sensor.rooms-file=",
         "home.sensor.walks-dir=",
+        "home.sensor.self-check-file=",
+        "home.sensor.reminder-file=",
         "home.left-on.file=",
         // The lights rule off (see the class): following the pretend sensor it switches the kitchen in the
         // background, and the tests that check nothing was sent would fail now and then under load.

@@ -47,9 +47,12 @@ public class Placements implements Handover {
 
     /**
      * Everything kept: the living room's sensor and since when it hangs there, its recalibrations, newest first, the
-     * other sensors a walk has placed, by number, and when the last walk that told anything was finished (null: never).
+     * other sensors a walk has placed, by number, when the last walk that told anything was finished (null: never), and
+     * where every sensor hung when it was, by number and the living room's under 0: how far the nightly corrections
+     * have taken them since.
      */
-    public record State(Placement placement, long since, List<Recalibration> recalibrations, Map<Integer, Placement> others, Long walked) {
+    public record State(Placement placement, long since, List<Recalibration> recalibrations, Map<Integer, Placement> others, Long walked,
+                        Map<Integer, Placement> walkedAt) {
     }
 
     private final ObjectMapper json;
@@ -114,23 +117,52 @@ public class Placements implements Handover {
      * a big one, that it was moved since.
      */
     public void walked(long at, Placement living, int spots, double error, Map<Integer, Placement> others) {
+        change(at, at, "calibration walk", living, spots, error, others);
+    }
+
+    /**
+     * A nightly correction ({@link SelfCheck}): small by its nature, so every sensor is taken to have hung there all
+     * along. The walk stays the one it was.
+     */
+    public void nudged(long at, Placement living, int moments, double error, Map<Integer, Placement> others) {
+        change(at, null, "nightly self-check", living, moments, error, others);
+    }
+
+    /** Every sensor's place by number, the living room's under {@code livingNumber}. */
+    public Map<Integer, Placement> all(int livingNumber) {
+        Map<Integer, Placement> out = new TreeMap<>(others());
+        out.put(livingNumber, current());
+        return out;
+    }
+
+    /** {@code walk}: when the walk that found this was finished, or null for a correction that is no walk. */
+    private void change(long at, Long walk, String why, Placement living, int spots, double error, Map<Integer, Placement> others) {
         synchronized (this) {
             State s = state;
             Map<Integer, Placement> all = new TreeMap<>(s.others());
             all.putAll(others);
+            Long walked = walk != null ? walk : s.walked();
+            Map<Integer, Placement> stood = s.walkedAt();
+            if (walk != null) {
+                // Where each stood after this walk: the others as placed now, the living room's under 0.
+                Map<Integer, Placement> now = new TreeMap<>(others());
+                now.putAll(others);
+                now.put(0, living != null ? living : s.placement());
+                stood = Map.copyOf(now);
+            }
             if (living == null) {
-                keep(new State(s.placement(), s.since(), s.recalibrations(), Map.copyOf(all), at));
+                keep(new State(s.placement(), s.since(), s.recalibrations(), Map.copyOf(all), walked, stood));
             } else {
                 Placement was = s.placement();
                 boolean moved = Math.hypot(living.x() - was.x(), living.z() - was.z()) > MOVED
                         || Math.abs(Math.IEEEremainder(living.facing() - was.facing(), 360)) > TURNED;
                 long from = moved ? at : s.since();
                 List<Recalibration> list = new ArrayList<>(KEEP);
-                list.add(new Recalibration(at, from, "calibration walk", was, living, spots, Math.round(error * 100) / 100.0));
+                list.add(new Recalibration(at, from, why, was, living, spots, Math.round(error * 100) / 100.0));
                 s.recalibrations().stream().limit(KEEP - 1).forEach(list::add);
-                keep(new State(living, from, List.copyOf(list), Map.copyOf(all), at));
+                keep(new State(living, from, List.copyOf(list), Map.copyOf(all), walked, stood));
             }
-            log.info("The calibration walk placed the living room's sensor at {} and the others at {}", living, others);
+            log.info("The {} placed the living room's sensor at {} and the others at {}", why, living, others);
         }
         if (living != null || !others.isEmpty()) {
             listeners.forEach(Runnable::run);
@@ -155,7 +187,7 @@ public class Placements implements Handover {
     }
 
     private State load() {
-        State first = new State(Placement.first(), 0, List.of(), Map.of(), null);
+        State first = new State(Placement.first(), 0, List.of(), Map.of(), null, null);
         if (file == null || !Files.exists(file)) {
             return first;
         }
@@ -165,7 +197,7 @@ public class Placements implements Handover {
                 return first;
             }
             return new State(s.placement(), s.since(), s.recalibrations() == null ? List.of() : List.copyOf(s.recalibrations()),
-                    s.others() == null ? Map.of() : Map.copyOf(s.others()), s.walked());
+                    s.others() == null ? Map.of() : Map.copyOf(s.others()), s.walked(), s.walkedAt());
         } catch (IOException | JacksonException e) {
             log.warn("Could not read {}; the sensors hang where they were first fitted: {}", file, e.getMessage());
             return first;
