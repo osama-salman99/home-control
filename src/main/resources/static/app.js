@@ -2965,6 +2965,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // A row of tabs: the home, then these sensors by their rooms' names. extra dresses a sensor's tab with a dot of its own
   // and gives what its spoken name adds.
   function paintTabs(bar, list, pick, extra) {
+    // The whole sheet takes the colour of the room it is about; the home has none.
+    var now = sheet.tab && sensorOf(sheet.tab), of = roomPick && now && roomPick.number === now.number ? roomPick.room : now && now.room;
+    if (of) { sheet.el.setAttribute('data-room', of); } else { sheet.el.removeAttribute('data-room'); }
     bar.hidden = list.length < 2;
     if (bar.hidden) { return; }
     var order = list.map(function (s) { return s.number; }).join();
@@ -2981,6 +2984,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       var n = +b.getAttribute('data-tab'), s = n && sensorOf(n);
       b.setAttribute('aria-selected', String(n === sheet.tab));
       if (!s) { return; }
+      b.setAttribute('data-room', s.room || '');
       var label = b.querySelector('span'), short = roomName(s.room) || String(n);
       if (label.textContent !== short) { label.textContent = short; }
       b.setAttribute('aria-label', sensorName(s) + (extra ? extra(b, s) : ''));
@@ -4362,6 +4366,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function plainPanel(panel) {
     ['--c', '--c2', '--c3', '--glow', '--theme'].forEach(function (k) { panel.style.removeProperty(k); });
     panel.themeKey = null;
+    panel.removeAttribute('data-room');
   }
 
   function closeSheet(ms) {

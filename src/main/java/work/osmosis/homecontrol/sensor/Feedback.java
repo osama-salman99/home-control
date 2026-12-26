@@ -64,9 +64,10 @@ public class Feedback {
 
     /**
      * One person as the planner drew them: the tracker's slot, its reading (metres right of and ahead of the sensor)
-     * and the floor spot the planner turned that into.
+     * and the floor spot the planner turned that into. The page says which sensor placed them; the planner, which
+     * knows only the living room's, leaves it out.
      */
-    public record Seen(Integer n, Double sensorX, Double sensorY, Double x, Double z) {
+    public record Seen(Integer n, Double sensorX, Double sensorY, Double x, Double z, Integer sensor) {
     }
 
     /** Where the planner drew the sensor: floor metres, height in metres, facing in degrees. */
@@ -94,8 +95,8 @@ public class Feedback {
     static final double PAST = 0.5;
     /** A mark for a moment further back than the recording is kept, or ahead of the clock, is a mistake. */
     static final Duration MARK_BACK = Duration.ofDays(8), MARK_AHEAD = Duration.ofSeconds(10);
-    /** The tracker follows at most three people. */
-    static final int MAX_SEEN = 3;
+    /** A tracker follows at most three people; room for a handful of sensors. */
+    static final int MAX_SEEN = 15;
     /** A mark within this of now takes the live reading rather than the recording. */
     static final long LIVE_MS = 2000;
 

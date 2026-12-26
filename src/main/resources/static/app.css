@@ -13,6 +13,10 @@
     --amber: #FFB46B;  /* a warm bulb */
     --sun: #FFE3B8;    /* candlelight */
     --flame: #9A7BFF;  /* violet */
+    /* Each sensor's own colour, by its room: its tab, what it sees and its charts. */
+    --living: var(--gold);
+    --bedroom: #A48BFF;
+    --kitchen: #3FD0B4;
     --ember: #FF5A3C;  /* the launcher's down colour: something needs you */
     --ember-ink: #FF8069;  /* the same as small text; darker on the light page so it stays readable */
     --lift: 255, 255, 255;
@@ -71,6 +75,9 @@
         --text: #241614;
         --soft: #5F4D4A;
         --ember-ink: #B02A13;
+        --living: var(--gold-ink);
+        --bedroom: #6B4BE0;
+        --kitchen: #0A8571;
         --lift: 65, 30, 25;
         --glass-touch: rgba(255, 255, 255, .66);
         --shadow: rgba(85, 36, 30, .18);
@@ -714,10 +721,10 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .air-body .plot svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
 .air-body .plot .grid { stroke: rgba(var(--lift), .09); stroke-width: 1; }
 .air-body .plot text { fill: var(--soft); font-size: var(--fs-1); font-weight: 500; }
-.air-body .plot .line { fill: none; stroke: var(--gold-ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.air-body .plot .band { fill: var(--gold-ink); opacity: .14; }
+.air-body .plot .line { fill: none; stroke: var(--tone, var(--gold-ink)); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.air-body .plot .band { fill: var(--tone, var(--gold-ink)); opacity: .14; }
 .air-body .plot .cross { stroke: rgba(var(--lift), .35); stroke-width: 1; }
-.air-body .plot .dot { fill: var(--gold-ink); stroke: var(--part); stroke-width: 2; }
+.air-body .plot .dot { fill: var(--tone, var(--gold-ink)); stroke: var(--part); stroke-width: 2; }
 .air-body .plot [hidden] { display: none; }
 .air-body .plot .hit { fill: transparent; cursor: crosshair; }
 .air-body .plot .ref { stroke: rgba(var(--lift), .4); stroke-width: 1; stroke-dasharray: 4 4; }
@@ -726,8 +733,8 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .air-body .plot .ref-icon svg { fill: none; stroke: var(--soft); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
 .air-body .plot .ref-icon.now svg { stroke: var(--text); }
 /* The aim is where the lamps are heading: the line's own colour, solid. */
-.air-body .plot .ref.aim { stroke: var(--gold-ink); stroke-dasharray: none; opacity: .7; }
-.air-body .plot .ref-icon.aim svg { stroke: var(--gold-ink); }
+.air-body .plot .ref.aim { stroke: var(--tone, var(--gold-ink)); stroke-dasharray: none; opacity: .7; }
+.air-body .plot .ref-icon.aim svg { stroke: var(--tone, var(--gold-ink)); }
 .air-body .chart + .chart { margin-top: 28px; }
 .air-body .plot .note { margin: 0; text-align: center; font-size: var(--fs-2); font-weight: 500; line-height: 1.55; color: var(--soft); }
 .energy-body .note { margin: 24px 0 8px; font-size: var(--fs-2); font-weight: 500; line-height: 1.55; color: var(--soft); }
@@ -793,18 +800,21 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 #sensorview .sv-here-clear { width: 44px; flex: none; padding: 0; display: grid; place-items: center; color: var(--soft); }
 #sensorview .sv-here-clear svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 #sensorview .sv-here-go:not(:disabled):active, #sensorview .sv-here-clear:active { background: var(--fill-hi); transition-duration: var(--t-press); }
-#sensorview .sv-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; margin: 10px 0 0; font-size: var(--fs-1); color: var(--soft); }
-#sensorview .sv-legend span { display: inline-flex; align-items: center; gap: 6px; }
-#sensorview .sv-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-#sensorview .k-person { background: var(--gold); }
-#sensorview .k-still { background: var(--amber); }
-#sensorview .k-foot { background: var(--flame); }
-#sensorview .k-fan { background: color-mix(in srgb, var(--gold) 30%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 60%, transparent); }
+/* Whose colour is whose: a dot filled while that sensor sees someone; a tap looks out of it. */
+#sensorview .sv-legend { display: flex; justify-content: center; gap: 4px; margin: 6px 0 0; }
+#sensorview .sv-legend button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--soft); font: inherit; font-size: var(--fs-2); font-weight: 500; white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-state) var(--ease), color var(--t-state) var(--ease); }
+#sensorview .sv-legend i { width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--tone, var(--soft)); transition: background var(--t-state) var(--ease); }
+#sensorview .sv-legend .lit i { background: var(--tone, var(--soft)); }
+#sensorview .sv-legend .off { opacity: .5; }
+#sensorview .sv-legend button[aria-pressed="true"] { color: var(--text); background: color-mix(in srgb, var(--tone, var(--soft)) 22%, transparent); }
+#sensorview .sv-legend button:active { background: rgba(var(--lift), .12); }
+/* The whole home's day is nobody's colour. */
+#sensorview { --tone: color-mix(in srgb, var(--text) 78%, transparent); }
 /* Someone seen lights the chip in the sensor's colour. */
 #panel:has(#sensorview) { --c: var(--gold); }
 @media (hover: hover) and (pointer: fine) {
     #sensorview .sv-here-go:not(:disabled):hover, #sensorview .sv-here-clear:hover { background: var(--fill-hi); }
-    :is(#sensorview, .seen-view) .sv-live:hover, :is(#sensorview, .seen-view) .sv-play:hover, :is(#sensorview, .seen-view) .sv-speed:hover, :is(#sensorview, .seen-view) .sv-day:not(:disabled):hover, #sensorview .sv-modes button:hover { color: var(--text); }
+    :is(#sensorview, .seen-view) .sv-live:hover, :is(#sensorview, .seen-view) .sv-play:hover, :is(#sensorview, .seen-view) .sv-speed:hover, :is(#sensorview, .seen-view) .sv-day:not(:disabled):hover, #sensorview .sv-modes button:hover, #sensorview .sv-legend button:hover { color: var(--text); }
 }
 
 /* ── Sensor card: a small map of the flat lit where people are, the air beside it, one switch for every room ── */
@@ -1261,11 +1271,16 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .stabs { position: relative; z-index: 1; flex: none; display: flex; gap: 4px; margin: 6px 20px 10px; padding: 4px; border-radius: var(--r-pill); background: var(--strip); }
 .stabs[hidden], .home-view[hidden] { display: none; }
 .stabs button { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 6px; white-space: nowrap; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--soft); font: inherit; font-size: var(--fs-2); font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-press) var(--ease), color var(--t-press) var(--ease); }
-.stabs button[aria-selected="true"] { background: var(--key); color: var(--text); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, .14); }
+/* A room's colour, on its tab and on everything under it. */
+[data-room=""] { --tone: initial; }
+[data-room="LIVING_ROOM"] { --tone: var(--living); }
+[data-room="BEDROOM"] { --tone: var(--bedroom); }
+[data-room="KITCHEN"] { --tone: var(--kitchen); }
+.stabs button[aria-selected="true"] { background: color-mix(in srgb, var(--tone, var(--key)) 22%, var(--key)); color: var(--text); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, .14); }
 .stabs button:active { background: rgba(var(--lift), .12); }
 .stabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.stabs i { width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--soft); transition: background var(--t-state) var(--ease), border-color var(--t-state) var(--ease); }
-.stabs .lit i { border-color: var(--gold); background: var(--gold); box-shadow: 0 0 6px var(--gold); }
+.stabs i { width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--tone, var(--soft)); transition: background var(--t-state) var(--ease), border-color var(--t-state) var(--ease); }
+.stabs .lit i { background: var(--tone, var(--gold)); box-shadow: 0 0 6px var(--tone, var(--gold)); }
 .stabs .off i { visibility: hidden; }
 @media (hover: hover) and (pointer: fine) { .stabs button:hover { color: var(--text); } }
 .from-right { animation: from-right var(--t-state) var(--ease); }
@@ -1274,7 +1289,9 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 @keyframes from-left { from { opacity: 0; transform: translateX(-24px); } }
 @media (prefers-reduced-motion: reduce) { .from-right, .from-left { animation-name: sv-in; } }
 
-#panel:has(> .sensor-body) .sub .tag.state.on { --c: var(--gold); }
+#panel:has(> .sensor-body) .sub .tag.state.on { --c: var(--tone, var(--gold)); }
+/* One line whatever is seen, so the tabs under it never move. */
+#panel:has(> .sensor-body) .head .sub { flex-wrap: nowrap; overflow: hidden; }
 
 /* One sensor: when it is shown and its room, what it sees from where it hangs, its last days, its CO₂. */
 .seen-view .nhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; }
@@ -1285,17 +1302,17 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .seen-view .fan { display: block; width: 100%; max-width: 330px; margin: 0 auto; transition: opacity 250ms ease; }
 .seen-view.off .fan { opacity: .4; }
 /* Its own prefix on every part: the page's drifting glow is .field, and once pulled the shaded area off its rings. */
-.fan .fan-field { fill: rgba(var(--lift), .07); }
+.fan .fan-field { fill: var(--tone, var(--soft)); opacity: .13; }
 .fan .fan-ring { fill: none; stroke: rgba(var(--lift), .13); stroke-width: 1; }
 .fan text { fill: var(--soft); font-size: 11px; font-variant-numeric: tabular-nums; }
-.fan .fan-eye { fill: var(--soft); }
+.fan .fan-eye { fill: var(--tone, var(--soft)); }
 .fan .fan-who, .fan .fan-echo { opacity: 0; }
 .fan .fan-who { transition: transform var(--glide, 500ms) linear, opacity 250ms ease; }
 .fan .fan-echo { transition: opacity 250ms ease; }
 .fan .fan-who.here, .fan .fan-echo.here { opacity: 1; }
-.fan .fan-who circle { fill: var(--gold); }
+.fan .fan-who circle { fill: var(--tone, var(--gold)); }
 .fan .fan-who .fan-halo { opacity: .22; }
-.fan .fan-echo path { fill: none; stroke: var(--amber); stroke-width: 3; stroke-linecap: round; }
+.fan .fan-echo path { fill: none; stroke: var(--tone, var(--amber)); stroke-width: 3; stroke-linecap: round; }
 .fan .fan-echo text { fill: var(--text); font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .fan .fan-who { transition: opacity 250ms ease; } }
 .seen-view .air-body { margin-top: 8px; }
@@ -1308,8 +1325,8 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .seen-view .rooms svg { width: 22px; height: 22px; fill: none; stroke: var(--soft); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke var(--t-state) var(--ease); }
 .seen-view .rooms button:active { transform: scale(.94); background: var(--fill-hi); transition-duration: var(--t-press); }
 .seen-view .rooms button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.seen-view .rooms .picked { background: color-mix(in srgb, var(--gold) 34%, transparent); }
-.seen-view .rooms .picked svg { stroke: var(--gold-ink); }
+.seen-view .rooms .picked { background: color-mix(in srgb, var(--tone, var(--gold)) 30%, transparent); }
+.seen-view .rooms .picked svg { stroke: var(--tone, var(--gold-ink)); }
 @media (hover: hover) and (pointer: fine) {
     .seen-view .rooms button:not(.picked):hover { background: var(--fill-hi); }
 }

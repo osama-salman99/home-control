@@ -120,7 +120,7 @@ class FeedbackTest {
     void aMarkKeepsWhereThePlannerShowedTheSensorsPeople(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("feedback.jsonl");
         Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString());
-        feedback.spot(new Feedback.Spot(3.5, 4.0, null, List.of(new Feedback.Seen(1, -0.5, 3.0, 3.6, 3.8)),
+        feedback.spot(new Feedback.Spot(3.5, 4.0, null, List.of(new Feedback.Seen(1, -0.5, 3.0, 3.6, 3.8, 2)),
                 new Feedback.Drawn(2.5, 0.5, 0.8, 80.0)));
         JsonNode line = json.readTree(Files.readAllLines(file, StandardCharsets.UTF_8).get(0));
         assertThat(line.path("spot").path("x").asDouble()).isEqualTo(3.5);
@@ -138,9 +138,9 @@ class FeedbackTest {
         assertThat(empty.has("drawnFrom")).isFalse();
 
         assertThatThrownBy(() -> feedback.spot(new Feedback.Spot(3.0, 4.0, null,
-                List.of(new Feedback.Seen(1, Double.NaN, 1.0, 1.0, 1.0)), null))).isInstanceOf(Feedback.Refused.class);
-        Feedback.Seen one = new Feedback.Seen(1, 0.0, 1.0, 1.0, 1.0);
-        assertThatThrownBy(() -> feedback.spot(new Feedback.Spot(3.0, 4.0, null, List.of(one, one, one, one), null)))
+                List.of(new Feedback.Seen(1, Double.NaN, 1.0, 1.0, 1.0, null)), null))).isInstanceOf(Feedback.Refused.class);
+        Feedback.Seen one = new Feedback.Seen(1, 0.0, 1.0, 1.0, 1.0, null);
+        assertThatThrownBy(() -> feedback.spot(new Feedback.Spot(3.0, 4.0, null, java.util.Collections.nCopies(16, one), null)))
                 .isInstanceOf(Feedback.Refused.class);
     }
 

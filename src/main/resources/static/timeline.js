@@ -36,7 +36,8 @@ export function timeline({ root, api, show, jumped, live }) {
   const style = getComputedStyle(document.documentElement);
   const colour = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
   const lift = colour('--lift', '255,255,255'), soft = colour('--soft', '#AE9B98'), ink = colour('--text', '#F7ECEA');
-  const fills = ['', 'rgba(' + lift + ', .16)', colour('--amber', '#FFB46B'), colour('--gold', '#FF6F5E')];
+  // In the colour of the room it is about; its strength is how sure it is that someone was there.
+  const strength = [0, 1, .6, 1];
 
   let outline = null;
   let dayBack = 0;
@@ -69,6 +70,7 @@ export function timeline({ root, api, show, jumped, live }) {
     const { start, end } = span();
     const now = Date.now();
     const head = 16, barH = h - head - 4;
+    const tone = getComputedStyle(root).getPropertyValue('--tone').trim() || ink;
     const step = outline ? outline.step : DAY;
     for (let x = 0; x < w; x++) {
       const t0 = start + x / w * DAY, t1 = start + (x + 1) / w * DAY;
@@ -77,9 +79,11 @@ export function timeline({ root, api, show, jumped, live }) {
       for (let t = t0; t < t1 && best < 3; t += step) { best = Math.max(best, RANK[letterAt(t)] || 0); }
       if (!best) { continue; }
       const hh = best === 1 ? barH * 0.3 : best === 2 ? barH * 0.65 : barH;
-      sctx.fillStyle = fills[best];
+      sctx.fillStyle = best === 1 ? 'rgba(' + lift + ', .16)' : tone;
+      sctx.globalAlpha = strength[best];
       sctx.fillRect(x, head + barH - hh, 1, hh);
     }
+    sctx.globalAlpha = 1;
     sctx.font = '500 11px Manrope, system-ui, sans-serif';
     sctx.textBaseline = 'top';
     const d = new Date(start);

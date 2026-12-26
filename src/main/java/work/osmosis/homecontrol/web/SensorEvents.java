@@ -21,16 +21,18 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import work.osmosis.homecontrol.sensor.Footprints;
+import work.osmosis.homecontrol.sensor.MoreSensors;
 import work.osmosis.homecontrol.sensor.Reading;
 import work.osmosis.homecontrol.sensor.Sensors;
 
 /**
- * The radar sensor at full rate, for the 3D view: a stream the page opens only while the view is showing. The
- * sensor says something about thirty times a second, so the latest reading goes out at most five times a second.
+ * The radar sensors at full rate, for the 3D view: a stream the page opens only while the view is showing. A
+ * sensor says something about thirty times a second, so the latest goes out at most five times a second. The page's
+ * own view hears what every sensor sees ({@code /api/sensors/live}).
  *
  * <p>A 3D planner of the home (the site in {@code home.sensor.shared-with}) may show the same readings inside its
- * rooms, so it may read these two
- * from its own address. Only with the login cookie: someone who isn't signed in still meets the login wall, and an
+ * rooms, so it may read the living room sensor's two ({@code /api/sensor} and {@code /api/sensor/live}) from its own
+ * address. Only with the login cookie: someone who isn't signed in still meets the login wall, and an
  * open stream is asked about again every few seconds and ends once its sign-in is signed out.
  */
 @RestController
@@ -42,9 +44,13 @@ public class SensorEvents {
     private static final long EVERY_MS = 200;
     private static final long HEARTBEAT_SECONDS = 20;
 
+    /** Who opened a stream, to be asked about again while it stays open, and whether it hears every sensor. */
+    private record Stream(Access.Holder holder, boolean all) {
+    }
+
     private final Sensors sensors;
-    /** Each open stream, and who opened it, to be asked about again while it stays open. */
-    private final Map<SseEmitter, Access.Holder> streams = new ConcurrentHashMap<>();
+    private final MoreSensors every;
+    private final Map<SseEmitter, Stream> streams = new ConcurrentHashMap<>();
     private final Access access;
     /** Its own thread, so asking the login service about someone never holds up what the stream sends. */
     private final ScheduledExecutorService rechecker = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -52,17 +58,19 @@ public class SensorEvents {
         t.setDaemon(true);
         return t;
     });
-    private final AtomicBoolean changed = new AtomicBoolean();
+    private final AtomicBoolean changed = new AtomicBoolean(), anyChanged = new AtomicBoolean();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "sensor-events");
         t.setDaemon(true);
         return t;
     });
 
-    public SensorEvents(Sensors sensors, Access access, @Value("${home.events.recheck-seconds:5}") long recheckSeconds) {
+    public SensorEvents(Sensors sensors, MoreSensors every, Access access, @Value("${home.events.recheck-seconds:5}") long recheckSeconds) {
         this.sensors = sensors;
+        this.every = every;
         this.access = access;
         sensors.watch(() -> changed.set(true));
+        every.watch(() -> anyChanged.set(true));
         timer.scheduleAtFixedRate(this::broadcast, EVERY_MS, EVERY_MS, TimeUnit.MILLISECONDS);
         timer.scheduleAtFixedRate(this::heartbeat, HEARTBEAT_SECONDS, HEARTBEAT_SECONDS, TimeUnit.SECONDS);
         rechecker.scheduleWithFixedDelay(this::recheck, recheckSeconds, recheckSeconds, TimeUnit.SECONDS);
@@ -85,17 +93,27 @@ public class SensorEvents {
     @CrossOrigin(origins = "${home.sensor.shared-with}", allowCredentials = "true")
     @GetMapping(path = "/api/sensor/live", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter live() {
+        return open(false);
+    }
+
+    /** What every sensor sees, each in its own frame, by number. */
+    @GetMapping(path = "/api/sensors/live", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter liveAll() {
+        return open(true);
+    }
+
+    private SseEmitter open(boolean all) {
         if (streams.size() >= MAX_STREAMS) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Too many open views");
         }
         SseEmitter emitter = new SseEmitter(0L);
-        streams.put(emitter, access.holder());
+        streams.put(emitter, new Stream(access.holder(), all));
         emitter.onCompletion(() -> streams.remove(emitter));
         emitter.onTimeout(() -> streams.remove(emitter));
         emitter.onError(e -> streams.remove(emitter));
-        Reading r = sensors.reading();
-        if (r != null) {
-            send(emitter, SseEmitter.event().name("reading").data(r, MediaType.APPLICATION_JSON));
+        Object now = all ? every.live() : sensors.reading();
+        if (now != null) {
+            send(emitter, event(all, now));
         }
         return emitter;
     }
@@ -114,16 +132,26 @@ public class SensorEvents {
     }
 
     private void broadcast() {
-        if (streams.isEmpty() || !changed.getAndSet(false)) {
+        if (streams.isEmpty()) {
             return;
         }
-        Reading r = sensors.reading();
-        if (r == null) {
+        broadcast(false, changed.getAndSet(false) ? sensors.reading() : null);
+        broadcast(true, anyChanged.getAndSet(false) ? every.live() : null);
+    }
+
+    private void broadcast(boolean all, Object now) {
+        if (now == null) {
             return;
         }
-        for (SseEmitter e : streams.keySet()) {
-            send(e, SseEmitter.event().name("reading").data(r, MediaType.APPLICATION_JSON));
-        }
+        streams.forEach((e, s) -> {
+            if (s.all() == all) {
+                send(e, event(all, now));
+            }
+        });
+    }
+
+    private static SseEmitter.SseEventBuilder event(boolean all, Object now) {
+        return SseEmitter.event().name(all ? "seen" : "reading").data(now, MediaType.APPLICATION_JSON);
     }
 
     /**
@@ -131,10 +159,10 @@ public class SensorEvents {
      * as no; the page simply reconnects and is asked afresh.
      */
     void recheck() {
-        streams.forEach((emitter, holder) -> {
+        streams.forEach((emitter, stream) -> {
             boolean still;
             try {
-                still = holder.stillHas(Access.VIEW);
+                still = stream.holder().stillHas(Access.VIEW);
             } catch (RuntimeException e) {
                 still = false;
             }

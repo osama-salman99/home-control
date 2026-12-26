@@ -48,6 +48,24 @@ public class SensorList {
         return recorded(number, sensors.series(number, SensorHistory.what(what), SensorHistory.span(range)));
     }
 
+    /** When any sensor saw anyone, one letter a minute for the days kept, as {@code /api/sensor/history}. */
+    @GetMapping("/api/sensors/history")
+    public History.Outline home() {
+        return sensors.homeOutline();
+    }
+
+    /** What every sensor saw at {@code at} (milliseconds since 1970), then five times a second for up to 30 seconds. */
+    @GetMapping("/api/sensors/history/frames")
+    public List<MoreSensors.HomeMoment> homeFrames(@RequestParam long at, @RequestParam(defaultValue = "0") int seconds) {
+        return sensors.homeMoments(at, seconds);
+    }
+
+    /** The squares of floor each sensor has seen people on since the app started, and for how long. */
+    @GetMapping("/api/sensors/footprints")
+    public List<MoreSensors.Walked> footprints() {
+        return sensors.walked();
+    }
+
     /** One letter a minute for the days kept, as {@code /api/sensor/history} gives for the first sensor. */
     @GetMapping("/api/sensors/{number}/history")
     public History.Outline history(@PathVariable int number) {

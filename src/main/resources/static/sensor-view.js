@@ -1,11 +1,11 @@
-// What the radar sensor sees, drawn in the home it stands in. Loaded only when the view is opened.
+// What the radar sensors see, drawn in the home they hang in, each in its room's colour. Loaded only when the view is opened.
 //
-// The sensor stands high up, looking across the room. Its tracker (LD2450) places
-// up to three people on the floor while they move a little; its range radar (LD2412) has no sense of direction and
-// only says how far away something still is. So the home is drawn to scale, the fan of floor the tracker can see
-// is cut off by the walls and let through the door gaps, each person is drawn where the tracker puts them, a still
-// echo is an arc at its distance, and the floor that has been walked on fills in over time. A strip along the
-// bottom holds the last 24 hours of the recording: drag along it to look back, press play to watch it unfold.
+// A sensor hangs high up, looking across a room. Its tracker (LD2450) places up to three people on the floor while they
+// move a little; its range radar (LD2412) has no sense of direction and only says how far away something still is. So
+// the home is drawn to scale, the fan of floor each tracker can see is cut off by the walls and let through the door
+// gaps, each person is drawn where each tracker puts them (two sensors seeing one person draw two figures, a step
+// apart), a still echo is an arc at its distance, and the floor that has been walked on fills in over time. A strip
+// along the bottom holds the last 24 hours of the recording: drag along it to look back, press play to watch it unfold.
 import * as THREE from '/vendor/three-0.170.0.module.min.js';
 // The floor plan, at the same version as this file (the page loads both as ?v=<release>), so a new release never
 // mixes with an old cached copy and the page and this view share the one module.
@@ -16,39 +16,46 @@ const { timeline, CLOCK, REPLAY, STRIP } = await import('/timeline.js' + new URL
 const TRACKER_HALF = Math.PI / 3;      // the tracker sees 60 degrees either side
 const RANGE_HALF = Math.PI * 75 / 180; // the range radar 75
 const REACH = 6;                       // metres the tracker reaches
-// Where the sensor is, in metres from the plan's top-left corner: +x to the right, +z down, y up, and the way it faces.
-// Home Control keeps it and places the sensor again by itself when it is moved (/api/sensor/placement); until
-// that answers, this is the server's neutral first spot (Placement.FIRST): the top-left corner, two metres up,
-// facing diagonally across the floor.
+const SAME_M = 1.2;                    // two sensors seeing someone this near each other see the same person
+// Where a sensor is, in metres from the plan's top-left corner: +x to the right, +z down, y up, and the way it faces.
+// Home Control keeps the living room's and places it again by itself when it is moved (/api/sensor/placement); the
+// others hang where the home file says. Until that answers, the living room's is at the server's neutral first spot
+// (Placement.FIRST): the top-left corner, two metres up, facing diagonally across the floor.
 // The radars measure straight-line distance from up there; a body's middle is about a metre off the floor (drop).
 function placed(p) {
   const facing = p.facing * Math.PI / 180;
   const ahead = { x: Math.cos(facing), z: Math.sin(facing) };
   return { x: p.x, z: p.z, height: p.height, facing, ahead, right: { x: -ahead.z, z: ahead.x }, drop: Math.max(0, p.height - 1) };
 }
-let SENSOR = placed({ x: 0.3, z: 0.3, height: 2, facing: 45 });
-let AHEAD = SENSOR.ahead;
-// Where it stood at the moment shown: a moment from before it was moved is drawn from where it was then.
-let shown = SENSOR;
 let placement = null;
+// Every sensor with a known place: its number, its room's name and colour, where it hangs (place) and where it hung at
+// the moment shown (shown): a moment from before the living room's was moved is drawn from where it was then.
+let eyes = [];
+const TONES = { LIVING_ROOM: ['--living', '#FF6F5E'], BEDROOM: ['--bedroom', '#A48BFF'], KITCHEN: ['--kitchen', '#3FD0B4'] };
 
-// Where the sensor stood at a moment: after the last move before it, or before the first one it knows.
-function placedAt(t) {
+// Where the living room's sensor stood at a moment: after the last move before it, or before the first one it knows.
+function placedAt(t, now) {
   const moves = placement ? placement.recalibrations : [];
   const after = moves.find((m) => m.movedAt <= t);
   if (after) { return placed(after.to); }
-  return moves.length ? placed(moves[moves.length - 1].from) : SENSOR;
+  return moves.length ? placed(moves[moves.length - 1].from) : now;
 }
 
-function usePlacement(p) {
+function usePlaces(p, list) {
   placement = p;
-  SENSOR = placed(p.placement);
-  AHEAD = SENSOR.ahead;
-  shown = SENSOR;
+  const others = p && p.others || {};
+  const order = AREAS.map((a) => a.id);
+  const rank = (s) => (order.indexOf(s.room) + order.length + 1) % (order.length + 1);
+  eyes = (list && list.length ? list : [{ number: 1, followed: true, room: 'LIVING_ROOM' }]).map((s) => {
+    const at = s.followed ? (p ? p.placement : { x: 0.3, z: 0.3, height: 2, facing: 45 }) : others[s.number];
+    const area = AREAS.find((a) => a.id === s.room);
+    const place = at && placed(at);
+    return place && { n: s.number, followed: s.followed, room: s.room, name: area ? area.name : 'Sensor ' + s.number, place, shown: place };
+  }).filter(Boolean).sort((a, b) => rank(a) - rank(b) || a.n - b.n);
 }
 
-const loadPlacement = () => fetch('/api/sensor/placement', { credentials: 'same-origin' })
-  .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const ask = (url) => fetch(url, { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const loadPlaces = () => Promise.all([ask('/api/sensor/placement'), ask('/api/sensors')]);
 // Someone near an outer wall is pulled onto it by the tracker (their echo and the wall's reflection
 // of it merge), however far from it they stand. A body cannot be in a wall, so nobody is drawn closer than this.
 const WALL_GAP = 0.6;
@@ -72,10 +79,10 @@ let view = null;
 export function open(host, sayEl) {
   if (view) { return; }
   const mine = view = {};
-  loadPlacement().then((p) => {
+  loadPlaces().then(([p, list]) => {
     // Put away before it was drawn, or put away and opened again since: only the latest opening draws.
     if (view !== mine || !host.isConnected) { if (view === mine) { view = null; } return; }
-    if (p) { usePlacement(p); }
+    usePlaces(p, list);
     view = build(host, sayEl);
   });
 }
@@ -91,10 +98,10 @@ function css(name, fallback) {
 }
 
 // Distance along the floor for a straight-line distance from the sensor.
-function across(r, p = shown) { return Math.sqrt(Math.max(0, r * r - p.drop * p.drop)); }
+function across(r, p) { return Math.sqrt(Math.max(0, r * r - p.drop * p.drop)); }
 
 // A tracker position (x to its right, y ahead) put on the home's floor, kept off the outer walls.
-function toFloor(x, y, p = shown) {
+function toFloor(x, y, p) {
   const r = Math.hypot(x, y);
   const k = r > 0 ? across(r, p) / r : 0;
   return {
@@ -104,21 +111,21 @@ function toFloor(x, y, p = shown) {
 }
 
 // A point on the floor at an angle from where the sensor faces and a distance along the floor.
-function alongFloor(angle, dist) {
-  const a = SENSOR.facing + angle;
-  return { x: SENSOR.x + Math.cos(a) * dist, z: SENSOR.z + Math.sin(a) * dist };
+function alongFloor(p, angle, dist) {
+  const a = p.facing + angle;
+  return { x: p.x + Math.cos(a) * dist, z: p.z + Math.sin(a) * dist };
 }
 
 // How far the sensor's view reaches along the floor at an angle from where it faces: to the nearest wall.
-function reach(angle) {
-  const a = SENSOR.facing + angle;
+function reach(p, angle) {
+  const a = p.facing + angle;
   const dx = Math.cos(a), dz = Math.sin(a);
   let best = Infinity;
   for (const s of CLIP) {
     const ex = s[2] - s[0], ez = s[3] - s[1];
     const den = dx * ez - dz * ex;
     if (Math.abs(den) < 1e-9) { continue; }
-    const wx = s[0] - SENSOR.x, wz = s[1] - SENSOR.z;
+    const wx = s[0] - p.x, wz = s[1] - p.z;
     const t = (wx * ez - wz * ex) / den;
     const u = (wx * dz - wz * dx) / den;
     if (t > 0 && u >= 0 && u <= 1 && t < best) { best = t; }
@@ -150,14 +157,14 @@ function label(text, colour, size) {
 }
 
 // A flat ribbon along an arc around the sensor, only where the floor is in view: for the still echo.
-function ribbon(r, half, width, n) {
+function ribbon(p, r, half, width, n) {
   const pos = [];
   let prev = null;
   for (let i = 0; i <= n; i++) {
     const a = -half + 2 * half * i / n;
-    const ok = r <= reach(a);
+    const ok = r <= reach(p, a);
     if (ok) {
-      const inner = alongFloor(a, r - width / 2), outer = alongFloor(a, r + width / 2);
+      const inner = alongFloor(p, a, r - width / 2), outer = alongFloor(p, a, r + width / 2);
       if (prev) {
         pos.push(prev.inner.x, 0, prev.inner.z, prev.outer.x, 0, prev.outer.z, inner.x, 0, inner.z,
           prev.outer.x, 0, prev.outer.z, outer.x, 0, outer.z, inner.x, 0, inner.z);
@@ -179,12 +186,12 @@ function build(host, sayEl) {
   // top left, where to look from at the top right, play and speed at the bottom while looking back. Below it the day.
   root.innerHTML =
     '<div class="sv-stage">' +
-      '<canvas class="sv-canvas" aria-label="The flat, with what the sensor sees"></canvas>' +
+      '<canvas class="sv-canvas" aria-label="The flat, with what the sensors see"></canvas>' +
       CLOCK +
       '<div class="sv-modes" role="group" aria-label="Look from">' +
         '<button type="button" data-mode="above" aria-label="From above" title="The whole flat from above">' +
           '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3" width="15" height="18" rx="2"/><path d="M4.5 12.5h8.5M13 3v13"/></svg></button>' +
-        '<button type="button" data-mode="eye" aria-label="Sensor\u2019s eye" title="As the sensor sees it, 120\u00b0 across">' +
+        '<button type="button" data-mode="eye" aria-label="A sensor\u2019s eye" title="As a sensor sees it, 120\u00b0 across">' +
           '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.8"/></svg></button>' +
       '</div>' +
       REPLAY +
@@ -198,11 +205,9 @@ function build(host, sayEl) {
         '<svg class="i-done" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' +
         '<span>Tap the floor where you are</span></button>' +
     '</div>' +
-    '<div class="sv-legend">' +
-      '<span title="Where the tracker puts someone"><i class="k-person"></i>Person</span>' +
-      '<span title="How far away someone sitting or lying still is"><i class="k-still"></i>Still</span>' +
-      '<span title="Floor walked on over the last day, brighter for longer"><i class="k-foot"></i>Walked</span>' +
-      '<span title="The floor the sensor can see"><i class="k-fan"></i>In view</span>' +
+    // Which colour is whose; a tap looks out of that sensor.
+    '<div class="sv-legend" role="group" aria-label="Look out of a sensor">' + eyes.map((e) =>
+      '<button type="button" data-eye="' + e.n + '" data-room="' + (e.room || '') + '" aria-pressed="false" title="As this sensor sees it"><i></i>' + e.name + '</button>').join('') +
     '</div>';
   // Laid over the drawing that held its place, which then fades out under it: no empty frame between the two.
   const held = [...host.children];
@@ -222,9 +227,7 @@ function build(host, sayEl) {
     soft: css('--soft', '#AE9B98'),
     text: css('--text', '#F7ECEA'),
     lift: css('--lift', '255,255,255'),
-    person: new THREE.Color(css('--gold', '#FF6F5E')),
-    still: new THREE.Color(css('--amber', '#FFB46B')),
-    foot: new THREE.Color(css('--flame', '#9A7BFF'))
+    lens: dark ? 0xe8e0ec : 0x3a2c40
   };
   scene.background = colours.night;
   const world = new THREE.Group();
@@ -258,187 +261,235 @@ function build(host, sayEl) {
     world.add(l);
   });
 
-  // The floor the tracker can see: its fan, cut off by the walls and let through the doors, and faint metre arcs.
-  const FAN_N = 120;
-  const far = across(REACH, SENSOR);
-  const fanShape = new THREE.Shape();
-  fanShape.moveTo(SENSOR.x, SENSOR.z);
-  const fanEdge = [];
-  for (let i = 0; i <= FAN_N; i++) {
-    const a = -TRACKER_HALF + 2 * TRACKER_HALF * i / FAN_N;
-    const p = alongFloor(a, Math.min(far, reach(a)));
-    fanShape.lineTo(p.x, p.z);
-    fanEdge.push(new THREE.Vector3(p.x, 0.006, p.z));
-  }
-  const fan = new THREE.Mesh(new THREE.ShapeGeometry(fanShape).rotateX(Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: colours.person, transparent: true, opacity: dark ? 0.1 : 0.11, depthWrite: false, side: THREE.DoubleSide }));
-  fan.position.y = 0.004;
-  world.add(fan);
-  const fanMat = new THREE.LineBasicMaterial({ color: colours.person, transparent: true, opacity: 0.4 });
-  world.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(fanEdge), fanMat));
-  const arcs = [];
-  for (let r = 1; r < far; r++) {
-    let prev = null;
+  // One sensor: the floor its tracker can see (its fan, cut off by the walls and let through the doors), itself up high
+  // with its flat front facing into the room, how far away it feels someone resting, and the floor walked on.
+  const FAN_N = 120, FOOT_MAX = 2500;
+  const makeEye = (e) => {
+    const P = e.place;
+    const tone = TONES[e.room];
+    const colour = new THREE.Color(tone ? css(tone[0], tone[1]) : colours.soft);
+    const far = across(REACH, P);
+    const fanShape = new THREE.Shape();
+    fanShape.moveTo(P.x, P.z);
+    const fanEdge = [];
     for (let i = 0; i <= FAN_N; i++) {
       const a = -TRACKER_HALF + 2 * TRACKER_HALF * i / FAN_N;
-      if (r <= reach(a)) {
-        const p = alongFloor(a, r);
-        if (prev) { arcs.push(prev.x, 0.006, prev.z, p.x, 0.006, p.z); }
-        prev = p;
-      } else {
-        prev = null;
+      const p = alongFloor(P, a, Math.min(far, reach(P, a)));
+      fanShape.lineTo(p.x, p.z);
+      fanEdge.push(new THREE.Vector3(p.x, 0.006, p.z));
+    }
+    const fan = new THREE.Mesh(new THREE.ShapeGeometry(fanShape).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+    fan.position.y = 0.004;
+    const edge = new THREE.Line(new THREE.BufferGeometry().setFromPoints(fanEdge),
+      new THREE.LineBasicMaterial({ color: colour, transparent: true, opacity: 0 }));
+    world.add(fan, edge);
+    // Faint metre arcs, only while looking out of this sensor: from above, three sets of them would hide the floor.
+    const arcs = [];
+    for (let r = 1; r < far; r++) {
+      let prev = null;
+      for (let i = 0; i <= FAN_N; i++) {
+        const a = -TRACKER_HALF + 2 * TRACKER_HALF * i / FAN_N;
+        if (r <= reach(P, a)) {
+          const p = alongFloor(P, a, r);
+          if (prev) { arcs.push(prev.x, 0.006, prev.z, p.x, 0.006, p.z); }
+          prev = p;
+        } else {
+          prev = null;
+        }
       }
     }
-  }
-  const arcGeo = new THREE.BufferGeometry();
-  arcGeo.setAttribute('position', new THREE.Float32BufferAttribute(arcs, 3));
-  world.add(new THREE.LineSegments(arcGeo, new THREE.LineBasicMaterial({ color: new THREE.Color(colours.soft), transparent: true, opacity: 0.22 })));
+    const arcGeo = new THREE.BufferGeometry();
+    arcGeo.setAttribute('position', new THREE.Float32BufferAttribute(arcs, 3));
+    const metreArcs = new THREE.LineSegments(arcGeo, new THREE.LineBasicMaterial({ color: new THREE.Color(colours.soft), transparent: true, opacity: 0.22 }));
+    metreArcs.visible = false;
+    world.add(metreArcs);
 
-  // The sensor itself, up high, its flat front facing into the room.
-  const sensor = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.11, 0.035),
-    new THREE.MeshBasicMaterial({ color: dark ? 0xe8e0ec : 0x3a2c40 }));
-  sensor.position.set(SENSOR.x, SENSOR.height, SENSOR.z);
-  sensor.rotation.y = Math.PI / 2 - SENSOR.facing;
-  world.add(sensor);
-  world.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(
-    [new THREE.Vector3(SENSOR.x, 0, SENSOR.z), new THREE.Vector3(SENSOR.x, SENSOR.height - 0.055, SENSOR.z)]), edgeMat));
-  const sensorDot = new THREE.Mesh(new THREE.CircleGeometry(0.09, 24).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: dark ? 0xe8e0ec : 0x3a2c40, depthWrite: false }));
-  sensorDot.position.set(SENSOR.x, 0.01, SENSOR.z);
-  world.add(sensorDot);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.11, 0.035), new THREE.MeshBasicMaterial({ color: colours.lens }));
+    body.position.set(P.x, P.height, P.z);
+    body.rotation.y = Math.PI / 2 - P.facing;
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.11, 28).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: colour, transparent: true, depthWrite: false }));
+    dot.position.set(P.x, 0.01, P.z);
+    world.add(body, dot, new THREE.Line(new THREE.BufferGeometry().setFromPoints(
+      [new THREE.Vector3(P.x, 0, P.z), new THREE.Vector3(P.x, P.height - 0.055, P.z)]), edgeMat));
 
-  // Someone resting: the range radar's still distance, an arc on the floor where the sensor can see.
-  const restMat = new THREE.MeshBasicMaterial({ color: colours.still, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
-  let restArc = null;
-  let restR = -1;
-  let restLabel = null;
-  const placeRest = (r) => {
-    if (Math.abs(r - restR) < 0.01) { return; }
-    restR = r;
-    if (restArc) { world.remove(restArc); restArc.geometry.dispose(); }
-    restArc = new THREE.Mesh(ribbon(r, RANGE_HALF, 0.06, 150), restMat);
-    restArc.position.y = 0.012;
-    world.add(restArc);
-    const text = 'still at ' + metres(r);
-    if (!restLabel || restLabel.userData.text !== text) {
-      if (restLabel) { world.remove(restLabel); restLabel.material.map.dispose(); }
-      restLabel = label(text, '#' + colours.still.getHexString(), 0.17);
-      restLabel.userData.text = text;
-      world.add(restLabel);
-    }
-    // Beside the arc, on whichever ray near the middle is still in view.
-    let a = 0;
-    for (let i = 0; i < 60 && r > reach(a); i++) { a = (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 0.05; }
-    const p = alongFloor(a, r + 0.22);
-    restLabel.position.set(p.x, 0.12, p.z);
+    // Someone resting: the range radar's still distance, an arc on the floor where the sensor can see.
+    const restMat = new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    let restArc = null, restR = -1, restLabel = null;
+    const placeRest = (r) => {
+      if (Math.abs(r - restR) < 0.01) { return; }
+      restR = r;
+      if (restArc) { world.remove(restArc); restArc.geometry.dispose(); }
+      restArc = new THREE.Mesh(ribbon(P, r, RANGE_HALF, 0.06, 150), restMat);
+      restArc.position.y = 0.012;
+      world.add(restArc);
+      const text = 'still at ' + metres(r);
+      if (!restLabel || restLabel.userData.text !== text) {
+        if (restLabel) { world.remove(restLabel); restLabel.material.map.dispose(); restLabel.material.dispose(); }
+        restLabel = label(text, '#' + colour.getHexString(), 0.17);
+        restLabel.userData.text = text;
+        world.add(restLabel);
+      }
+      // Beside the arc, on whichever ray near the middle is still in view.
+      let a = 0;
+      for (let i = 0; i < 60 && r > reach(P, a); i++) { a = (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 0.05; }
+      const p = alongFloor(P, a, r + 0.22);
+      restLabel.position.set(p.x, 0.12, p.z);
+    };
+
+    // Where people have walked: squares of floor, brighter the longer someone was there.
+    const foot = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.19, 0.19).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: dark ? 0.42 : 0.4, depthWrite: false }), FOOT_MAX);
+    foot.count = 0;
+    foot.position.y = 0.009;
+    world.add(foot);
+    const showWalked = (cells) => {
+      const top = Math.log(1 + Math.max(1, ...cells.map((c) => c.seconds)));
+      const m = new THREE.Matrix4(), c = new THREE.Color();
+      let n = 0;
+      for (const cell of cells) {
+        if (n >= FOOT_MAX || Math.hypot(cell.x, cell.y) > 8) { continue; }
+        const at = toFloor(cell.x, cell.y, P);
+        m.makeTranslation(at.x, 0, at.z);
+        foot.setMatrixAt(n, m);
+        foot.setColorAt(n, c.copy(colours.night).lerp(colour, 0.1 + 0.7 * Math.log(1 + cell.seconds) / top));
+        n++;
+      }
+      foot.count = n;
+      foot.instanceMatrix.needsUpdate = true;
+      if (foot.instanceColor) { foot.instanceColor.needsUpdate = true; }
+    };
+    let on = 0;
+    return Object.assign(e, { colour, body, metreArcs, showWalked, seen: null, people: new Map(),
+      // Eased each frame: the fan fades while its sensor is off, the resting arc comes and goes.
+      ease(k) {
+        const s = e.seen;
+        on += ((s ? 1 : 0.25) - on) * k;
+        fan.material.opacity = (dark ? 0.11 : 0.13) * on;
+        edge.material.opacity = 0.45 * on;
+        dot.material.opacity = 0.3 + 0.7 * on;
+        const rest = s && s.still != null && !s.people.length ? Math.max(0.1, across(s.still, e.shown)) : null;
+        restMat.opacity += ((rest != null ? 0.85 : 0) - restMat.opacity) * k;
+        if (rest != null) { placeRest(rest); }
+        if (restLabel) { restLabel.material.opacity = restMat.opacity; }
+      } });
   };
-
-  // Where people have walked: squares of floor, brighter the longer someone was there.
-  const FOOT_MAX = 6000;
-  const foot = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.19, 0.19).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: dark ? 0.55 : 0.5, depthWrite: false }), FOOT_MAX);
-  foot.count = 0;
-  foot.position.y = 0.009;
-  world.add(foot);
+  eyes.forEach(makeEye);
   const loadFootprints = () => {
-    fetch('/api/sensor/footprints', { credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : null)).catch(() => null)
-      .then((cells) => {
-        if (!cells || !view) { return; }
-        const top = Math.log(1 + Math.max(1, ...cells.map((c) => c.seconds)));
-        const m = new THREE.Matrix4(), c = new THREE.Color();
-        let n = 0;
-        for (const cell of cells) {
-          if (n >= FOOT_MAX || Math.hypot(cell.x, cell.y) > 8) { continue; }
-          const at = toFloor(cell.x, cell.y, SENSOR);
-          m.makeTranslation(at.x, 0, at.z);
-          foot.setMatrixAt(n, m);
-          const k = 0.15 + 0.85 * Math.log(1 + cell.seconds) / top;
-          foot.setColorAt(n, c.copy(colours.night).lerp(colours.foot, k));
-          n++;
-        }
-        foot.count = n;
-        foot.instanceMatrix.needsUpdate = true;
-        if (foot.instanceColor) { foot.instanceColor.needsUpdate = true; }
-      });
+    ask('/api/sensors/footprints').then((all) => {
+      if (!all || !view) { return; }
+      all.forEach((w) => { const e = eyes.find((x) => x.n === w.number); if (e) { e.showWalked(w.cells); } });
+    });
   };
 
   // People: a figure where the tracker puts each one, a ring for how sure it is, a fading trail behind.
-  const people = new Map();
   // Only the figures and the walls are lit, so they read as solid; everything else is light itself.
   scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 2.4));
   const sun = new THREE.DirectionalLight(0xffffff, 1.6);
   sun.position.set(2, 5, 3);
   scene.add(sun);
-  const personMat = new THREE.MeshLambertMaterial({ color: colours.person, transparent: true });
-  const makePerson = () => {
+  const makePerson = (colour) => {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 1.05, 6, 16), personMat.clone());
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 1.05, 6, 16), new THREE.MeshLambertMaterial({ color: colour, transparent: true }));
     body.position.y = 0.17 + 0.525;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 20, 14), body.material);
     head.position.y = 1.5;
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: colours.person, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide }));
     ring.position.y = 0.014;
     g.add(body, head, ring);
     const tg = new THREE.BufferGeometry();
     tg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL_POINTS * 3), 3));
     tg.setDrawRange(0, 0);
     const trail = new THREE.Line(tg,
-      new THREE.LineBasicMaterial({ color: colours.person, transparent: true, opacity: 0.7 }));
+      new THREE.LineBasicMaterial({ color: colour, transparent: true, opacity: 0.7 }));
     const tag = label('', colours.soft, 0.15);
     world.add(g, trail, tag);
     return { g, body, ring, trail, tag, tagText: '', pos: null, goal: null, seen: 0, fade: 0, history: [], snap: false };
   };
   // On a jump in time the trails would join two moments that never followed each other.
-  const clearTrails = () => people.forEach((p) => { p.history.length = 0; p.snap = true; });
+  const clearTrails = () => eyes.forEach((e) => e.people.forEach((p) => { p.history.length = 0; p.snap = true; }));
 
-  // What is shown: the latest live reading, or a moment from the recording.
-  let reading = null;
+  // What is shown: what every sensor sees now, or saw at a moment of the recording.
+  let known = false;
   let heardAt = 0;
   let lastLive = null;
   // What is seen, as chips in the sheet's head: lit while someone is there.
-  const chip = (text, on) => '<span class="tag state' + (on ? ' on' : '') + '">' + text + '</span>';
+  const chip = (text, on, room) => '<span class="tag state' + (on ? ' on' : '') + '"' + (room ? ' data-room="' + room + '"' : '') + '>' + text + '</span>';
   const tell = (chips) => { sayEl.innerHTML = chips.join(''); };
   const named = (x, z) => areaAt(x, z) || 'Beyond the wall';
-  const take = (r) => {
-    reading = r;
+  const take = (all) => {
+    known = true;
     const now = performance.now();
-    const seen = new Set();
-    for (const t of r.tracker.targets) {
-      seen.add(t.n);
-      let p = people.get(t.n);
-      if (!p) { p = makePerson(); people.set(t.n, p); }
-      const at = toFloor(t.x, t.y);
-      p.goal = new THREE.Vector3(at.x, 0, at.z);
-      if (!p.pos || p.snap) { p.pos = p.goal.clone(); p.snap = false; }
-      p.seen = now;
-      p.res = t.resolution || 0.4;
-      p.speed = t.speed;
-      p.history.push({ at: now, x: at.x, z: at.z });
+    for (const e of eyes) {
+      const mine = all.find((s) => s.number === e.n);
+      e.seen = mine ? mine.seen : null;
+      const here = new Set();
+      for (const t of e.seen ? e.seen.people : []) {
+        here.add(t.n);
+        let p = e.people.get(t.n);
+        if (!p) { p = makePerson(e.colour); e.people.set(t.n, p); }
+        const at = toFloor(t.x, t.y, e.shown);
+        p.goal = new THREE.Vector3(at.x, 0, at.z);
+        if (!p.pos || p.snap) { p.pos = p.goal.clone(); p.snap = false; }
+        p.seen = now;
+        p.res = t.resolution || 0.4;
+        p.history.push({ at: now, x: at.x, z: at.z });
+      }
+      e.people.forEach((p, n) => { if (!here.has(n)) { p.goal = null; } });
+      const key = root.querySelector('[data-eye="' + e.n + '"]');
+      key.classList.toggle('off', !e.seen);
+      key.classList.toggle('lit', !!e.seen && (e.seen.people.length > 0 || e.seen.still != null || e.seen.moving != null));
     }
-    people.forEach((p, n) => { if (!seen.has(n)) { p.goal = null; } });
     say();
   };
   const nothing = () => {
-    reading = null;
-    people.forEach((p) => { p.goal = null; });
+    known = false;
+    eyes.forEach((e) => { e.seen = null; e.people.forEach((p) => { p.goal = null; }); });
     tell([chip('Nothing recorded then')]);
   };
-  const say = () => {
-    const r = reading;
-    if (!r) { return; }
-    if (!r.online) { tell([chip('Sensor off')]); return; }
-    const chips = r.tracker.targets.map((t) => {
-      const at = toFloor(t.x, t.y);
-      return chip(named(at.x, at.z) + (Math.abs(t.speed) > 0.05 ? ', moving' : ''), true);
-    });
-    const g = r.range;
-    if (!chips.length) {
-      if (g.presence && g.still && g.stillDistance != null) { chips.push(chip('Still, ' + metres(across(g.stillDistance)) + ' away', true)); }
-      else if (g.presence) { chips.push(chip('Something still', true)); }
-      else { chips.push(chip('Nobody seen')); }
+  // Everyone seen, each once however many sensors see them: the nearest dots of two sensors are one person.
+  const persons = () => {
+    const out = [];
+    for (const e of eyes) {
+      const taken = new Set();
+      for (const t of e.seen ? e.seen.people : []) {
+        const at = toFloor(t.x, t.y, e.shown);
+        let same = null, near = SAME_M;
+        out.forEach((p) => {
+          const d = Math.hypot(p.x - at.x, p.z - at.z);
+          if (!taken.has(p) && !p.by.includes(e.n) && d < near) { same = p; near = d; }
+        });
+        if (same) {
+          const k = same.by.length;
+          same.x = (same.x * k + at.x) / (k + 1);
+          same.z = (same.z * k + at.z) / (k + 1);
+          same.by.push(e.n);
+          taken.add(same);
+        } else {
+          const p = { x: at.x, z: at.z, by: [e.n] };
+          taken.add(p);
+          out.push(p);
+        }
+      }
     }
+    return out;
+  };
+  const say = () => {
+    if (!known) { return; }
+    if (eyes.every((e) => !e.seen)) { tell([chip(eyes.length > 1 ? 'Sensors off' : 'Sensor off')]); return; }
+    // One chip a room, in the room's colour, with how many when more than one: short enough to stay on one line.
+    const rooms = new Map(), add = (room, k) => rooms.set(room, (rooms.get(room) || 0) + k);
+    persons().forEach((p) => add(named(p.x, p.z), 1));
+    // Someone only the range radar feels is in the sensor's own room, or so close behind its wall that it is the best guess.
+    eyes.forEach((e) => {
+      const s = e.seen;
+      if (s && !s.people.length && s.still != null && !rooms.has(e.name)) { add(e.name, 1); }
+    });
+    const order = AREAS.map((a) => a.name), rank = (name) => (order.indexOf(name) + 99) % 99;
+    const chips = [...rooms].sort((a, b) => rank(a[0]) - rank(b[0])).map(([name, k]) => chip(name + (k > 1 ? ' ' + k : ''), true, (AREAS.find((a) => a.name === name) || {}).id));
+    if (!chips.length) { chips.push(chip('Nobody seen')); }
     tell(chips);
   };
 
@@ -447,10 +498,14 @@ function build(host, sayEl) {
   let mode = 'above';
   let orbit = { theta: 0, phi: 0.6, dist: 12 };
   const modeBtns = root.querySelectorAll('[data-mode]');
-  const setMode = (m) => {
+  const eyeBtns = root.querySelectorAll('[data-eye]');
+  let from = eyes[0];
+  const setMode = (m, of) => {
     mode = m;
-    // Looking out of the sensor, its own case would fill the picture.
-    sensor.visible = m !== 'eye';
+    from = of || from;
+    // Looking out of a sensor, its own case would fill the picture.
+    eyes.forEach((e) => { e.body.visible = m !== 'eye' || e !== from; e.metreArcs.visible = m === 'eye' && e === from; });
+    eyeBtns.forEach((b) => b.setAttribute('aria-pressed', String(m === 'eye' && +b.dataset.eye === from.n)));
     modeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
     // The sensor's eye is a wide panorama, so the picture turns wide for it; the flat from above is tall.
     stage.classList.toggle('wide', m === 'eye');
@@ -466,8 +521,9 @@ function build(host, sayEl) {
       // Tilted down until the far wall's top sits just under the top edge: the floor it watches fills the picture,
       // not the ceiling above it.
       const pitch = (6 - camera.fov / 2) * Math.PI / 180;
-      camera.position.set(SENSOR.x, SENSOR.height, SENSOR.z);
-      target.set(SENSOR.x + AHEAD.x * Math.cos(pitch), SENSOR.height + Math.sin(pitch), SENSOR.z + AHEAD.z * Math.cos(pitch));
+      const p = from.place;
+      camera.position.set(p.x, p.height, p.z);
+      target.set(p.x + p.ahead.x * Math.cos(pitch), p.height + Math.sin(pitch), p.z + p.ahead.z * Math.cos(pitch));
       camera.lookAt(target);
     } else if (mode === 'above') {
       // The whole flat from above, fitted below the controls floating along the top of the picture.
@@ -489,6 +545,10 @@ function build(host, sayEl) {
     camera.updateProjectionMatrix();
   };
   modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  eyeBtns.forEach((b) => b.addEventListener('click', () => {
+    const e = eyes.find((x) => x.n === +b.dataset.eye);
+    if (mode === 'eye' && from === e) { setMode('above'); } else { setMode('eye', e); }
+  }));
 
   // Where a tap lands on the floor, kept inside the flat's outer walls.
   const ray = new THREE.Raycaster();
@@ -560,12 +620,11 @@ function build(host, sayEl) {
     });
   const saveSpot = () => {
     if (!here.spot || here.state === 'saving' || here.state === 'saved') { return; }
-    const r = reading;
-    const seen = r && r.online && r.tracker ? r.tracker.targets.map((t) => {
-      const f = toFloor(t.x, t.y);
-      return { n: t.n, sensorX: t.x, sensorY: t.y, x: f.x, z: f.z };
-    }) : [];
-    const p = shown;
+    const seen = eyes.flatMap((e) => (e.seen ? e.seen.people : []).map((t) => {
+      const f = toFloor(t.x, t.y, e.shown);
+      return { n: t.n, sensorX: t.x, sensorY: t.y, x: f.x, z: f.z, sensor: e.n };
+    }));
+    const p = (eyes.find((e) => e.followed) || eyes[0]).shown;
     const body = { x: here.spot.x, z: here.spot.z, at: time.at != null ? Math.round(time.at) : Date.now(), seen,
       placement: { x: p.x, z: p.z, height: p.height, facing: p.facing * 180 / Math.PI } };
     showHere('saving');
@@ -652,15 +711,15 @@ function build(host, sayEl) {
 
   // The last days, to look back through under the picture.
   const time = timeline({
-    root, api: '/api/sensor/history',
+    root, api: '/api/sensors/history',
     show: (f) => {
-      shown = placedAt(f.at);
-      if (f.reading) { take(f.reading); } else { nothing(); }
+      eyes.forEach((e) => { e.shown = e.followed ? placedAt(f.at, e.place) : e.place; });
+      if (f.sensors && f.sensors.some((s) => s.seen)) { take(f.sensors); } else { nothing(); }
     },
     jumped: clearTrails,
     live: () => {
-      shown = SENSOR;
-      if (lastLive) { take(lastLive); } else { sayEl.textContent = 'Waiting for the sensor…'; }
+      eyes.forEach((e) => { e.shown = e.place; });
+      if (lastLive) { take(lastLive); } else { sayEl.textContent = 'Waiting for the sensors…'; }
     }
   });
 
@@ -683,16 +742,8 @@ function build(host, sayEl) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     const k = 1 - Math.exp(-dt * 6);
-    const live = reading && reading.online;
-    const range = reading && reading.range;
-    const rest = live && range.presence && range.still && range.stillDistance != null && !reading.tracker.targets.length
-      ? Math.max(0.1, across(range.stillDistance)) : null;
-    restMat.opacity += ((rest != null ? 0.85 : 0) - restMat.opacity) * k;
-    if (rest != null) { placeRest(rest); }
-    if (restLabel) { restLabel.material.opacity = restMat.opacity; }
-
-    people.forEach((p, n) => {
-      const there = live && p.goal;
+    eyes.forEach((e) => { e.ease(k); e.people.forEach((p, n) => {
+      const there = e.seen && p.goal;
       p.fade += ((there ? 1 : 0) - p.fade) * (1 - Math.exp(-dt * (there ? 8 : 2.5)));
       if (p.goal) { p.pos.lerp(p.goal, 1 - Math.exp(-dt * 7)); }
       if (p.pos) { p.g.position.copy(p.pos); }
@@ -708,7 +759,7 @@ function build(host, sayEl) {
       p.trail.geometry.setDrawRange(0, p.history.length);
       p.trail.geometry.computeBoundingSphere();
       p.trail.material.opacity = 0.7 * p.fade;
-      const text = p.pos ? metres(Math.hypot(p.pos.x - SENSOR.x, p.pos.z - SENSOR.z)) : '';
+      const text = p.pos ? metres(Math.hypot(p.pos.x - e.shown.x, p.pos.z - e.shown.z)) : '';
       if (text !== p.tagText) {
         world.remove(p.tag);
         p.tag.material.map.dispose();
@@ -725,9 +776,9 @@ function build(host, sayEl) {
       p.g.visible = p.trail.visible = p.tag.visible = p.fade > 0.02;
       if (!p.goal && p.fade < 0.02 && now - p.seen > 15000) {
         world.remove(p.g, p.trail, p.tag);
-        people.delete(n);
+        e.people.delete(n);
       }
-    });
+    }); });
     renderer.render(scene, camera);
   };
 
@@ -736,8 +787,8 @@ function build(host, sayEl) {
   let retry = 0;
   const connect = () => {
     if (es) { es.close(); }
-    es = new EventSource('/api/sensor/live');
-    es.addEventListener('reading', (e) => {
+    es = new EventSource('/api/sensors/live');
+    es.addEventListener('seen', (e) => {
       let r;
       try { r = JSON.parse(e.data); } catch (err) { return; /* the next one is whole */ }
       lastLive = r;
@@ -752,15 +803,16 @@ function build(host, sayEl) {
   loadFootprints();
   const footTimer = setInterval(loadFootprints, 15000);
 
-  // A new place redraws the whole view from there.
-  const takePlacement = (p) => {
-    if (!p || !view) { return; }
-    const a = placement && placement.placement, b = p.placement;
-    const moved = !a || a.x !== b.x || a.z !== b.z || a.height !== b.height || a.facing !== b.facing;
-    usePlacement(p);
-    if (moved && !time.looking) { close(true); }
-  };
-  const placementTimer = setInterval(() => { loadPlacement().then(takePlacement); }, 60000);
+  // A new place, or another room for a sensor, redraws the whole view.
+  const where = (list) => JSON.stringify(list.map((e) => [e.n, e.room, e.place.x, e.place.z, e.place.height, e.place.facing]));
+  const placementTimer = setInterval(() => {
+    loadPlaces().then(([p, list]) => {
+      if (!p || !list || view !== me || time.looking) { return; }
+      const was = eyes, before = where(eyes);
+      usePlaces(p, list);
+      if (where(eyes) !== before) { close(true); } else { eyes = was; }
+    });
+  }, 60000);
   const staleTimer = setInterval(() => {
     if (!time.looking && lastLive && performance.now() - heardAt > 30000) { tell([chip('No word for a while')]); }
   }, 5000);
@@ -771,7 +823,7 @@ function build(host, sayEl) {
   };
   document.addEventListener('visibilitychange', onVisible);
 
-  // Again: closed only to be drawn afresh from where the sensor now stands.
+  // Again: closed only to be drawn afresh from where the sensors now hang.
   const close = (again) => {
     cancelAnimationFrame(frame);
     clearTimeout(here.timer);
@@ -796,5 +848,6 @@ function build(host, sayEl) {
   setMode('above');
   resize();
   tick();
-  return { close };
+  const me = { close };
+  return me;
 }

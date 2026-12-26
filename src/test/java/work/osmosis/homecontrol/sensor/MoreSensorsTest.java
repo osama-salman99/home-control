@@ -84,7 +84,7 @@ class MoreSensorsTest {
         home.hear("sensor/ld2450_target-1_x/state", "-788");
         home.hear("sensor/ld2450_target-1_y/state", "1620");
         home.hear("sensor/ld2412_still_distance/state", "169");
-        assertThat(sensors.all().get(1).seen()).isEqualTo(new MoreSensors.Seen(List.of(new MoreSensors.Spot(1, 0.788, 1.62)), null, null));
+        assertThat(sensors.all().get(1).seen()).isEqualTo(new MoreSensors.Seen(List.of(new MoreSensors.Spot(1, 0.788, 1.62, 0, null)), null, null));
         home.hear("binary_sensor/ld2412_presence/state", "ON");
         home.hear("binary_sensor/ld2412_still_target/state", "ON");
         assertThat(sensors.all().get(1).seen().still()).isEqualTo(1.69);
@@ -105,10 +105,35 @@ class MoreSensorsTest {
         assertThat(sensors.outline(3).minutes()).matches("\\.+");
         List<MoreSensors.Moment> now = sensors.moments(2, Instant.now().toEpochMilli(), 0);
         assertThat(now).hasSize(1);
-        assertThat(now.getFirst().seen().people()).containsExactly(new MoreSensors.Spot(1, 0.788, 1.62));
+        assertThat(now.getFirst().seen().people()).containsExactly(new MoreSensors.Spot(1, 0.788, 1.62, 0, null));
         assertThat(sensors.moments(2, Instant.now().minus(Duration.ofHours(2)).toEpochMilli(), 0).getFirst().seen()).isNull();
         assertThat(sensors.outline(4)).isNull();
         assertThat(sensors.moments(4, 0, 0)).isNull();
+    }
+
+    @Test
+    void theHomeShowsWhatEverySensorSeesAtOnce(@TempDir Path dir) {
+        Home home = new Home();
+        MoreSensors sensors = sensors(home, dir);
+        home.hear("status", "online");
+        home.hear("sensor/ld2450_target-1_x/state", "-788");
+        home.hear("sensor/ld2450_target-1_y/state", "1620");
+        home.hear("binary_sensor/ld2450_presence/state", "ON");
+        sensors.flush();
+        assertThat(sensors.live()).extracting(MoreSensors.Live::number).containsExactly(1, 2, 3);
+        assertThat(sensors.live().get(1).seen().people()).hasSize(1);
+        assertThat(sensors.live().get(2).seen()).isNull();
+        // The followed sensor and the third heard nothing: the home's strip shows what the second one saw.
+        assertThat(sensors.homeOutline().minutes()).endsWith("1");
+        MoreSensors.HomeMoment now = sensors.homeMoments(Instant.now().toEpochMilli(), 0).getFirst();
+        assertThat(now.sensors()).extracting(MoreSensors.Live::number).containsExactly(1, 2, 3);
+        assertThat(now.sensors().get(1).seen().people()).hasSize(1);
+        assertThat(now.sensors().get(0).seen()).isNull();
+        assertThat(sensors.walked().get(1).cells()).singleElement().satisfies(c -> {
+            assertThat(c.x()).isCloseTo(0.7, org.assertj.core.data.Offset.offset(1e-6));
+            assertThat(c.y()).isCloseTo(1.7, org.assertj.core.data.Offset.offset(1e-6));
+            assertThat(c.seconds()).isEqualTo(1);
+        });
     }
 
     @Test

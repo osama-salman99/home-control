@@ -9,6 +9,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +42,8 @@ import work.osmosis.homecontrol.reflex.FloorPlan;
 public class MoreSensors implements Handover {
 
     private static final Logger log = LoggerFactory.getLogger(MoreSensors.class);
+    /** A minute's letters, from nothing recorded through nobody and someone still to three people. */
+    private static final String LETTERS = ".0s123";
 
     /**
      * One sensor for the page: its number, whether it is the one the living room goes by, the room picked for it (null
@@ -60,13 +63,28 @@ public class MoreSensors implements Handover {
                 return null;
             }
             Reading.Range g = r.range();
-            return new Seen(r.tracker().targets().stream().map(t -> new Spot(t.n(), t.x(), t.y())).toList(),
+            return new Seen(r.tracker().targets().stream().map(t -> new Spot(t.n(), t.x(), t.y(), t.speed(), t.resolution())).toList(),
                     g.presence() && g.moving() ? g.movingDistance() : null, g.presence() && g.still() ? g.stillDistance() : null);
         }
     }
 
-    /** One person: which of the tracker's slots, how far to the right of straight ahead and how far ahead. */
-    public record Spot(int n, double x, double y) {
+    /**
+     * One person: which of the tracker's slots, how far to the right of straight ahead and how far ahead, how fast they
+     * come or go (m/s) and how finely the tracker tells them apart from what is around them (m).
+     */
+    public record Spot(int n, double x, double y, double speed, Double resolution) {
+    }
+
+    /** What one sensor sees now, for the view of the whole home; seen is null while it is off. */
+    public record Live(int number, Seen seen) {
+    }
+
+    /** What every sensor saw at one moment. */
+    public record HomeMoment(long at, List<Live> sensors) {
+    }
+
+    /** The floor one sensor has seen people on, in its own frame. */
+    public record Walked(int number, List<Footprints.Cell> cells) {
     }
 
     /** What a sensor saw at a moment; null while it was off or nothing was recorded. */
@@ -82,6 +100,7 @@ public class MoreSensors implements Handover {
     private final Path file;
     private final Map<Integer, Recorder> recorders = new TreeMap<>();
     private final Map<Integer, History> histories = new TreeMap<>();
+    private final Map<Integer, Footprints> footprints = new TreeMap<>();
     private final Map<Integer, FloorPlan.Room> rooms = new TreeMap<>();
     private final List<Runnable> watchers = new CopyOnWriteArrayList<>();
     private final ObjectMapper json = new ObjectMapper();
@@ -95,6 +114,7 @@ public class MoreSensors implements Handover {
         this.followed = followed;
         this.file = file.isBlank() ? null : Path.of(file);
         histories.put(gateway.number(), followedHistory);
+        gateway.more().forEach(n -> footprints.put(n, new Footprints()));
         if (!recordDir.isBlank()) {
             Path dir = Path.of(recordDir);
             for (int n : gateway.more()) {
@@ -157,6 +177,52 @@ public class MoreSensors implements Handover {
         return h == null ? null : h.frames(at, seconds).stream().map(f -> new Moment(f.at(), Seen.of(f.reading()))).toList();
     }
 
+    /** What every sensor sees now, by number. */
+    public List<Live> live() {
+        return numbers().stream().map(n -> new Live(n, Seen.of(reading(n)))).toList();
+    }
+
+    /** One sensor's full reading, the followed one's too; null while it has never said anything. */
+    public Reading reading(int number) {
+        return number == gateway.number() ? gateway.sensor() : gateway.more(number);
+    }
+
+    /** When any of the sensors saw anyone over the days kept: each minute the most any one of them saw. */
+    public History.Outline homeOutline() {
+        List<History.Outline> each = histories.values().stream().map(History::outline).toList();
+        // Read one after another, a minute may turn between two: they are lined up by their time.
+        long from = each.stream().mapToLong(History.Outline::from).max().orElse(0);
+        int count = 0;
+        for (History.Outline o : each) {
+            count = Math.max(count, o.minutes().length() - (int) ((from - o.from()) / o.step()));
+        }
+        char[] out = new char[count];
+        Arrays.fill(out, '.');
+        for (History.Outline o : each) {
+            int shift = (int) ((from - o.from()) / o.step());
+            for (int i = 0; i < count && i + shift < o.minutes().length(); i++) {
+                char c = o.minutes().charAt(i + shift);
+                if (LETTERS.indexOf(c) > LETTERS.indexOf(out[i])) {
+                    out[i] = c;
+                }
+            }
+        }
+        return new History.Outline(from, each.isEmpty() ? 60_000 : each.getFirst().step(), new String(out));
+    }
+
+    /** What every sensor saw at a moment, then five times a second. */
+    public List<HomeMoment> homeMoments(long at, int seconds) {
+        Map<Long, List<Live>> out = new TreeMap<>();
+        histories.forEach((n, h) -> h.frames(at, seconds)
+                .forEach(f -> out.computeIfAbsent(f.at(), t -> new ArrayList<>()).add(new Live(n, Seen.of(f.reading())))));
+        return out.entrySet().stream().map(e -> new HomeMoment(e.getKey(), e.getValue())).toList();
+    }
+
+    /** The floor each sensor has seen people on since the app started. */
+    public List<Walked> walked() {
+        return numbers().stream().map(n -> new Walked(n, n == gateway.number() ? followed.footprints() : footprints.get(n).cells())).toList();
+    }
+
     /** Whether the home has a sensor with this number. */
     public boolean has(int number) {
         return number == gateway.number() || gateway.more().contains(number);
@@ -182,6 +248,7 @@ public class MoreSensors implements Handover {
     @Scheduled(fixedRate = 1000)
     void flush() {
         recorders.values().forEach(Recorder::flush);
+        footprints.forEach((n, f) -> f.add(gateway.more(n)));
     }
 
     @Scheduled(fixedRate = 3_600_000, initialDelay = 3_600_000)
