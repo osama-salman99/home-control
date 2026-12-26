@@ -18,8 +18,11 @@ table inet backup_wifi {
         meta nfproto ipv6 drop
         udp dport 67 ip daddr { @IP@, 255.255.255.255 } accept
         ip daddr != @IP@ drop
+        # A made-up sender would have the Pi answer into another network.
+        ip saddr != @NET@ drop
+        ip saddr @IP@ drop
         udp dport 53 accept
-        tcp dport { 53, 80, 443 } accept
+        tcp dport { 80, 443 } accept
         icmp type echo-request limit rate 10/second accept
         drop
     }
@@ -27,7 +30,7 @@ table inet backup_wifi {
         type filter hook input priority -10; policy accept;
         iifname != "@IF@" accept
         udp dport { 53, 67 } accept
-        tcp dport { 53, 80 } accept
+        tcp dport 80 accept
         icmp type echo-request accept
         # An app that asks for its secure address hears "nobody here" at once, instead of waiting.
         meta l4proto tcp reject with tcp reset
@@ -40,9 +43,10 @@ table inet backup_wifi {
     }
     chain outgoing {
         type filter hook output priority -10; policy accept;
+        oifname != { "@IF@", "lo" } ip saddr @IP@ drop
         oifname != "@IF@" accept
         udp sport { 53, 67 } accept
-        tcp sport { 53, 80, 443 } accept
+        tcp sport { 80, 443 } accept
         icmp type echo-reply accept
         drop
     }

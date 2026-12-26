@@ -11,18 +11,19 @@ IF=wlan0 IP=10.78.0.1 NET=10.78.0.0/24 NAME="Home Lights"
 [ "$(id -u)" = 0 ] || { echo "run it as root"; exit 1; }
 [ -s $etc/hub-wifi ] && [ -s $etc/hub-lights ] || { echo "run hub_logins.py first"; exit 1; }
 
-if [ ! -s $etc/settings ]; then
-  : "${CHECK_SITE:?}" "${CHECK_TUNNEL:?}"
-  cat > $etc/settings <<END
+# What is checked stays as it was unless given anew.
+kept() { sed -n "s/^$1=//p" $etc/settings 2>/dev/null || true; }
+CHECK_SITE=${CHECK_SITE:-$(kept CHECK_SITE)} CHECK_TUNNEL=${CHECK_TUNNEL:-$(kept CHECK_TUNNEL)}
+: "${CHECK_SITE:?}" "${CHECK_TUNNEL:?}"
+cat > $etc/settings <<END
 PAGE_INTERFACE=$IF
 PAGE_ADDRESS=$IP
 DHCP_FROM=10.78.0.20
-DHCP_TO=10.78.0.39
+DHCP_TO=10.78.0.219
 DHCP_MASK=255.255.255.0
 CHECK_SITE=$CHECK_SITE
 CHECK_TUNNEL=$CHECK_TUNNEL
 END
-fi
 
 # 20 letters and digits that can't be mistaken for one another: 99 bits, far past guessing from a recorded sign-in.
 [ -s $etc/wifi-password ] || python3 - > $etc/wifi-password <<'END'
@@ -33,10 +34,10 @@ END
 
 fill() { sed -e "s#@IF@#$IF#g" -e "s#@IP@#$IP#g" -e "s#@NET@#$NET#g" "$1"; }
 install -d -m 755 /opt/backup-lights
-install -m 644 "$here"/backup_lights.py "$here"/backup_wifi.py "$here"/page.html "$here"/font.woff2 /opt/backup-lights/
+install -m 644 "$here"/backup_lights.py "$here"/backup_names.py "$here"/backup_wifi.py "$here"/page.html "$here"/font.woff2 /opt/backup-lights/
 fill "$here/firewall.nft" > $etc/firewall.nft
 nft -c -f $etc/firewall.nft
-for u in backup-wifi-firewall.service backup-wifi-dns.service backup-lights.socket backup-lights.service backup-wifi.service; do
+for u in backup-wifi-firewall.service backup-wifi-dns.socket backup-wifi-dns.service backup-lights.socket backup-lights.service backup-wifi.service; do
   fill "$here/$u" > /etc/systemd/system/$u
   chmod 644 /etc/systemd/system/$u
 done

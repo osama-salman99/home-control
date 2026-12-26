@@ -8,3 +8,5 @@ ListenStream=@IP@:80
 BindToDevice=@IF@
 FreeBind=yes
 Backlog=32
+IPAddressDeny=any
+IPAddressAllow=@NET@

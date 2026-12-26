@@ -9,6 +9,7 @@ no internet, no home network, no other part of the Pi.
 |---|---|
 | `backup_wifi.py` | Watches whether Home Control can be reached and switches the Wi-Fi and the page on and off. |
 | `backup_lights.py`, `page.html` | The page and its small server. It talks to the message hub only, with a login that may set the lights and nothing else. |
+| `backup_names.py` | Gives a phone its address and leads every name to the page: two tiny servers in place of a full one, without any right on the machine. |
 | `firewall.nft` | What the Wi-Fi may reach: an address, the name service and the page. Everything else is refused, both ways. |
 | `*.service`, `*.socket` | The system units; the page runs without rights, files or a network of its own. |
 | `hub_logins.py` | Makes the two logins on the message hub, limited to the topics they need. |
@@ -17,7 +18,7 @@ no internet, no home network, no other part of the Pi.
 
 ## Setting it up
 
-On the Pi, with NetworkManager, nftables, dnsmasq and python3-paho-mqtt there, from this folder:
+On the Pi, with NetworkManager, nftables and python3-paho-mqtt there, from this folder:
 
 ```bash
 sudo python3 hub_logins.py <the hub's config folder> <the hub's container>

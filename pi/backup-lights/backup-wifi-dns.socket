@@ -1,0 +1,13 @@
+[Unit]
+Description=Where phones on the backup Wi-Fi ask for an address and for names
+Requires=backup-wifi-firewall.service
+After=backup-wifi-firewall.service
+
+[Socket]
+ListenDatagram=0.0.0.0:67
+ListenDatagram=@IP@:53
+BindToDevice=@IF@
+FreeBind=yes
+Broadcast=yes
+IPAddressDeny=any
+IPAddressAllow=@NET@ 0.0.0.0 255.255.255.255

@@ -5,14 +5,18 @@ import json
 import os
 import re
 import socket
+import struct
 import threading
+import time
 import unittest
 
 import backup_lights as bl
+import backup_names as bn
 import backup_wifi as bw
 import hub_logins as hl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SCENES = os.path.join(HERE, "../../src/main/java/work/osmosis/homecontrol/lights/Scenes.java")
 GROUPS = [{"friendly_name": "Kitchen", "members": [{"ieee_address": "0x2"}, {"ieee_address": "0x1"}]},
           {"friendly_name": "Living room", "members": [{"ieee_address": "0x3"}]},
           {"friendly_name": "Empty", "members": []}]
@@ -171,8 +175,9 @@ class LightsTest(unittest.TestCase):
             self.h.lights.heard(bl.BASE + name, said)
         self.assertEqual(len(self.h.lights.state()["rooms"]), 3)
 
+    @unittest.skipUnless(os.path.exists(SCENES), "only in the repo")
     def test_same_themes_as_home_control(self):
-        with open(os.path.join(HERE, "../../src/main/java/work/osmosis/homecontrol/lights/Scenes.java"), encoding="utf-8") as f:
+        with open(SCENES, encoding="utf-8") as f:
             scenes = f.read()
         for name, (brightness, warmth) in bl.THEMES.items():
             self.assertRegex(scenes, rf'white\("{name}", "\w+", {brightness}, {warmth}\)')
@@ -263,10 +268,178 @@ class PageTest(unittest.TestCase):
         s.close()
 
     def test_silent_connections_do_not_block_the_page(self):
-        idle = [socket.create_connection(("127.0.0.1", self.port)) for _ in range(bl.MAX_CONNECTIONS - 2)]
-        self.assertEqual(self.ask("GET", "/state")[0].status, 200)
+        idle = [socket.create_connection(("127.0.0.1", self.port)) for _ in range(bl.MAX_CONNECTIONS + 10)]
+        for _ in range(3):
+            self.assertEqual(self.ask("GET", "/state")[0].status, 200)
+        time.sleep(0.2)
+        self.assertLessEqual(len(self.server.open), bl.MAX_OF_ONE)
         for s in idle:
             s.close()
+
+    def test_a_connection_that_says_a_byte_now_and_then_is_ended(self):
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        s.sendall(b"GET / HTTP/1.1\r\nHost: 10.")
+        time.sleep(0.2)
+        with self.server.lock:       # as if it had begun 11 s ago
+            for c, (whose, since) in self.server.open.items():
+                self.server.open[c] = (whose, since - bl.MAX_SECONDS - 1)
+        time.sleep(0.5)
+        try:
+            s.sendall(b"7")
+        except OSError:
+            pass
+        self.assertEqual(s.recv(100), b"")
+        s.close()
+
+    def test_a_request_without_end_is_cut_off(self):
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        try:
+            s.sendall(b"GET / HTTP/1.1\r\n")
+            for i in range(200):
+                s.sendall(b"X-%d: " % i + b"a" * 1000 + b"\r\n")
+            s.sendall(b"Host: 10.78.0.1\r\n\r\n")
+            said = s.recv(100)
+        except OSError:
+            said = b""
+        self.assertEqual(said, b"")
+        s.close()
+
+    def test_a_flood_of_taps_is_held_back(self):
+        got = [self.tap({"room": "Kitchen", "action": "relax"}) for _ in range(40)]
+        self.assertEqual(got[:bl.TAPS[0]], [200] * bl.TAPS[0])
+        self.assertIn(429, got)
+        self.assertLess(got.count(200), 20)
+        self.assertLessEqual(len(self.h.sets()), got.count(200))
+
+
+class AllowanceTest(unittest.TestCase):
+    def test_each_has_its_own_and_all_share_one(self):
+        t = [0.0]
+        a = bl.Allowance((2, 1.0), (3, 2.0), lambda: t[0])
+        self.assertEqual([a.take("x"), a.take("x"), a.take("x"), a.take("y"), a.take("z")], [True, True, False, True, False])
+        t[0] = 1.0
+        self.assertEqual([a.take("x"), a.take("x"), a.take("z")], [True, False, True])
+
+    def test_it_does_not_grow_without_end(self):
+        t = [0.0]
+        a = bl.Allowance(now=lambda: t[0])
+        for i in range(2000):
+            t[0] += 1
+            a.take(i)
+        self.assertLess(len(a.left), 400)
+
+
+class LaterTest(unittest.TestCase):
+    def test_in_order_on_one_thread_also_after_a_failure(self):
+        before, seen, done = threading.active_count(), [], threading.Event()
+        later = bl.Later()
+        for i in range(300):
+            later(0.1, lambda: None)
+        for i in range(10):
+            later(0.1 + (10 - i) * 0.03, lambda i=i: seen.append(i))
+        later(0.01, lambda: 1 / 0)
+        later(0.6, done.set)
+        self.assertEqual(threading.active_count(), before + 1)
+        self.assertTrue(done.wait(3))
+        self.assertEqual(seen, list(range(9, -1, -1)))
+
+
+ME, MASK = "10.78.0.1", "255.255.255.0"
+
+
+class NamesTest(unittest.TestCase):
+    """The address and name service, as a phone talks to it."""
+
+    def setUp(self):
+        self.t = 0.0
+        self.a = bn.Addresses("10.78.0.20", "10.78.0.22", lambda: self.t)
+        self.joins = []
+
+    def ask(self, kind, phone=1, wish=None, has="0.0.0.0", server=None, sender="0.0.0.0", more=b""):
+        said = bytes((53, 1, kind)) + bytes((55, 9, 1, 121, 3, 6, 15, 108, 114, 119, 252)) + b"\x39\x02\x05\xdc" + more
+        if wish:
+            said += b"\x32\x04" + socket.inet_aton(wish)
+        if server:
+            said += b"\x36\x04" + socket.inet_aton(server)
+        mac = bytes((2, 0, 0, 0, 0, phone))
+        q = b"\x01\x01\x06\x00" + b"abcd" + bytes(4) + socket.inet_aton(has) + bytes(12) + mac + bytes(10) + bytes(192) + bn.MAGIC + said + b"\xff"
+        got = bn.address_answer(q, sender, self.a, ME, MASK, lambda: self.joins.append(phone))
+        if got is None:
+            return None
+        out, to = got
+        self.assertEqual((out[0], out[4:8], out[28:34], out[236:240]), (2, b"abcd", mac, bn.MAGIC))
+        self.assertGreaterEqual(len(out), 300)
+        o = bn.options(out[240:])
+        self.assertEqual(o[54], socket.inet_aton(ME))
+        if o[53][0] != bn.NAK:
+            self.assertEqual((o[1], o[3], o[6], o[51]), (socket.inet_aton(MASK), socket.inet_aton(ME), socket.inet_aton(ME), struct.pack("!I", 600)))
+        return o[53][0], socket.inet_ntoa(out[16:20]), to
+
+    def join(self, phone):
+        a = self.ask(bn.DISCOVER, phone)[1]
+        self.assertEqual(self.ask(bn.REQUEST, phone, wish=a, server=ME), (bn.ACK, a, "255.255.255.255"))
+        return a
+
+    def test_a_phone_joins_and_renews(self):
+        a = self.join(1)
+        self.assertEqual((a, self.joins), ("10.78.0.20", [1]))
+        self.t = 300
+        self.assertEqual(self.ask(bn.REQUEST, 1, has=a, sender=a), (bn.ACK, a, a))
+        self.assertNotEqual(self.join(2), a)
+
+    def test_coming_back_it_gets_its_old_address(self):
+        a = self.join(1)
+        self.t = 5000
+        self.assertEqual(self.ask(bn.REQUEST, 1, wish=a), (bn.ACK, a, "255.255.255.255"))
+        self.a = bn.Addresses("10.78.0.20", "10.78.0.22", lambda: self.t)      # the Pi restarted, and remembers nothing
+        self.assertEqual(self.ask(bn.REQUEST, 1, wish="10.78.0.22"), (bn.ACK, "10.78.0.22", "255.255.255.255"))
+
+    def test_an_address_of_another_network_or_phone_is_refused(self):
+        a = self.join(1)
+        for wish in ("192.168.0.20", ME, "10.78.0.23", a):
+            self.assertEqual(self.ask(bn.REQUEST, 2, wish=wish), (bn.NAK, "0.0.0.0", "255.255.255.255"), wish)
+        self.assertEqual(self.ask(bn.REQUEST, 1, has=a, sender=a)[0], bn.ACK)
+
+    def test_another_servers_offer_was_taken(self):
+        self.ask(bn.DISCOVER, 1)
+        self.assertIsNone(self.ask(bn.REQUEST, 1, wish="10.78.0.20", server="10.78.0.9"))
+        self.assertEqual(self.ask(bn.DISCOVER, 2)[1], "10.78.0.20")
+
+    def test_made_up_phones_cannot_use_up_the_addresses(self):
+        for phone in range(10, 13):
+            self.t += 1
+            self.join(phone)
+        self.t += 1
+        self.assertEqual(self.join(1), "10.78.0.20")        # the one longest unused
+
+    def test_an_answer_never_goes_to_a_third_party(self):
+        a = self.join(1)
+        self.assertEqual(self.ask(bn.REQUEST, 1, wish=a, has="192.168.0.1", sender="192.168.0.1")[2], "255.255.255.255")
+
+    def test_nonsense_is_not_answered(self):
+        good = b"\x01\x01\x06\x00" + b"abcd" + bytes(20) + b"\x02\x00\x00\x00\x00\x01" + bytes(202) + bn.MAGIC
+        answer = lambda q: bn.address_answer(q, "0.0.0.0", self.a, ME, MASK)     # noqa: E731
+        self.assertIsNotNone(answer(good + b"\x35\x01\x01\xff"))
+        for q in (b"", good, good + b"\x35", good + b"\x35\x05\x01", good + b"\x35\x00\xff", good + b"\x35\x01\x09\xff", good[:100],
+                  b"\x02" + good[1:] + b"\x35\x01\x01\xff", good[:24] + b"\x0a\x4e\x00\x09" + good[28:] + b"\x35\x01\x01\xff"):
+            self.assertIsNone(answer(q), q)
+        for i in range(3000):
+            q = os.urandom(i % 300)
+            answer(good + q)
+            answer(q)
+            bn.name_answer(q, ME)
+            bn.name_answer(b"\x00\x01\x01\x00\x00\x01" + q, ME)
+
+    def test_every_name_is_the_page(self):
+        name = b"\x07captive\x05apple\x03com\x00"
+        q = lambda kind: b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x01" + name + struct.pack("!HH", kind, 1) + bytes(11)   # noqa: E731
+        got = bn.name_answer(q(1), ME)
+        self.assertEqual(got[:12], b"\x12\x34\x85\x80\x00\x01\x00\x01\x00\x00\x00\x00")
+        self.assertEqual((got[12:12 + len(name)], got[-4:]), (name, socket.inet_aton(ME)))
+        for kind in (28, 65, 255):                    # an IPv6 address, a secure address's hints: there are none
+            got = bn.name_answer(q(kind), ME)
+            self.assertEqual((got[6:8], got[3] & 15, len(got)), (b"\x00\x00", 0, 12 + len(name) + 4))
+        self.assertIsNone(bn.name_answer(got, ME))    # an answer is no question
 
 
 class DecisionTest(unittest.TestCase):
@@ -299,6 +472,19 @@ class DecisionTest(unittest.TestCase):
         self.assertEqual(d.why(735), "outage")
         self.run_checks(d, True, 750, 90, tapped=700)
         self.assertIsNone(d.why(840))
+
+    def test_nobody_can_keep_it_on(self):
+        d = bw.Decision()
+        for t in range(0, 200, 10):
+            d.checked(False, t)
+        for t in range(200, 200 + bw.BACK_AT_MOST, 10):
+            d.checked(True, t, tapped=t)
+            self.assertEqual(d.why(t), "outage")
+        d.checked(True, 200 + bw.BACK_AT_MOST, tapped=200 + bw.BACK_AT_MOST)
+        self.assertIsNone(d.why(3000))
+
+    def test_a_full_card_does_not_stop_the_watcher(self):
+        bw.keep_number("/nowhere/at/all", 5)
 
     def test_a_try_ends_by_itself_or_when_stopped(self):
         d = bw.Decision()

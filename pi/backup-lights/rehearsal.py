@@ -21,7 +21,7 @@ import hub_logins  # noqa: E402
 
 IF, IP, NET, SPACE = "blt0", "10.79.0.1", "10.79.0.0/24", "bltphone"
 HUB, PORT, TMP = "blt-hub", "18830", "/run/bltest-rehearsal"
-UNITS = ("backup-wifi-firewall.service", "backup-wifi-dns.service", "backup-lights.socket", "backup-lights.service")
+UNITS = ("backup-wifi-firewall.service", "backup-wifi-dns.socket", "backup-wifi-dns.service", "backup-lights.socket", "backup-lights.service")
 failed = []
 
 
@@ -60,6 +60,8 @@ def clean():
             os.unlink("/run/systemd/system/" + test_name(u))
     run("systemctl", "daemon-reload", ok=False)
     run("nft", "delete", "table", "inet", "backup_rehearsal", ok=False)
+    for i in range(4):
+        run("nft", "delete", "table", "inet", f"forged{i}", ok=False)
     # The one opening made in the installed firewall (below).
     for line in run("nft", "-a", "list", "table", "inet", "backup_wifi", ok=False).stdout.splitlines():
         if IF in line and "# handle " in line:
@@ -112,7 +114,7 @@ def main():
     # Where the real thing is installed, its firewall lets addresses be handed out on the real Wi-Fi only.
     run("nft", "insert", "rule", "inet", "backup_wifi", "early", "iifname", IF, "udp", "dport", "67", "accept", ok=False)
 
-    write("settings", f"PAGE_INTERFACE={IF}\nPAGE_ADDRESS={IP}\nDHCP_FROM=10.79.0.20\nDHCP_TO=10.79.0.39\nDHCP_MASK=255.255.255.0\nHUB_PORT={PORT}\n")
+    write("settings", f"PAGE_INTERFACE={IF}\nPAGE_ADDRESS={IP}\nDHCP_FROM=10.79.0.20\nDHCP_TO=10.79.0.219\nDHCP_MASK=255.255.255.0\nHUB_PORT={PORT}\n")
     write("hub-lights", "backup-lights:backup-lights-pw\n")
     os.chmod(TMP + "/hub-lights", 0o600)
     with open(HERE + "/firewall.nft", encoding="utf-8") as f:
@@ -175,13 +177,29 @@ def main():
              " try:\n  s.connect((h,int(p)))\n  print(a,'OPEN')\n except Exception as e: print(a,type(e).__name__)\n")
     ports = ("22", "53", "80", "443", "1883", "8080", PORT)
     own = phone("python3", "-c", probe, *(f"{IP}:{p}" for p in ports)).stdout
-    check("on the page's address only names and the page answer", sorted(re.findall(r":(\d+) OPEN", own)) == ["53", "80"], own)
+    check("on the page's address only the page answers", sorted(re.findall(r":(\d+) OPEN", own)) == ["80"], own)
     check("its secure address says no at once", f"{IP}:443 ConnectionRefusedError" in own, own)
     far = phone("python3", "-c", probe, *(f"{a}:{p}" for a in [*others, eth["gateway"], "1.1.1.1", *sys.argv[2:3]] for p in ports), timeout=300).stdout
     check(f"nothing at the Pi's {len(others)} other addresses, the router, the tunnel or the internet", far and "OPEN" not in far, far)
     link = [a["local"] for i in json.loads(run("ip", "-j", "-6", "addr", "show", "dev", IF).stdout) if i for a in i.get("addr_info", [])]
     six = phone("python3", "-c", probe, *(f"{a}%wifi0:{p}" for a in link for p in ports), timeout=60).stdout
     check("nothing over IPv6", "OPEN" not in six and (not link or six), six)
+    # A made-up sender: the Pi must not answer it into the network that address belongs to.
+    seen = {}
+    for who in (eth["gateway"], others[0], IP, "10.79.0.77"):
+        name = f"forged{len(seen)}"
+        phone("ip", "addr", "add", who + "/32", "dev", "wifi0")
+        run("nft", "add", "table", "inet", name)
+        run("nft", "add", "chain", "inet", name, "out", "{ type filter hook postrouting priority 300; }")
+        run("nft", "add", "rule", "inet", name, "out", "ip", "saddr", IP, "ip", "daddr", who, "counter")
+        phone("ping", "-c", "2", "-i", "0.3", "-W", "1", "-I", who, IP)
+        phone("busybox", "timeout", "2", "python3", "-c", "import socket,sys\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\ns.bind((sys.argv[1],0))\n"
+              "s.sendto(b'\\0\\1\\1\\0\\0\\1\\0\\0\\0\\0\\0\\0\\1a\\0\\0\\1\\0\\1',(sys.argv[2],53))", who, IP)
+        time.sleep(0.5)
+        seen[who] = int(re.search(r"packets (\d+)", run("nft", "list", "table", "inet", name).stdout).group(1))
+        run("nft", "delete", "table", "inet", name)
+        phone("ip", "addr", "del", who + "/32", "dev", "wifi0")
+    check("a made-up sender is never answered, a real one is", list(seen.values())[:3] == [0, 0, 0] and seen["10.79.0.77"] > 0, seen)
     check("the router can't be pinged from there", phone("ping", "-c", "1", "-W", "1", eth["gateway"]).returncode != 0)
     r = run("nft", "list", "table", "inet", "backup_rehearsal").stdout
     check("the watcher would see the firewall", r.count("hook ") == 4 and f'"{IF}"' in r)
@@ -199,6 +217,7 @@ def main():
     r = run("docker", "exec", HUB, "wget", "-q", "-T", "2", "-O", "-", f"http://{IP}/", ok=False)
     check("the page doesn't answer another network", r.returncode != 0, r.stdout[:80])
 
+    check("nothing broke on the way", not re.search(r"Traceback|Error", run("journalctl", "-u", "bltest-*", "--since", "-3min", "--no-pager", "-o", "cat", ok=False).stdout))
     for u in ("backup-lights.service", "backup-wifi-dns.service"):
         r = run("systemd-analyze", "security", "--no-pager", test_name(u), ok=False).stdout.strip().splitlines()
         print("      " + (r[-1].strip() if r else "").replace("→", "").strip())

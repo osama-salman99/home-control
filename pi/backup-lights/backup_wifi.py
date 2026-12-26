@@ -3,7 +3,7 @@
 
 Home Control can be used from home when its public address answers and the tunnel to its server works. With either
 gone for two minutes in a row, the Wi-Fi comes on with the backup lights page behind it; once both have been back for
-five minutes, and nobody used the page in the last two, it goes off. Home Control can also ask for a ten-minute try, so
+five minutes, and nobody used the page in the last two, it goes off; after half an hour also with someone on it. Home Control can also ask for a ten-minute try, so
 a phone can join once and remember the password.
 
 It listens to nothing but its own hub topic. The Wi-Fi never comes on without its firewall loaded, and is the only
@@ -19,12 +19,13 @@ import urllib.request
 
 WIFI = "backup-lights"                      # the access point's NetworkManager profile
 RULES = "/etc/backup-lights/firewall.nft"
-SERVICES = ("backup-wifi-dns.service", "backup-lights.socket", "backup-lights.service")
+SERVICES = ("backup-wifi-dns.socket", "backup-wifi-dns.service", "backup-lights.socket", "backup-lights.service")
 STATE, SET = "backup-wifi/state", "backup-wifi/set"
 EVERY = 15              # seconds between checks
 DOWN_FOR = 120          # seconds it has to be gone before the Wi-Fi comes on
 BACK_FOR = 300          # seconds it has to be back before the Wi-Fi goes off
 UNUSED_FOR = 120        # and seconds since the page was last tapped
+BACK_AT_MOST = 1800     # seconds after which it goes off all the same: nobody can keep it on
 TRY_FOR = 600           # seconds a try lasts
 
 
@@ -43,7 +44,8 @@ class Decision:
             self.gone_since = None
             if self.back_since is None:
                 self.back_since = now
-            if self.outage and now - self.back_since >= BACK_FOR and now - tapped >= UNUSED_FOR:
+            back = now - self.back_since
+            if self.outage and back >= BACK_FOR and (now - tapped >= UNUSED_FOR or back >= BACK_AT_MOST):
                 self.outage = False
         else:
             self.back_since = None
@@ -152,12 +154,12 @@ def read_number(path):
         return 0
 
 
-def joined(path):
-    """When a phone last got an address on this Wi-Fi."""
+def keep_number(path, n):
     try:
-        return int(os.path.getmtime(path)) if os.path.getsize(path) else 0
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(str(n))
     except OSError:
-        return 0
+        pass          # a full or worn-out card must not take the Wi-Fi down
 
 
 def connect(asked):
@@ -193,7 +195,7 @@ def main():
         wifi.off()
         return
     site, far_end = os.environ["CHECK_SITE"], os.environ["CHECK_TUNNEL"]
-    tapped_file, leases = "/run/backup-lights/tapped", "/run/backup-wifi-dns/leases"
+    tapped_file, joined_file = "/run/backup-lights/tapped", "/run/backup-wifi-dns/joined"
     kept_file = os.path.join(os.environ.get("STATE_DIRECTORY", "/var/lib/backup-wifi"), "joined")
     decision, wake, lock = Decision(), threading.Event(), threading.Lock()
     last_joined = read_number(kept_file)
@@ -211,6 +213,16 @@ def main():
     hub = connect(asked)
     wifi.off()
     is_on, next_check = False, 0.0
+
+    def guard():
+        """Looks every second whether the firewall is still there, and cuts the Wi-Fi off if it can't be put back."""
+        while True:
+            time.sleep(1)
+            if is_on and not wifi.guarded():
+                run("nmcli", "radio", "wifi", "off")
+                wake.set()
+
+    threading.Thread(target=guard, daemon=True).start()
     while True:
         now = time.monotonic()
         if now >= next_check:
@@ -231,11 +243,10 @@ def main():
             log("switching the Wi-Fi off")
             wifi.off()
             is_on = False
-        seen = joined(leases) if is_on else 0
+        seen = read_number(joined_file) if is_on else 0
         if seen > last_joined:
             last_joined = seen
-            with open(kept_file, "w", encoding="utf-8") as f:
-                f.write(str(seen))
+            keep_number(kept_file, seen)
         say = {"on": is_on, "why": why, "until": until, "joined": last_joined or None}
         with lock:
             news, told = say != told, say

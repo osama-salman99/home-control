@@ -1,7 +1,7 @@
 [Unit]
 Description=Gives phones on the backup Wi-Fi an address, and leads every name to the lights page
-Requires=backup-wifi-firewall.service
-After=backup-wifi-firewall.service
+Requires=backup-wifi-firewall.service backup-wifi-dns.socket
+After=backup-wifi-firewall.service backup-wifi-dns.socket
 
 [Service]
 # Started and stopped by backup-wifi.service, together with the Wi-Fi.
@@ -9,36 +9,37 @@ DynamicUser=yes
 EnvironmentFile=/etc/backup-lights/settings
 RuntimeDirectory=backup-wifi-dns
 RuntimeDirectoryMode=0755
-ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/dev/null --pid-file= \
-    --interface=${PAGE_INTERFACE} --except-interface=lo --bind-interfaces \
-    --no-resolv --no-hosts --no-poll --cache-size=0 --address=/#/${PAGE_ADDRESS} \
-    --dhcp-range=${DHCP_FROM},${DHCP_TO},${DHCP_MASK},1h --dhcp-authoritative --dhcp-lease-max=20 \
-    --dhcp-option=option:router,${PAGE_ADDRESS} --dhcp-option=option:dns-server,${PAGE_ADDRESS} \
-    --dhcp-leasefile=/run/backup-wifi-dns/leases --quiet-dhcp --quiet-ra --log-facility=/dev/null
+ExecStart=/usr/bin/python3 /opt/backup-lights/backup_names.py
 Restart=on-failure
 RestartSec=2
 
-AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_ADMIN
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_ADMIN
+# It is handed its two sockets, may open none itself, and has no right to anything else.
+CapabilityBoundingSet=
+PrivateNetwork=yes
+RestrictAddressFamilies=none
+SocketBindDeny=any
+IPAddressDeny=any
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 ProtectProc=invisible
+ProcSubset=pid
 PrivateTmp=yes
 PrivateDevices=yes
+PrivateUsers=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
 RestrictNamespaces=yes
 RestrictRealtime=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
-MemoryMax=32M
-TasksMax=8
+MemoryMax=48M
+TasksMax=4

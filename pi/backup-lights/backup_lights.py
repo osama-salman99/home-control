@@ -13,6 +13,7 @@ whether there is internet; here every name leads to the Pi, so that question ope
 """
 import base64
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -34,7 +35,12 @@ JUDGE_AFTER = 1.0        # seconds they get to answer
 ROUNDS = 2               # how often a bulb that didn't follow is told again
 NEAR = {"brightness": 12, "color_temp": 25}   # how far off a bulb may be and still count as following
 MAX_BODY = 200
-MAX_CONNECTIONS = 24
+MAX_HEAD = 16_000         # bytes one request may be, headers and all
+MAX_CONNECTIONS = 24     # at once; past that the oldest is hung up on, so a new one always gets in
+MAX_OF_ONE = 8           # of one phone's
+MAX_SECONDS = 10         # a connection may take, however slowly it talks
+TAPS = (8, 2.0)          # one phone's taps: this many at once, then this many a second
+ALL_TAPS = (16, 4.0)     # and everyone's together, which is what the bulbs' network can take
 
 
 class Lights:
@@ -136,10 +142,14 @@ class Lights:
 
     # What a tap does
 
+    def knows(self, room, action):
+        with self.lock:
+            return action in ACTIONS and (room == ALL or room in self.rooms)
+
     def do(self, room, action):
         """Gives a room, or the whole home, an action. False for a room or action there isn't."""
         with self.lock:
-            if action not in ACTIONS or (room != ALL and room not in self.rooms):
+            if not self.knows(room, action):
                 return False
             for i, name in enumerate(sorted(self.rooms) if room == ALL else [room]):
                 self._start(name, action, i * BETWEEN_ROOMS)
@@ -197,6 +207,51 @@ def message(action):
     return json.dumps({"state": "ON", "brightness": brightness, "color_temp": warmth, "transition": FADE})
 
 
+class Allowance:
+    """So many at once, then so many a second, for each asker and for all together."""
+
+    def __init__(self, each=TAPS, everyone=ALL_TAPS, now=time.monotonic):
+        self.each, self.everyone, self.now = each, everyone, now
+        self.left = {}              # asker -> (how many it has left, since when)
+        self.lock = threading.Lock()
+
+    def _left(self, who, most, rate):
+        left, since = self.left.get(who, (most, self.now()))
+        return min(most, left + (self.now() - since) * rate)
+
+    def take(self, who):
+        with self.lock:
+            if len(self.left) > 300:
+                self.left = {k: v for k, v in self.left.items() if k is None or self._left(k, *self.each) < self.each[0]}
+            mine, ours = self._left(who, *self.each), self._left(None, *self.everyone)
+            good = mine >= 1 and ours >= 1
+            self.left[who] = (mine - good, self.now())
+            self.left[None] = (ours - good, self.now())
+            return good
+
+
+class Short:
+    """A connection's incoming side, ended when it has said too much."""
+
+    def __init__(self, stream, most):
+        self.stream, self.left = stream, most
+
+    def _spend(self, said):
+        self.left -= len(said)
+        if self.left < 0:
+            raise ConnectionError("too long")
+        return said
+
+    def readline(self, most=-1):
+        return self._spend(self.stream.readline(min(most, self.left + 1) if most >= 0 else self.left + 1))
+
+    def read(self, most):
+        return self._spend(self.stream.read(most))
+
+    def close(self):
+        self.stream.close()
+
+
 # The page
 
 def _hash(text):
@@ -213,12 +268,17 @@ def policy(html):
 
 def handler(lights, address, html, font, tapped=lambda: None):
     csp = policy(html)
+    allowed = Allowance()
     page = html.encode()
 
     class Page(BaseHTTPRequestHandler):
         server_version = "lights"
         sys_version = ""
-        timeout = 10     # a connection that says nothing is closed
+        timeout = MAX_SECONDS     # a connection that says nothing is closed
+
+        def setup(self):
+            super().setup()
+            self.rfile = Short(self.rfile, MAX_HEAD)
 
         def _own(self):
             """Asked for by this page's own address, not by some other name that leads here."""
@@ -274,9 +334,13 @@ def handler(lights, address, html, font, tapped=lambda: None):
             except (ValueError, KeyError, TypeError):
                 self._answer(400)
                 return
-            if not isinstance(room, str) or not isinstance(action, str) or not lights.do(room, action):
+            if not isinstance(room, str) or not isinstance(action, str) or not lights.knows(room, action):
                 self._answer(400)
                 return
+            if not allowed.take(self.client_address[0]):
+                self._answer(429)
+                return
+            lights.do(room, action)
             tapped()
             self._json(200, lights.state())
 
@@ -291,26 +355,41 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 32
 
     def __init__(self, listening, page):
-        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.open = {}               # a connection -> (whose, since when), oldest first
+        self.lock = threading.Lock()
         super().__init__(listening.getsockname(), page, bind_and_activate=False)
         self.socket.close()
         self.socket = listening
+        threading.Thread(target=self._hang_up_on_the_slow, daemon=True).start()
+
+    def _hang_up(self, connections):
+        for c in connections:
+            self.open.pop(c, None)
+            try:
+                c.shutdown(socket.SHUT_RDWR)      # its thread sees the end, and is done
+            except OSError:
+                pass
+
+    def _hang_up_on_the_slow(self):
+        while True:
+            time.sleep(1)
+            with self.lock:
+                self._hang_up([c for c, (_, since) in self.open.items() if time.monotonic() - since > MAX_SECONDS])
 
     def process_request(self, request, client_address):
-        if not self.slots.acquire(blocking=False):
-            self.shutdown_request(request)
-            return
-        try:
-            super().process_request(request, client_address)
-        except Exception:
-            self.slots.release()
-            raise
+        with self.lock:
+            theirs = [c for c, (whose, _) in self.open.items() if whose == client_address[0]]
+            if len(theirs) >= MAX_OF_ONE:
+                self._hang_up(theirs[:1])
+            elif len(self.open) >= MAX_CONNECTIONS:
+                self._hang_up(list(self.open)[:1])
+            self.open[request] = (client_address[0], time.monotonic())
+        super().process_request(request, client_address)
 
-    def process_request_thread(self, request, client_address):
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self.slots.release()
+    def shutdown_request(self, request):
+        with self.lock:
+            self.open.pop(request, None)
+        super().shutdown_request(request)
 
     def handle_error(self, request, client_address):
         pass     # a phone that hung up
@@ -332,17 +411,43 @@ def connect(lights, host, port, user, password):
 
     hub.on_connect = on_connect
     hub.on_disconnect = lambda *a: lights.connected(False)
-    hub.on_message = lambda c, u, m: lights.heard(m.topic, m.payload)
+
+    def on_message(client, userdata, m):
+        try:
+            lights.heard(m.topic, m.payload)
+        except Exception as e:        # nonsense on the hub must not end the line to it
+            print("a message was not understood:", type(e).__name__, flush=True)
+
+    hub.on_message = on_message
     hub.reconnect_delay_set(1, 5)
     hub.connect_async(host, port, keepalive=20)
     hub.loop_start()
     return hub
 
 
-def later(seconds, function):
-    t = threading.Timer(seconds, function)
-    t.daemon = True
-    t.start()
+class Later:
+    """Does things after a while, one after another on one thread, however many there are."""
+
+    def __init__(self):
+        self.due, self.count, self.change = [], 0, threading.Condition()
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def __call__(self, seconds, function):
+        with self.change:
+            self.count += 1
+            heapq.heappush(self.due, (time.monotonic() + seconds, self.count, function))
+            self.change.notify()
+
+    def _work(self):
+        while True:
+            with self.change:
+                while not self.due or self.due[0][0] > time.monotonic():
+                    self.change.wait(self.due[0][0] - time.monotonic() if self.due else None)
+                function = heapq.heappop(self.due)[2]
+            try:
+                function()
+            except Exception as e:
+                print("a delayed message failed:", type(e).__name__, flush=True)
 
 
 def main():
@@ -358,16 +463,18 @@ def main():
     with open(os.path.join(os.environ["CREDENTIALS_DIRECTORY"], "hub"), encoding="utf-8") as f:
         user, password = f.read().strip().split(":", 1)
     hub = None
-    lights = Lights(lambda topic, said: hub.publish(topic, said) if hub and hub.is_connected() else None, later)
+    lights = Lights(lambda topic, said: hub.publish(topic, said) if hub and hub.is_connected() else None, Later())
     hub = connect(lights, os.environ.get("HUB_HOST", "127.0.0.1"), int(os.environ.get("HUB_PORT", "1883")), user, password)
 
-    marks = os.environ.get("RUNTIME_DIRECTORY")
+    marks = os.environ.get("RUNTIME_DIRECTORY", "/run/backup-lights")
 
     def tapped():
         # When the page was last used: the Wi-Fi isn't switched off under someone's finger.
-        if marks:
-            with open(os.path.join(marks, "tapped"), "w") as f:
+        try:
+            with open(os.path.join(marks, "tapped"), "w", encoding="utf-8") as f:
                 f.write(str(int(time.time())))
+        except OSError:
+            pass
 
     # backup-lights.socket opened it, on the backup Wi-Fi's interface alone; this program may open none itself.
     server = Server(socket.socket(fileno=3), handler(lights, address, html, font, tapped))
