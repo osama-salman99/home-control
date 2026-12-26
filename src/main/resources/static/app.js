@@ -393,11 +393,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   // On a card the tile is the picture alone; the panel names it underneath.
-  // The picture spans the border too: drawn inside it, the browser repeats it into the border, and a white's bright top
-  // showed as a line along the bottom of the tile.
   function tileHtml(s, bare) {
     return '<button class="tile" type="button" data-scene="' + esc(s.id) + '"' + (bare ? ' aria-label="' + esc(s.name) + '"' : '') + '>' +
-      '<span class="tile-art" style="background:' + sceneLook(s) + '; background-origin: border-box"></span>' +
+      '<span class="tile-art" style="background:' + sceneLook(s) + '"></span>' +
       (bare ? '' : '<span class="tile-name">' + esc(s.name) + '</span>') + '</button>';
   }
 
