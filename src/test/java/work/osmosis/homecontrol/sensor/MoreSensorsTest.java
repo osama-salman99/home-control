@@ -137,6 +137,36 @@ class MoreSensorsTest {
     }
 
     @Test
+    void thePageHearsEachSensorInAFewWords(@TempDir Path dir) {
+        Home home = new Home();
+        MoreSensors sensors = sensors(home, dir);
+        HomePresence presence = new HomePresence(sensors);
+        // Neither the living room's sensor nor the third has said anything: the home cannot be called empty.
+        assertThat(presence.sensors()).isEmpty();
+        assertThat(presence.now().empty()).isFalse();
+
+        sensors.setRoom(2, Room.BEDROOM);
+        home.hear("status", "online");
+        home.hear("binary_sensor/ld2412_presence/state", "ON");
+        assertThat(presence.sensors()).singleElement().satisfies(s -> {
+            assertThat(s.number()).isEqualTo(2);
+            assertThat(s.room()).isEqualTo(Room.BEDROOM);
+            assertThat(s.online()).isTrue();
+            assertThat(s.present()).isTrue();
+            assertThat(s.quietSince()).isNull();
+        });
+        assertThat(presence.now().present()).isTrue();
+
+        // Gone quiet: no longer seeing anyone as far as the page goes, and quiet since it was last heard.
+        home.hear("status", "offline");
+        assertThat(presence.sensors()).singleElement().satisfies(s -> {
+            assertThat(s.online()).isFalse();
+            assertThat(s.present()).isFalse();
+            assertThat(s.quietSince()).isNotNull();
+        });
+    }
+
+    @Test
     void eachSensorHasChartsOfItsOwn(@TempDir Path dir) {
         Home home = new Home();
         MoreSensors sensors = sensors(home, dir);

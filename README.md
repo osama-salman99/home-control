@@ -21,6 +21,9 @@ and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's 
   and every sensor is read. All sensors are then placed together: where each hangs, which way it faces and how far it
   leans, also using every moment two of them saw you on the way. A place that does no better than the old one is not used.
   A month after the last walk the phone is reminded to walk again.
+- The floor plan shows who is where from every sensor at once: each sensor's sightings are put on the home's floor
+  through its own place, and two sensors holding the same person count them once. A sensor that stops answering is
+  named on the plan by its room.
 - **Energy.** Each bulb's draw is estimated from how it is set and its model's figures, added up per day, and
   shown with a cost per kWh. Good to about a quarter either way: nothing measures it.
 - **Light history.** One line per change, with what made it: the page, the sensor rule, the daylight rule, or

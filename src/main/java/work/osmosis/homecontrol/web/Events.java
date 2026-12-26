@@ -25,8 +25,10 @@ import work.osmosis.homecontrol.lights.SceneUse;
 import work.osmosis.homecontrol.notify.AirAlert;
 import work.osmosis.homecontrol.reflex.Daylight;
 import work.osmosis.homecontrol.notify.LeftOnAlert;
+import work.osmosis.homecontrol.reflex.People;
 import work.osmosis.homecontrol.reflex.Reflex;
 import work.osmosis.homecontrol.sensor.HomeAir;
+import work.osmosis.homecontrol.sensor.HomePresence;
 import work.osmosis.homecontrol.sensor.Sensors;
 import work.osmosis.homecontrol.laundry.Laundry;
 import work.osmosis.homecontrol.laundry.Machine;
@@ -63,6 +65,8 @@ public class Events {
     private final Sensors sensors;
     private final HomeAir homeAir;
     private final Reflex reflex;
+    private final People people;
+    private final HomePresence presence;
     private final AirAlert air;
     private final LeftOnAlert leftOn;
     private final Daylight daylight;
@@ -74,6 +78,7 @@ public class Events {
     private volatile HomeAir.Now sentAir;
     /** The areas last sent, likewise. */
     private volatile List<String> sentWhere = List.of();
+    private volatile List<HomePresence.Status> sentSensors = List.of();
     /** The brightest daytime minute last sent: it moves only when a brighter minute comes along. */
     private volatile Float sentBrightest;
     private final Set<Stream> streams = ConcurrentHashMap.newKeySet();
@@ -114,7 +119,8 @@ public class Events {
         }
     }
 
-    public Events(LightGateway gateway, Lights lights, SpeakerGateway speaker, Sensors sensors, HomeAir homeAir, Reflex reflex, AirAlert air,
+    public Events(LightGateway gateway, Lights lights, SpeakerGateway speaker, Sensors sensors, HomeAir homeAir, Reflex reflex, People people,
+                  HomePresence presence, AirAlert air,
                   LeftOnAlert leftOn, Daylight daylight, Access access, Laundry laundry, SceneUse used,
                   @Value("${home.events.recheck-seconds:5}") long recheckSeconds) {
         this.access = access;
@@ -126,6 +132,8 @@ public class Events {
         this.sensors = sensors;
         this.homeAir = homeAir;
         this.reflex = reflex;
+        this.people = people;
+        this.presence = presence;
         this.air = air;
         this.leftOn = leftOn;
         gateway.listen(this::changed);
@@ -185,6 +193,7 @@ public class Events {
         if (summary != null) {
             send(stream, SseEmitter.event().name("sensor").data(summary, MediaType.APPLICATION_JSON));
         }
+        send(stream, SseEmitter.event().name("sensors").data(presence.sensors(), MediaType.APPLICATION_JSON));
         send(stream, SseEmitter.event().name("reflex").data(reflex.state(), MediaType.APPLICATION_JSON));
         send(stream, SseEmitter.event().name("where").data(where(), MediaType.APPLICATION_JSON));
         send(stream, SseEmitter.event().name("air").data(air.levels(), MediaType.APPLICATION_JSON));
@@ -241,14 +250,15 @@ public class Events {
 
     private void sensorChanged() {
         Sensors.Summary next = sensors.summary();
-        if ((next != null && !next.equals(sentSummary)) || !homeAir.now().equals(sentAir) || !where().equals(sentWhere)) {
+        if ((next != null && !next.equals(sentSummary)) || !homeAir.now().equals(sentAir) || !where().equals(sentWhere)
+                || !presence.sensors().equals(sentSensors)) {
             changed();
         }
     }
 
-    /** The area each person the sensor sees is in, in a steady order so a reordering alone sends nothing. */
+    /** The area each person any sensor sees is in, in a steady order so a reordering alone sends nothing. */
     private List<String> where() {
-        return reflex.areas(sensors.reading()).stream().sorted().toList();
+        return people.areas();
     }
 
     private void broadcast() {
@@ -268,6 +278,8 @@ public class Events {
         sentBrightest = brightest;
         List<String> where = where();
         sentWhere = where;
+        List<HomePresence.Status> each = presence.sensors();
+        sentSensors = each;
         Reflex.Following following = reflex.following();
         List<String> five = used.top();
         for (Stream e : streams) {
@@ -297,6 +309,7 @@ public class Events {
             if (summary != null) {
                 send(e, SseEmitter.event().name("sensor").data(summary, MediaType.APPLICATION_JSON));
             }
+            send(e, SseEmitter.event().name("sensors").data(each, MediaType.APPLICATION_JSON));
             send(e, SseEmitter.event().name("reflex").data(rule, MediaType.APPLICATION_JSON));
             send(e, SseEmitter.event().name("where").data(where, MediaType.APPLICATION_JSON));
             send(e, SseEmitter.event().name("air").data(levels, MediaType.APPLICATION_JSON));

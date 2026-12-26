@@ -62,8 +62,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // switch for the lights following the sensor. The two screens have no such card: the whole home's sheet opens from the middle of the ring round
   // the round power button, and carries that switch itself.
   var homeCard = null;
-  // The area of the floor plan each person it follows is in ("LIVING_ROOM", "BEDROOM", ...), from the rule.
+  // The area of the floor plan each person the sensors see is in ("LIVING_ROOM", "BEDROOM", ...), one entry a person:
+  // every sensor's sightings, joined on the server so someone two sensors hold counts once.
   var where = [];
+  // Every sensor in a few words: its room, whether it answers and sees someone, and since when it has been quiet.
+  var sensorsNow = [];
   // The flat's floor plan (/flat.js), shared with the 3D view; the card's map is drawn once it has loaded.
   var flat = null;
   // The lights rule: which rooms follow the sensor and what it takes the room to be; what the page has just asked
@@ -744,6 +747,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     laundry: function (d) { takeLaundry(d); },
     homeair: function (d) { homeAir = d; paintAirCard(); },
     sensor: function (d) { takeSensor(d); },
+    sensors: function (d) { sensorsNow = Array.isArray(d) ? d : []; paintSensorCard(); },
     reflex: function (d) { takeReflex(d); },
     follow: function (d) { takeReflex(d); },
     air: function (d) { takeLevels(d); },
@@ -2747,9 +2751,15 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return !!sensor && !sensor.online && (!sensor.quietSince || Date.now() - Date.parse(sensor.quietSince) >= AWAY_MS);
   }
 
+  // Whether one sensor has been quiet for so long that it is off rather than failing.
+  function quietLong(x) { return !x.quietSince || Date.now() - Date.parse(x.quietSince) >= AWAY_MS; }
+
+  // What a sensor is called in a note about it: by its room once it has one.
+  function sensorWord(x) { return roomName(x.room) ? roomName(x.room) + ' sensor' : 'Sensor ' + x.number; }
+
   // When it went quiet: the time today, the weekday this week, else the date.
-  function offSince(lead) {
-    var at = sensor && sensor.quietSince ? new Date(sensor.quietSince) : null;
+  function offSince(lead, since) {
+    var at = since ? new Date(since) : null;
     if (!at || isNaN(at)) { return lead; }
     var now = new Date(), days = (now - at) / 86400000;
     if (at.toDateString() === now.toDateString()) { return lead + ' since ' + at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
@@ -2761,20 +2771,31 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // same areas. A problem (not answering, stuffy air) is said only while it is so.
   function paintSensorCard() {
     if (!sensorCard || !sensor) { return; }
-    var s = sensor, n = s.online ? counts() : {}, line = '', away = sensorAway();
+    // Every sensor counts: the home's line and the plan go by all of them, each watching its own room.
+    var all = sensorsNow.length ? sensorsNow : [sensor];
+    var up = all.filter(function (x) { return x.online; }), down = all.filter(function (x) { return !x.online; });
+    var failing = down.filter(function (x) { return !quietLong(x); }), seen = up.filter(function (x) { return x.present; });
+    var n = up.length ? counts() : {}, line = '';
     var named = flat ? flat.AREAS.filter(function (a) { return n[a.id]; }) : [];
+    var latest = down.map(function (x) { return x.quietSince; }).filter(Boolean).sort().pop();
     // Still within the half hour: look again when it is up, as nothing else will arrive from a quiet sensor.
     clearTimeout(awayTimer);
-    if (!s.online && !away) {
-      awayTimer = setTimeout(function () { paintAirCard(); render(); }, AWAY_MS - (Date.now() - Date.parse(s.quietSince)) + 500);
+    if (failing.length) {
+      var soonest = Math.min.apply(null, failing.map(function (x) { return AWAY_MS - (Date.now() - Date.parse(x.quietSince)); }));
+      awayTimer = setTimeout(function () { paintAirCard(); render(); }, soonest + 500);
     }
-    if (!s.online) { line = away ? state(offSince('Off')) : tag('Not answering', true); }
+    // One of several is quiet: which room nobody watches now. Calm once it has been off for long, a warning before.
+    var gone = !up.length ? '' : down.map(function (x) {
+      return quietLong(x) ? state(sensorWord(x) + ' off') : tag(sensorWord(x) + ' not answering', true);
+    }).join('');
+    if (!up.length) { line = failing.length ? tag('Not answering', true) : state(offSince('Off', latest)); }
     else if (named.length) {
       line = named.map(function (a) {
         return '<span class="tag state on">' + esc(a.name) + (n[a.id] > 1 ? '<span class="count">' + PERSON + n[a.id] + '</span>' : '') + '</span>';
       }).join('');
-    } else if (s.present) { line = state(s.still ? 'Someone still' : 'Someone here', true); }
+    } else if (seen.length) { line = state(seen.every(function (x) { return x.still; }) ? 'Someone still' : 'Someone here', true); }
     else { line = state('Nobody seen'); }
+    line += gone;
     if (homeAir.co2 != null && homeAir.co2 >= STUFFY) { line += tag('Open a window', true); }
     var panel = sensorPanel();
     if (panel && !sheet.live) { setHtml(panel.querySelector('.head .sub'), line); }
@@ -2782,11 +2803,12 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       g.closest('.mini, .tcol').classList.toggle('away', homeAir[g.getAttribute('data-air')] == null);
     });
     if (planEl) {
-      setHtml(planEl.querySelector('.plan-note'), s.online ? '' : away ? state(offSince('Sensor off')) : tag('Sensor not answering', true));
+      var word = all.length > 1 ? 'Sensors' : 'Sensor';
+      setHtml(planEl.querySelector('.plan-note'), up.length ? gone : failing.length ? tag(word + ' not answering', true) : state(offSince(word + ' off', latest)));
     }
     var svg = planEl && planEl.querySelector('.plan-art svg');
     if (!svg) { return; }
-    planEl.classList.toggle('blind', !s.online);
+    planEl.classList.toggle('blind', !up.length);
     planEl.querySelectorAll('.proom').forEach(function (r) { r.classList.toggle('here', !!n[r.getAttribute('data-area')]); });
     // Upright, the people stand as dots under their room's icon, so they never hide behind it.
     if (upright) {
@@ -5531,7 +5553,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // tapped until the fresh stream has spoken and the opening has played; then the fresh news is drawn in place.
   var snap = window.osmosisSnap || null;
   var KEPT_FOR = 3 * 864e5;
-  var STREAM_ORDER = ['house', 'used', 'speaker', 'laundry', 'homeair', 'sensor', 'reflex', 'follow', 'where', 'air', 'lefton', 'brightest', 'daylight'];
+  var STREAM_ORDER = ['house', 'used', 'speaker', 'laundry', 'homeair', 'sensor', 'sensors', 'reflex', 'follow', 'where', 'air', 'lefton', 'brightest', 'daylight'];
   var lastSaid = {}, keepSoon = 0, keptScenes = null, wholeStarted = false;
   var holding = false, batching = false, replaying = false, heldQ = [], meReady = false, freshIn = false, freshTimer = 0;
   var mapIn = null;

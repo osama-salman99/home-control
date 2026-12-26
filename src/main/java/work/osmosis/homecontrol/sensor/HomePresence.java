@@ -1,6 +1,9 @@
 package work.osmosis.homecontrol.sensor;
 
+import java.time.Instant;
+import java.util.List;
 import org.springframework.stereotype.Service;
+import work.osmosis.homecontrol.reflex.FloorPlan;
 
 /**
  * Whether anyone is home, worked out from every sensor: someone is as soon as any one of them sees a person, in
@@ -16,6 +19,13 @@ public class HomePresence {
         public boolean empty() {
             return online && !present;
         }
+    }
+
+    /**
+     * One sensor in a few words, for the page's floor plan: its number and room (null for none yet), whether it answers
+     * and sees someone, moving or still, and since when it has been quiet (null while it answers).
+     */
+    public record Status(int number, FloorPlan.Room room, boolean online, boolean present, boolean still, Instant quietSince) {
     }
 
     private final MoreSensors sensors;
@@ -37,6 +47,14 @@ public class HomePresence {
             present |= s.present();
         }
         return new Now(online && heard > 0, present);
+    }
+
+    /** Every sensor in a few words, lowest number first; one that has never said anything is left out. */
+    public List<Status> sensors() {
+        return sensors.all().stream().filter(e -> e.now() != null)
+                .map(e -> new Status(e.number(), e.room(), e.now().online(), e.now().online() && e.now().present(),
+                        e.now().online() && e.now().still(), e.now().online() ? null : e.now().quietSince()))
+                .toList();
     }
 
     /** When any sensor saw anyone over the days kept, a letter a minute. */
