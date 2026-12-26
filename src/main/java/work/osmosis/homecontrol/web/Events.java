@@ -26,6 +26,7 @@ import work.osmosis.homecontrol.notify.AirAlert;
 import work.osmosis.homecontrol.reflex.Daylight;
 import work.osmosis.homecontrol.notify.LeftOnAlert;
 import work.osmosis.homecontrol.reflex.Reflex;
+import work.osmosis.homecontrol.sensor.HomeAir;
 import work.osmosis.homecontrol.sensor.Sensors;
 import work.osmosis.homecontrol.laundry.Laundry;
 import work.osmosis.homecontrol.laundry.Machine;
@@ -60,6 +61,7 @@ public class Events {
     private final SpeakerGateway speaker;
     private final Laundry laundry;
     private final Sensors sensors;
+    private final HomeAir homeAir;
     private final Reflex reflex;
     private final AirAlert air;
     private final LeftOnAlert leftOn;
@@ -68,6 +70,8 @@ public class Events {
     private final SceneUse used;
     /** The summary last sent, so the sensor's many small changes go out only when the card would change. */
     private volatile Sensors.Summary sentSummary;
+    /** The whole home's air and light last sent, likewise. */
+    private volatile HomeAir.Now sentAir;
     /** The areas last sent, likewise. */
     private volatile List<String> sentWhere = List.of();
     /** The brightest daytime minute last sent: it moves only when a brighter minute comes along. */
@@ -110,7 +114,7 @@ public class Events {
         }
     }
 
-    public Events(LightGateway gateway, Lights lights, SpeakerGateway speaker, Sensors sensors, Reflex reflex, AirAlert air,
+    public Events(LightGateway gateway, Lights lights, SpeakerGateway speaker, Sensors sensors, HomeAir homeAir, Reflex reflex, AirAlert air,
                   LeftOnAlert leftOn, Daylight daylight, Access access, Laundry laundry, SceneUse used,
                   @Value("${home.events.recheck-seconds:5}") long recheckSeconds) {
         this.access = access;
@@ -120,6 +124,7 @@ public class Events {
         this.speaker = speaker;
         this.laundry = laundry;
         this.sensors = sensors;
+        this.homeAir = homeAir;
         this.reflex = reflex;
         this.air = air;
         this.leftOn = leftOn;
@@ -127,7 +132,7 @@ public class Events {
         if (speaker != gateway) {
             speaker.listen(this::changed);
         }
-        sensors.watch(this::sensorChanged);
+        homeAir.watch(this::sensorChanged);
         reflex.listen(this::changed);
         air.listen(this::changed);
         leftOn.listen(this::changed);
@@ -175,6 +180,8 @@ public class Events {
             send(stream, SseEmitter.event().name("laundry").data(machines, MediaType.APPLICATION_JSON));
         }
         Sensors.Summary summary = sensors.summary();
+        // Before the sensor, whose word draws the two tiles.
+        send(stream, SseEmitter.event().name("homeair").data(homeAir.now(), MediaType.APPLICATION_JSON));
         if (summary != null) {
             send(stream, SseEmitter.event().name("sensor").data(summary, MediaType.APPLICATION_JSON));
         }
@@ -234,7 +241,7 @@ public class Events {
 
     private void sensorChanged() {
         Sensors.Summary next = sensors.summary();
-        if ((next != null && !next.equals(sentSummary)) || !where().equals(sentWhere)) {
+        if ((next != null && !next.equals(sentSummary)) || !homeAir.now().equals(sentAir) || !where().equals(sentWhere)) {
             changed();
         }
     }
@@ -250,6 +257,8 @@ public class Events {
         List<Machine> machines = laundry.machines();
         Sensors.Summary summary = sensors.summary();
         sentSummary = summary;
+        HomeAir.Now whole = homeAir.now();
+        sentAir = whole;
         Reflex.State rule = reflex.state();
         AirAlert.Levels levels = air.levels();
         LeftOnAlert.Settings left = leftOn.settings();
@@ -284,6 +293,7 @@ public class Events {
             if (!machines.isEmpty()) {
                 send(e, SseEmitter.event().name("laundry").data(machines, MediaType.APPLICATION_JSON));
             }
+            send(e, SseEmitter.event().name("homeair").data(whole, MediaType.APPLICATION_JSON));
             if (summary != null) {
                 send(e, SseEmitter.event().name("sensor").data(summary, MediaType.APPLICATION_JSON));
             }

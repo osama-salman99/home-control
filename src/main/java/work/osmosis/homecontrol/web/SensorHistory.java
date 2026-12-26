@@ -42,15 +42,12 @@ public class SensorHistory {
         return history.frames(at, seconds);
     }
 
-    /** The CO2 level ({@code co2}) or the light ({@code light}) over the last hour ({@code 1h}), day ({@code 1d}) or week ({@code 7d}), for a chart. */
-    @GetMapping("/api/sensor/air")
-    public History.Series air(@RequestParam(defaultValue = "co2") String what, @RequestParam(defaultValue = "1d") String range) {
-        History.Air air = switch (what) {
+    static History.Air what(String what) {
+        return switch (what) {
             case "co2" -> History.Air.CO2;
             case "light" -> History.Air.LIGHT;
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "what is co2 or light");
         };
-        return history.series(air, span(range));
     }
 
     static History.Span span(String range) {

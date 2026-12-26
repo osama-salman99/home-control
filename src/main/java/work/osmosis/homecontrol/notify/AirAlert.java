@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
@@ -26,10 +27,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import work.osmosis.homecontrol.handover.Handover;
 import work.osmosis.homecontrol.handover.Standby;
-import work.osmosis.homecontrol.sensor.Sensors;
+import work.osmosis.homecontrol.reflex.FloorPlan;
+import work.osmosis.homecontrol.sensor.HomeAir;
 
 /**
- * Tells the phone when the air in the sensor's room wants a window opened: once the sensor's CO2 level has stayed above
+ * Tells the phone when the air in a room wants a window opened: once the stuffiest room's CO2 level ({@link HomeAir}) has stayed above
  * the notify level for {@link #HOLD} (800 ppm unless the owner picks another on the page), and not again until it
  * has come back down {@link #SETTLE} ppm below it, so a level hovering around the line sends one notification, not
  * one per reading. It also keeps the level the page calls stuffy, which only the page uses.
@@ -72,7 +74,7 @@ public class AirAlert implements Handover {
         }
     }
 
-    private final Sensors sensors;
+    private final HomeAir air;
     private final WebPush push;
     private final Ntfy ntfy;
     private final Path file;
@@ -90,9 +92,9 @@ public class AirAlert implements Handover {
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 
     @Autowired
-    public AirAlert(Sensors sensors, WebPush push, Ntfy ntfy, @Value("${home.alerts.file:data/air-alert.json}") String file,
+    public AirAlert(HomeAir air, WebPush push, Ntfy ntfy, @Value("${home.alerts.file:data/air-alert.json}") String file,
                     Standby standby) {
-        this(sensors, push, ntfy, file.isBlank() ? null : Path.of(file), Instant::now, Executors.newSingleThreadExecutor(r -> {
+        this(air, push, ntfy, file.isBlank() ? null : Path.of(file), Instant::now, Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "air-alert");
             t.setDaemon(true);
             return t;
@@ -100,15 +102,15 @@ public class AirAlert implements Handover {
         this.standby = standby;
     }
 
-    AirAlert(Sensors sensors, WebPush push, Ntfy ntfy, Path file, Supplier<Instant> clock, Executor sender) {
-        this.sensors = sensors;
+    AirAlert(HomeAir air, WebPush push, Ntfy ntfy, Path file, Supplier<Instant> clock, Executor sender) {
+        this.air = air;
         this.push = push;
         this.ntfy = ntfy;
         this.file = file;
         this.clock = clock;
         this.sender = sender;
         load();
-        sensors.watch(this::onReading);
+        air.watch(this::onReading);
     }
 
     public synchronized Levels levels() {
@@ -159,8 +161,11 @@ public class AirAlert implements Handover {
     }
 
     void onReading() {
-        Sensors.Summary s = sensors.summary();
-        if (!standby.active() || s == null || !s.online() || s.co2() == null) {
+        if (!standby.active()) {
+            return;
+        }
+        HomeAir.Now s = air.now();
+        if (s.co2() == null) {
             return;
         }
         long co2 = Math.round(s.co2());
@@ -192,7 +197,7 @@ public class AirAlert implements Handover {
             save();
         }
         log.info("CO2 has been above {} ppm for a minute ({} now); telling the phone", high, co2);
-        sender.execute(() -> tell(co2, high));
+        sender.execute(() -> tell(co2, s.room(), high));
     }
 
     static boolean night(Instant t) {
@@ -200,9 +205,10 @@ public class AirAlert implements Handover {
         return h >= QUIET_FROM || h < QUIET_UNTIL;
     }
 
-    private void tell(long co2, int high) {
+    private void tell(long co2, FloorPlan.Room room, int high) {
         String title = "CO₂ above " + high + " ppm";
-        String body = "The living room is at " + co2 + " ppm. A window open for a few minutes clears it.";
+        String where = room == null ? "home" : room.name().toLowerCase(Locale.ROOT).replace('_', ' ');
+        String body = "The " + where + " is at " + co2 + " ppm. A window open for a few minutes clears it.";
         // The ntfy topic is public to anyone who guesses its name, so it never carries a reading or a room.
         if (!push.send(title, body, "/", "co2") && !ntfy.send("Home Control", "Open the app to see an alert.", SiteAddress.url())) {
             log.warn("Could not tell the phone the CO2 is high");

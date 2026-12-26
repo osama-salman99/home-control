@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -82,6 +83,7 @@ public class MoreSensors implements Handover {
     private final Map<Integer, Recorder> recorders = new TreeMap<>();
     private final Map<Integer, History> histories = new TreeMap<>();
     private final Map<Integer, FloorPlan.Room> rooms = new TreeMap<>();
+    private final List<Runnable> watchers = new CopyOnWriteArrayList<>();
     private final ObjectMapper json = new ObjectMapper();
 
     @Autowired
@@ -106,6 +108,8 @@ public class MoreSensors implements Handover {
             }
             gateway.watchMore(n -> recorders.get(n).capture());
         }
+        gateway.watchMore(n -> watchers.forEach(Runnable::run));
+        followed.watch(() -> watchers.forEach(Runnable::run));
         load();
     }
 
@@ -122,10 +126,23 @@ public class MoreSensors implements Handover {
         return out;
     }
 
-    /** The CO2 one sensor measured, as a chart; null when nothing is recorded for it. */
-    public History.Series co2(int number, History.Span span) {
+    /** The CO2 or the light one sensor measured, as a chart; null when nothing is recorded for it. */
+    public History.Series series(int number, History.Air what, History.Span span) {
         History h = histories.get(number);
-        return h == null ? null : h.series(History.Air.CO2, span);
+        return h == null ? null : h.series(what, span);
+    }
+
+    /** Every sensor's number, lowest first. */
+    public List<Integer> numbers() {
+        List<Integer> out = new ArrayList<>(gateway.more());
+        out.add(gateway.number());
+        out.sort(null);
+        return out;
+    }
+
+    /** Called after any sensor's reading changes, the followed one's too. */
+    public void watch(Runnable onReading) {
+        watchers.add(onReading);
     }
 
     /** When one sensor saw anyone over the days kept, a letter a minute; null when nothing is recorded for it. */

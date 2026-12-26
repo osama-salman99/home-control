@@ -50,7 +50,7 @@ class MoreSensorsTest {
 
         @Override
         public void watchMore(IntConsumer onReading) {
-            listener = onReading;
+            listener = listener.andThen(onReading);
         }
     }
 
@@ -112,15 +112,15 @@ class MoreSensorsTest {
     }
 
     @Test
-    void eachSensorHasACo2ChartOfItsOwn(@TempDir Path dir) {
+    void eachSensorHasChartsOfItsOwn(@TempDir Path dir) {
         Home home = new Home();
         MoreSensors sensors = sensors(home, dir);
         home.hear("status", "online");
         home.hear("sensor/co2/state", "612");
         sensors.stop();
-        assertThat(sensors.co2(2, History.Span.HOUR).mean()).hasSize(240);
-        assertThat(sensors.co2(1, History.Span.HOUR).mean()).allMatch(Objects::isNull);
-        assertThat(sensors.co2(4, History.Span.HOUR)).isNull();
+        assertThat(sensors.series(2, History.Air.CO2, History.Span.HOUR).mean()).hasSize(240);
+        assertThat(sensors.series(1, History.Air.CO2, History.Span.HOUR).mean()).allMatch(Objects::isNull);
+        assertThat(sensors.series(4, History.Air.CO2, History.Span.HOUR)).isNull();
     }
 
     @Test
@@ -146,7 +146,7 @@ class MoreSensorsTest {
         assertThat(sensors.all()).extracting(MoreSensors.Entry::number).containsExactly(1, 2, 3);
         assertThat(sensors.all()).extracting(MoreSensors.Entry::followed).containsExactly(false, false, true);
         assertThat(sensors.has(3)).isTrue();
-        assertThat(sensors.co2(3, History.Span.HOUR)).isNotNull();
+        assertThat(sensors.series(3, History.Air.CO2, History.Span.HOUR)).isNotNull();
         LivingSensorTest.say(first, "status", "online");
         home.listener.accept(1);
         sensors.stop();

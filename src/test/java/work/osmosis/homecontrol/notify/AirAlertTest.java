@@ -18,7 +18,12 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import work.osmosis.homecontrol.handover.Standby;
+import work.osmosis.homecontrol.reflex.FloorPlan;
+import work.osmosis.homecontrol.sensor.History;
+import work.osmosis.homecontrol.sensor.HomeAir;
 import work.osmosis.homecontrol.sensor.LivingSensor;
+import work.osmosis.homecontrol.sensor.MoreSensors;
 import work.osmosis.homecontrol.sensor.Reading;
 import work.osmosis.homecontrol.sensor.SensorGateway;
 import work.osmosis.homecontrol.sensor.Sensors;
@@ -30,7 +35,13 @@ class AirAlertTest {
     Path dir;
 
     final FakeSensor radar = new FakeSensor();
-    final Sensors sensors = new Sensors(radar);
+    final MoreSensors sensors = new MoreSensors(radar, new Sensors(radar), new History("", 7), "", "", 1, 1, Standby.alone());
+    final HomeAir air = new HomeAir(sensors);
+
+    AirAlertTest() {
+        sensors.setRoom(1, FloorPlan.Room.LIVING_ROOM);
+        sensors.setRoom(2, FloorPlan.Room.BEDROOM);
+    }
     final WebPush push = mock(WebPush.class);
     final Ntfy ntfy = mock(Ntfy.class);
     // 10:00 in the home's time zone (UTC+1): the day, when the phone is told at once.
@@ -38,7 +49,7 @@ class AirAlertTest {
 
     AirAlert alert() {
         // Sends right away, on the test's thread.
-        return new AirAlert(sensors, push, ntfy, dir.resolve("air-alert.json"), () -> now, Runnable::run);
+        return new AirAlert(air, push, ntfy, dir.resolve("air-alert.json"), () -> now, Runnable::run);
     }
 
     void after(Duration d, int co2) {
@@ -170,6 +181,17 @@ class AirAlertTest {
     }
 
     @Test
+    void theStuffiestRoomIsTheOneTold() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        alert();
+        radar.bedroom(990);
+        after(Duration.ZERO, 600);
+        after(Duration.ofMinutes(2), 610);
+
+        verify(push).send("CO₂ above 800 ppm", "The bedroom is at 990 ppm. A window open for a few minutes clears it.", "/", "co2");
+    }
+
+    @Test
     void anOfflineSensorCountsForNothing() {
         alert();
         after(Duration.ZERO, 900);
@@ -184,6 +206,7 @@ class AirAlertTest {
 
     static class FakeSensor implements SensorGateway {
         final LivingSensor sensor = new LivingSensor();
+        final LivingSensor bedroom = new LivingSensor();
         final List<Runnable> watchers = new ArrayList<>();
 
         @Override
@@ -194,6 +217,21 @@ class AirAlertTest {
         @Override
         public void watch(Runnable onReading) {
             watchers.add(onReading);
+        }
+
+        @Override
+        public List<Integer> more() {
+            return List.of(2);
+        }
+
+        @Override
+        public Reading more(int number) {
+            return bedroom.reading();
+        }
+
+        void bedroom(int ppm) {
+            bedroom.accept("status", "online".getBytes(StandardCharsets.UTF_8));
+            bedroom.accept("sensor/co2/state", String.valueOf(ppm).getBytes(StandardCharsets.UTF_8));
         }
 
         void co2(int ppm) {

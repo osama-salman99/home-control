@@ -11,17 +11,20 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import work.osmosis.homecontrol.sensor.History;
+import work.osmosis.homecontrol.sensor.HomeAir;
 import work.osmosis.homecontrol.sensor.MoreSensors;
 
-/** The home's sensors by number, what each says and sees now, its CO2 over time, and the room the owner picked for it. */
+/** The home's sensors by number, what each says and sees now, its air and light over time, and the room the owner picked for it. */
 @RestController
 @RequiresPrivilege(Access.VIEW)
 public class SensorList {
 
     private final MoreSensors sensors;
+    private final HomeAir air;
 
-    public SensorList(MoreSensors sensors) {
+    public SensorList(MoreSensors sensors, HomeAir air) {
         this.sensors = sensors;
+        this.air = air;
     }
 
     @GetMapping("/api/sensors")
@@ -29,9 +32,20 @@ public class SensorList {
         return sensors.all();
     }
 
-    @GetMapping("/api/sensors/{number}/co2")
-    public History.Series co2(@PathVariable int number, @RequestParam(defaultValue = "1d") String range) {
-        return recorded(number, sensors.co2(number, SensorHistory.span(range)));
+    /**
+     * The whole home's CO2 level ({@code co2}, the stuffiest room's) or light ({@code light}, the rooms' average) over
+     * the last hour ({@code 1h}), day ({@code 1d}) or week ({@code 7d}), for a chart.
+     */
+    @GetMapping("/api/sensors/air")
+    public HomeAir.Series air(@RequestParam(defaultValue = "co2") String what, @RequestParam(defaultValue = "1d") String range) {
+        return air.series(SensorHistory.what(what), SensorHistory.span(range));
+    }
+
+    /** One sensor's own, likewise. */
+    @GetMapping("/api/sensors/{number}/air")
+    public History.Series air(@PathVariable int number, @RequestParam(defaultValue = "co2") String what,
+                              @RequestParam(defaultValue = "1d") String range) {
+        return recorded(number, sensors.series(number, SensorHistory.what(what), SensorHistory.span(range)));
     }
 
     /** One letter a minute for the days kept, as {@code /api/sensor/history} gives for the first sensor. */

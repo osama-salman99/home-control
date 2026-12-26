@@ -39,7 +39,7 @@ public class DemoSensor implements SensorGateway {
     public DemoSensor() {
         say("status", "online");
         say(2, "status", "online");
-        say(3, "status", "offline");
+        say(3, "status", "online");
         tick();
         timer.scheduleAtFixedRate(this::tick, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS);
     }
@@ -91,6 +91,16 @@ public class DemoSensor implements SensorGateway {
         say(2, "binary_sensor/ld2450_presence/state", "ON");
         say(2, "binary_sensor/ld2450_moving_target/state", "ON");
         say(2, "sensor/ltr390_light/state", "40");
+        // The third sees someone lying still, in a stuffier room with the light off.
+        say(3, "sensor/ld2450_target-1_x/state", "-600");
+        say(3, "sensor/ld2450_target-1_y/state", mm(2.4 + 0.05 * Math.sin(t)));
+        say(3, "sensor/ld2450_target-1_speed/state", "0");
+        say(3, "binary_sensor/ld2450_presence/state", "ON");
+        say(3, "binary_sensor/ld2412_presence/state", "ON");
+        say(3, "binary_sensor/ld2412_still_target/state", "ON");
+        say(3, "sensor/ld2412_still_distance/state", "247");
+        say(3, "sensor/co2/state", String.valueOf(840 + (int) (t / 20) % 60));
+        say(3, "sensor/ltr390_light/state", "0.4");
     }
 
     private static String mm(double metres) {

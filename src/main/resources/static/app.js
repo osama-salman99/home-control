@@ -35,6 +35,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var BEDTIME_CHOICES = [1260, 1320, 1380, 0, 60, 120];
   var TARGET = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/></svg>';
   var airRange = '1d';
+  // The whole home's air and light, worked out from every sensor: the stuffiest room's CO₂ and which room, and the rooms'
+  // average light.
+  var homeAir = { co2: null, sensor: null, room: null, light: null };
   var airSeries = null;
   // The range the drawn lines are for: the old ones stay up, faded, while a newly picked range loads.
   var airSeriesRange = null;
@@ -740,6 +743,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     house: function (d) { take(d); },
     speaker: function (d) { takeSpeaker(d); },
     laundry: function (d) { takeLaundry(d); },
+    homeair: function (d) { homeAir = d; paintAirCard(); },
     sensor: function (d) { takeSensor(d); },
     reflex: function (d) { takeReflex(d); },
     follow: function (d) { takeReflex(d); },
@@ -1033,8 +1037,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     { what: 'light', label: 'Light', fmt: lux, least: 1, spread: false,
       // The brightest by day, marked with a sun, and by day where the lamps aim to keep the room: the picked share of it.
       // Evening and night keep a fixed level, so no aim is drawn then.
+      // They are the living room's, whose sensor the lamps go by.
       lines: function () {
-        if (brightest == null) { return []; }
+        if (brightest == null || !lampsTab()) { return []; }
         var day = plan.part === 'DAY';
         var out = [{ at: brightest, icon: SUN, name: 'Brightest by day', now: day, fit: true }];
         if (day) { out.push({ at: brightest * plan.day / 100, icon: TARGET, name: 'Lamps aim for', now: true, aim: true, fit: true }); }
@@ -1155,7 +1160,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // most the room held this week, on a log scale so dusk and noon both show.
   function paintAirCard() {
     if (!sensorCard || !sensor) { return; }
-    var c = sensor.online ? sensor.co2 : null, l = sensor.online ? sensor.light : null;
+    var c = homeAir.co2, l = homeAir.light;
     var g = sensorCard.querySelector('[data-air="co2"]');
     var level = c == null ? null : co2Level(c);
     g.querySelector('b').textContent = c == null ? '\u2013' : Math.round(c);
@@ -1163,13 +1168,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     g.classList.toggle('near', level === 'near');
     g.classList.toggle('bad', level === 'bad');
     g.querySelector('.level em').style.left = Math.min(100, (STUFFY - OUTSIDE) / (1400 - OUTSIDE) * 100) + '%';
-    g.title = c == null ? 'Waiting for the sensor' : level === 'bad' ? 'Stuffy: open a window' : 'Stuffy from ' + STUFFY + ' ppm';
+    g.title = c == null ? 'Waiting for the sensors' : (roomName(homeAir.room) ? roomName(homeAir.room) + ' is the stuffiest room. ' : '') +
+      (level === 'bad' ? 'Stuffy: open a window' : 'Stuffy from ' + STUFFY + ' ppm');
     var t = sensorCard.querySelector('[data-air="light"]');
     var top = Math.max(brightest || 0, l || 0, 50);
     t.querySelector('b').textContent = l == null ? '\u2013' : lux(l).replace(' lux', '');
     t.style.setProperty('--w', l == null ? '0%' : (Math.max(0.03, Math.log10(1 + l) / Math.log10(1 + top)) * 100) + '%');
-    t.title = brightest == null ? 'How bright it is where the sensor stands'
-      : 'The bar ends at ' + lux(brightest) + ', the brightest by day this week';
+    t.title = 'How bright the rooms are on average';
     paintSensorCard();
     paintNowAim();
   }
@@ -1180,12 +1185,12 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function paintNowAim() {
     var box = sheet && sheet.target.kind === 'air' && sheet.el.querySelector('.now-aim');
     if (!box) { return; }
-    var l = sensor && sensor.online ? sensor.light : null;
+    var of = sensorOf(sheet.tab), l = !sheet.tab ? homeAir.light : of && of.now && of.now.online ? of.now.light : null;
     var day = plan.part === 'DAY';
-    var aim = day && brightest != null ? brightest * plan.day / 100 : null;
+    var aim = day && lampsTab() && brightest != null ? brightest * plan.day / 100 : null;
     var now = box.querySelector('.now'), at = box.querySelector('.aim');
     now.querySelector('b').textContent = l == null ? '\u2013' : lux(l);
-    now.title = 'The sensor now';
+    now.title = sheet.tab ? 'The sensor now' : 'The rooms now, on average';
     var icon = day ? TARGET : plan.part === 'NIGHT' ? MOON : SUNSET;
     if (at.getAttribute('data-icon') !== plan.part) {
       at.innerHTML = icon + '<b></b>';
@@ -1222,6 +1227,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       '<div class="grab" aria-hidden="true"></div>' +
       '<div class="head"><div class="names"><h2 id="panel-title">' + (what === 'co2' ? 'Air' : 'Light') + '</h2><p class="sub"></p></div>' +
         '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
+      '<div class="stabs" role="tablist" aria-label="Which room" hidden></div>' +
       '<div class="panel-body air-body">' +
       (what === 'co2' ? '<div class="levels">' + setterHtml('notify', BELL, 'When the phone is told; at night it waits until 7 am') +
         setterHtml('stuffy', AIR, 'Where stuffy starts') + '</div>'
@@ -1261,33 +1267,79 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       });
     });
     swipeToClose(panel);
-    sheet = { el: panel, target: { kind: 'air', what: what }, pick: null };
+    sheet = { el: panel, target: { kind: 'air', what: what }, pick: null, tab: 0 };
+    paintAirTabs();
     paintAirLevels();
     paintNowAim();
     $('sheet').hidden = false;
     startLow(panel, false, true);
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
     airSeries = null;
+    airKept = {};
     paintAir();
     loadAir();
+    loadAirSensors();
     clearInterval(airTimer);
     // The newest point keeps moving: fresh lines every 15 seconds while the sheet is open.
     airTimer = setInterval(function () {
       if (!sheet || sheet.target.kind !== 'air') { clearInterval(airTimer); airTimer = null; return; }
       loadAir();
+      loadAirSensors();
     }, 15000);
+  }
+
+  // The sheet's tabs, as on the Sensors sheet: the home as a whole, then each room whose sensor measures this (the
+  // kitchen's has no CO₂ part). The home's line is the stuffiest room's CO₂, or the rooms' average light.
+  var airKept = {};
+
+  function measures(s, what) { return !!(s.now && s.now[what] != null) || !!airKept[what + s.number]; }
+
+  // Whether the tab shown is the one the lamps' plan goes by: the living room's sensor.
+  function lampsTab() {
+    var s = sheet && sheet.target.kind === 'air' && sensorOf(sheet.tab);
+    return !!(s && s.followed);
+  }
+
+  function paintAirTabs() {
+    var bar = sheet && sheet.target.kind === 'air' && sheet.el.querySelector('.stabs');
+    if (!bar) { return; }
+    var list = sensorList.filter(function (s) { return s.number === sheet.tab || measures(s, sheet.target.what); });
+    paintTabs(bar, list, showAirTab);
+  }
+
+  function showAirTab(n) {
+    if (!sheet || sheet.target.kind !== 'air' || sheet.tab === n) { return; }
+    sheet.tab = n;
+    sheet.pick = null;
+    // Its line from last time at once, else the last tab's stays, faint, until this one's is read.
+    var had = airKept[sheet.target.what + n];
+    sheet.el.querySelector('.air-body').classList.toggle('loading', !had || had.range !== airRange);
+    if (had) { airSeries = had.series; airSeriesRange = had.range; }
+    paintAirTabs();
+    paintNowAim();
+    paintAir();
+    loadAir();
+  }
+
+  // Which sensors there are and what each reads now, for the tabs and the light's own reading.
+  function loadAirSensors() {
+    if (document.hidden) { return; }
+    fetch('/api/sensors', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('no answer')); })
+      .then(function (list) { sensorList = inOrder(list); paintAirTabs(); paintNowAim(); if (airSeries && sheet && sheet.target.kind === 'air') { paintAir(); } })
+      .catch(function () { /* the last answer stays */ });
   }
 
   function loadAir() {
     if (document.hidden) { return; }
     var range = airRange;
-    var measures = shownMeasures();
+    var tab = sheet.tab, measures = shownMeasures();
     Promise.all(measures.map(function (m) {
-      return fetch('/api/sensor/air?what=' + m.what + '&range=' + range, { credentials: 'same-origin' })
+      return fetch('/api/sensors/' + (tab ? tab + '/' : '') + 'air?what=' + m.what + '&range=' + range, { credentials: 'same-origin' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; });
     })).then(function (all) {
-      if (range !== airRange || !sheet || sheet.target.kind !== 'air') { return; }
+      if (range !== airRange || !sheet || sheet.target.kind !== 'air' || sheet.tab !== tab) { return; }
       if (all.indexOf(null) >= 0) {
         // Nothing drawn yet: say so, rather than "Reading the recordings…" for good. The 15-second look asks again.
         if (!airSeries) { sheet.el.querySelectorAll('.air-body .plot').forEach(function (p) { p.innerHTML = '<p class="note">' + READ_FAIL + '</p>'; }); }
@@ -1297,6 +1349,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       airSeries = {};
       airSeriesRange = range;
       measures.forEach(function (m, i) { airSeries[m.what] = all[i]; });
+      airKept[measures[0].what + tab] = { range: range, series: airSeries };
       sheet.el.querySelector('.air-body').classList.remove('loading');
       paintAir();
     });
@@ -1391,7 +1444,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       return '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '"/>' +
         '<text x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end">' + (Math.round(v * 10) / 10) + '</text>';
     }).join('');
-    var refs = marks.filter(function (r) { return r.at >= y0 && r.at <= y1; }).map(function (r, k) {
+    // Two lines close together would stack their names: from the lowest up, each name keeps clear of the one below it.
+    var clear = Infinity;
+    var refs = marks.filter(function (r) { return r.at >= y0 && r.at <= y1; }).sort(function (a, b) { return a.at - b.at; }).map(function (r, k) {
       var ref = '<line class="ref' + (r.now ? ' now' : '') + (r.aim ? ' aim' : '') + '" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(r.at).toFixed(1) + '" y2="' + y(r.at).toFixed(1) + '"/>';
       // An icon instead of a name, each a step further left so two lines close together don't stack their icons.
       // Above its line, or just below it when the line runs along the top.
@@ -1400,7 +1455,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         return ref + '<g class="ref-icon' + (r.now ? ' now' : '') + (r.aim ? ' aim' : '') + '"><title>' + esc(r.name + ': ' + m.fmt(r.at)) + '</title>' +
           r.icon.replace('<svg ', '<svg x="' + (W - R - 16 - k * 20) + '" y="' + iy.toFixed(1) + '" width="14" height="14" ') + '</g>';
       }
-      return ref + '<text class="ref-name" x="' + (W - R - 2) + '" y="' + (y(r.at) - 4).toFixed(1) + '" text-anchor="end">' + esc(r.name) + '</text>';
+      var ty = Math.min(y(r.at) - 4, clear - 12);
+      clear = ty;
+      return ref + '<text class="ref-name" x="' + (W - R - 9) + '" y="' + ty.toFixed(1) + '" text-anchor="end">' + esc(r.name) + '</text>';
     }).join('');
     var axis = '<text x="' + L + '" y="' + (H - 4) + '">' + esc(airTime(s.from, range, true)) + '</text>' +
       '<text x="' + (L + pw / 2) + '" y="' + (H - 4) + '" text-anchor="middle">' + esc(airTime(s.from + s.step * n / 2, range, true)) + '</text>' +
@@ -1424,7 +1481,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       keep(k === latest ? null : k);
       // The latest one is only "now" while the sensor still speaks; otherwise it says when that was.
       // One number: the faint band around the line already shows how far it swung.
-      readout.innerHTML = '<b>' + (k === latest && n - latest < 4 ? m.now || 'Now' : esc(airTime(s.from + s.step * k, range))) + '</b><span>' + m.fmt(s.mean[k]) + '</span>';
+      readout.innerHTML = '<b>' + (k === latest && n - latest < 4 ? m.now || 'Now' : esc(airTime(s.from + s.step * k, range))) + '</b><span>' + m.fmt(s.mean[k]) + '</span>' +
+        // The whole home's CO₂ is one room's: which.
+        (s.sensor && s.sensor[k] != null && sensorOf(s.sensor[k]) ? '<span>' + esc(sensorName(sensorOf(s.sensor[k]))) + '</span>' : '');
       cross.setAttribute('x1', x(k).toFixed(1)); cross.setAttribute('x2', x(k).toFixed(1)); cross.removeAttribute('hidden');
       dot.setAttribute('cx', x(k).toFixed(1)); dot.setAttribute('cy', y(s.mean[k]).toFixed(1)); dot.removeAttribute('hidden');
     };
@@ -2717,10 +2776,12 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       }).join('');
     } else if (s.present) { line = state(s.still ? 'Someone still' : 'Someone here', true); }
     else { line = state('Nobody seen'); }
-    if (s.online && s.co2 != null && s.co2 >= STUFFY) { line += tag('Open a window', true); }
+    if (homeAir.co2 != null && homeAir.co2 >= STUFFY) { line += tag('Open a window', true); }
     var panel = sensorPanel();
     if (panel && !sheet.live) { setHtml(panel.querySelector('.head .sub'), line); }
-    sensorCard.querySelectorAll('.mini, .tcol.air').forEach(function (m) { m.classList.toggle('away', !s.online); });
+    sensorCard.querySelectorAll('[data-air]').forEach(function (g) {
+      g.closest('.mini, .tcol').classList.toggle('away', homeAir[g.getAttribute('data-air')] == null);
+    });
     if (planEl) {
       setHtml(planEl.querySelector('.plan-note'), s.online ? '' : away ? state(offSince('Sensor off')) : tag('Sensor not answering', true));
     }
@@ -2890,30 +2951,39 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var panel = sensorPanel(), bar = panel && panel.querySelector('.stabs');
     if (!bar) { return; }
     var many = sensorList.length > 1;
-    bar.hidden = !many;
     var followed = sensorList.filter(function (s) { return s.followed; })[0];
     panel.querySelector('.ofone').hidden = !many || !followed;
     if (followed) { panel.querySelector('.ofone').textContent = sensorName(followed); }
-    if (!many) { return; }
-    var order = sensorList.map(function (s) { return s.number; }).join();
+    paintTabs(bar, sensorList, showSensorTab, function (b, s) {
+      var on = !!(s.now && s.now.online);
+      b.classList.toggle('lit', on && s.now.present);
+      b.classList.toggle('off', !on);
+      return !on ? ', off' : s.now.present ? ', sees someone' : '';
+    });
+  }
+
+  // A row of tabs: the home, then these sensors by their rooms' names. extra dresses a sensor's tab with a dot of its own
+  // and gives what its spoken name adds.
+  function paintTabs(bar, list, pick, extra) {
+    bar.hidden = list.length < 2;
+    if (bar.hidden) { return; }
+    var order = list.map(function (s) { return s.number; }).join();
     if (bar.order !== order) {
       bar.order = order;
-      bar.innerHTML = '<button type="button" role="tab" data-tab="0">Home</button>' + sensorList.map(function (s) {
-        return '<button type="button" role="tab" data-tab="' + s.number + '"><span></span><i></i></button>';
+      bar.innerHTML = '<button type="button" role="tab" data-tab="0">Home</button>' + list.map(function (s) {
+        return '<button type="button" role="tab" data-tab="' + s.number + '"><span></span>' + (extra ? '<i></i>' : '') + '</button>';
       }).join('');
       bar.querySelectorAll('[data-tab]').forEach(function (b) {
-        b.addEventListener('click', function () { showSensorTab(+b.getAttribute('data-tab')); });
+        b.addEventListener('click', function () { pick(+b.getAttribute('data-tab')); });
       });
     }
     bar.querySelectorAll('[data-tab]').forEach(function (b) {
-      var n = +b.getAttribute('data-tab'), s = n && sensorOf(n), on = !!(s && s.now && s.now.online);
+      var n = +b.getAttribute('data-tab'), s = n && sensorOf(n);
       b.setAttribute('aria-selected', String(n === sheet.tab));
-      if (!n) { return; }
-      var label = b.querySelector('span'), short = s && roomName(s.room) || String(n);
+      if (!s) { return; }
+      var label = b.querySelector('span'), short = roomName(s.room) || String(n);
       if (label.textContent !== short) { label.textContent = short; }
-      b.classList.toggle('lit', on && s.now.present);
-      b.classList.toggle('off', !on);
-      b.setAttribute('aria-label', (s ? sensorName(s) : 'Sensor ' + n) + (!on ? ', off' : s.now.present ? ', sees someone' : ''));
+      b.setAttribute('aria-label', sensorName(s) + (extra ? extra(b, s) : ''));
     });
   }
 
@@ -3064,7 +3134,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     seenAirTimer = setTimeout(loadSeenAir, 15000);
     if (document.hidden) { return; }
     var range = airRange;
-    fetch('/api/sensors/' + n + '/co2?range=' + range, { credentials: 'same-origin' })
+    fetch('/api/sensors/' + n + '/air?range=' + range, { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .catch(function () { return null; })
       .then(function (series) {
@@ -3083,10 +3153,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // The last picked time's line stays, faint, until the new one is here.
     box.classList.toggle('loading', !!air && air.range !== airRange);
     var of = sensorOf(n);
-    var m = { label: 'CO₂, ' + (of ? sensorName(of) : 'sensor ' + n), now: 'CO₂ now', fmt: co2, least: 200, lines: function () {
-      // Only the living room's air is told to the phone.
-      return [{ at: OUTSIDE, name: 'Outside', fit: true }].concat(of && of.followed ? [{ at: levels.notifyAt, name: 'Notify' }] : [], [{ at: STUFFY, name: 'Stuffy' }]);
-    } };
+    var m = { label: 'CO₂, ' + (of ? sensorName(of) : 'sensor ' + n), now: 'CO₂ now', fmt: co2, least: 200, lines: MEASURES[0].lines };
     var choose = paintChart(box, m, air && air.series, air && air.range, function (k) { if (sheet) { sheet.pick = k; } });
     if (!air && failed) { box.querySelector('.plot').innerHTML = '<p class="note">' + READ_FAIL + '</p>'; }
     if (!choose) { return; }
@@ -5425,7 +5492,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // tapped until the fresh stream has spoken and the opening has played; then the fresh news is drawn in place.
   var snap = window.osmosisSnap || null;
   var KEPT_FOR = 3 * 864e5;
-  var STREAM_ORDER = ['house', 'used', 'speaker', 'laundry', 'sensor', 'reflex', 'follow', 'where', 'air', 'lefton', 'brightest', 'daylight'];
+  var STREAM_ORDER = ['house', 'used', 'speaker', 'laundry', 'homeair', 'sensor', 'reflex', 'follow', 'where', 'air', 'lefton', 'brightest', 'daylight'];
   var lastSaid = {}, keepSoon = 0, keptScenes = null, wholeStarted = false;
   var holding = false, batching = false, replaying = false, heldQ = [], meReady = false, freshIn = false, freshTimer = 0;
   var mapIn = null;
