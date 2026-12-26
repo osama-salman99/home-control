@@ -2761,8 +2761,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       '<div class="panel-body sensor-body"><div class="home-view">' +
       '<div class="sv-host"></div>' +
       '<section class="part"><h3><span>Where are you?</span><span class="noted"></span></h3>' +
-      '<div class="ask">' + pill('LIVING_ROOM', SOFA, 'Living room', 'Living room') + pill('KITCHEN', POT, 'Kitchen', 'Kitchen') +
-        pill('BEDROOM', BED, 'Bedroom', 'Bedroom') + pill('NONE', OUT, 'Not here', 'Not in any of them, or not at home') + '</div></section>' +
+      '<div class="ask">' + pill('LIVING_ROOM', SOFA, 'Living room', 'Living room') + pill('BEDROOM', BED, 'Bedroom', 'Bedroom') +
+        pill('KITCHEN', POT, 'Kitchen', 'Kitchen') + pill('NONE', OUT, 'Not here', 'Not in any of them, or not at home') + '</div></section>' +
       '<section class="part"><h3>How often it\u2019s right</h3><div class="learn"><div class="lroom lwait"></div><div class="lroom lwait"></div></div>' +
       '<div class="lefton whereask"><div class="follow"><div class="names"><span class="bname">Ask where I am</span></div>' +
         '<button class="sw" type="button" role="switch" aria-checked="false" aria-label="Ask me where I am 8 times a day"></button></div></div></section>' +
@@ -2832,7 +2832,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // it is a label that switches no light. Every tab's dot is lit while that sensor sees someone.
   // Asked twice a second on a sensor's tab, every two seconds on the home's.
   var sensorList = [], roomPick = null, timelineMod = null;
-  var SENSOR_ROOMS = [['LIVING_ROOM', SOFA, 'Living room'], ['KITCHEN', POT, 'Kitchen'], ['BEDROOM', BED, 'Bedroom']];
+  // The rooms in the order the page lists them everywhere on the sheet: tabs, room buttons and answers.
+  var SENSOR_ROOMS = [['LIVING_ROOM', SOFA, 'Living room'], ['BEDROOM', BED, 'Bedroom'], ['KITCHEN', POT, 'Kitchen']];
 
   function loadTimeline() {
     return timelineMod ? Promise.resolve(timelineMod) : import('/timeline.js?v=' + version()).then(function (m) { timelineMod = m; return m; });
@@ -2841,7 +2842,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function firstSensors() {
     fetch('/api/sensors', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : []; })
-      .then(function (list) { if (!sensorList.length) { sensorList = list; } return loadTimeline(); })
+      .then(function (list) { if (!sensorList.length) { sensorList = inOrder(list); } return loadTimeline(); })
       .catch(function () { /* the sheet asks for itself */ });
   }
 
@@ -2854,9 +2855,18 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     fetch('/api/sensors', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('no answer')); })
       // An answer asked for before a tap on a room does not know of the tap.
-      .then(function (list) { if (!roomPick && !picking) { sensorList = list; paintSensors(); } })
+      .then(function (list) { if (!roomPick && !picking) { sensorList = inOrder(list); paintSensors(); } })
       .catch(function () { /* the last answer stays; asked again in a moment */ })
       .then(again);
+  }
+
+  // The sensors by their rooms, in the rooms' order; one with no room yet comes last, by its number.
+  function inOrder(list) {
+    var rank = function (s) {
+      var at = SENSOR_ROOMS.map(function (r) { return r[0]; }).indexOf(s.room);
+      return at < 0 ? SENSOR_ROOMS.length : at;
+    };
+    return list.slice().sort(function (a, b) { return rank(a) - rank(b) || a.number - b.number; });
   }
 
   function roomName(room) { return (SENSOR_ROOMS.filter(function (r) { return r[0] === room; })[0] || [])[2]; }
@@ -2873,6 +2883,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return sensorOf(n) ? n : 0;
   }
 
+  // Where a tab stands in the row: the home first, then the sensors in their order.
+  function tabPlace(n) { return n ? 1 + sensorList.indexOf(sensorOf(n)) : 0; }
+
   function paintSensorTabs() {
     var panel = sensorPanel(), bar = panel && panel.querySelector('.stabs');
     if (!bar) { return; }
@@ -2882,7 +2895,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     panel.querySelector('.ofone').hidden = !many || !followed;
     if (followed) { panel.querySelector('.ofone').textContent = sensorName(followed); }
     if (!many) { return; }
-    if (bar.children.length !== sensorList.length + 1) {
+    var order = sensorList.map(function (s) { return s.number; }).join();
+    if (bar.order !== order) {
+      bar.order = order;
       bar.innerHTML = '<button type="button" role="tab" data-tab="0">Home</button>' + sensorList.map(function (s) {
         return '<button type="button" role="tab" data-tab="' + s.number + '"><span></span><i></i></button>';
       }).join('');
@@ -2914,7 +2929,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // Whose words the line under the name is: the page's until the home's 3D view is up, that view's, or this tab's.
     mine.live = !!n;
     paintSensorTabs();
-    var from = first ? '' : n > was ? 'from-right' : 'from-left';
+    var from = first ? '' : tabPlace(n) > tabPlace(was) ? 'from-right' : 'from-left';
     if (!n) {
       if (old) { old.remove(); }
       home.hidden = false;
@@ -3115,7 +3130,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var has = sensorOf(number);
     roomPick = { number: number, room: has && has.room === to ? null : to };
     paintSensors();
-    post('/api/sensors/' + number + '/room', { room: roomPick.room }).then(function (list) { sensorList = list; })
+    post('/api/sensors/' + number + '/room', { room: roomPick.room }).then(function (list) { sensorList = inOrder(list); })
       .catch(function (e) { problem(e.message); })
       .then(function () { roomPick = null; paintSensors(); });
   }
