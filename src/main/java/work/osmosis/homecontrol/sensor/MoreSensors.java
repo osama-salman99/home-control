@@ -223,6 +223,11 @@ public class MoreSensors implements Handover {
         return numbers().stream().map(n -> new Walked(n, n == gateway.number() ? followed.footprints() : footprints.get(n).cells())).toList();
     }
 
+    /** The number of the sensor the living room goes by. */
+    public int followed() {
+        return gateway.number();
+    }
+
     /** Whether the home has a sensor with this number. */
     public boolean has(int number) {
         return number == gateway.number() || gateway.more().contains(number);

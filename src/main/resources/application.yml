@@ -109,6 +109,8 @@ home:
     record-dir: data/sensor
     # The room picked on the page for each sensor, by number. Empty to keep them in memory only.
     rooms-file: data/sensor-rooms.json
+    # What each calibration walk heard, one small file a walk, to be fitted again later. Empty to keep nothing.
+    walks-dir: data/walks
     record-keep-days: 365
     keep-days: 7
     # "I'm in the living room" / "I'm not": one line per tap with what the sensor saw, read later by hand.

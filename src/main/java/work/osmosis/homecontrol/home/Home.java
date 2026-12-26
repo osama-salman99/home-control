@@ -15,9 +15,16 @@ import work.osmosis.homecontrol.placement.Placement;
  * @param location where the home is, to the nearest kilometre, or null
  * @param plan the floor plan, or null
  * @param sensor where the living room's sensor stood before it was ever placed again, or null
- * @param otherSensors where the home's other sensors hang, by number, for the page's floor plan, or null
+ * @param otherSensors where the home's other sensors first hung, by number, or null
+ * @param stand the spots to stand on in a calibration walk, {x, z} each, in walking order, or null for the areas' names
+ * @param rest where someone sits and lies down, visited at the end of a walk, or null
  */
-public record Home(String zone, Location location, Plan plan, Placement sensor, Map<Integer, Placement> otherSensors) {
+public record Home(String zone, Location location, Plan plan, Placement sensor, Map<Integer, Placement> otherSensors,
+                   List<double[]> stand, List<Rest> rest) {
+
+    /** Somewhere to sit or lie down: {@code pose} SIT or LIE, the spot as {x, z}, and what it is called ("the couch"). */
+    public record Rest(String pose, double[] at, String name) {
+    }
 
     /** Where the home is: enough to tell day from night by the sun. */
     public record Location(double latitude, double longitude) {
@@ -53,7 +60,7 @@ public record Home(String zone, Location location, Plan plan, Placement sensor, 
     public record Area(String id, String name, double[] at, double[] icon) {
     }
 
-    private static final Home NONE = new Home(null, null, null, null, null);
+    private static final Home NONE = new Home(null, null, null, null, null, null, null);
     private static volatile Home current = NONE;
 
     /** The home in force. */

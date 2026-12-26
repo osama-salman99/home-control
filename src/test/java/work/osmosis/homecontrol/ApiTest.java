@@ -48,6 +48,7 @@ import work.osmosis.homecontrol.web.FakeLogin;
         "home.energy.file=",
         "home.sensor.record-dir=",
         "home.sensor.rooms-file=",
+        "home.sensor.walks-dir=",
         "home.left-on.file=",
         // The lights rule off (see the class): following the pretend sensor it switches the kitchen in the
         // background, and the tests that check nothing was sent would fail now and then under load.
@@ -192,6 +193,32 @@ class ApiTest {
                 .andExpect(status().isForbidden());
         mvc.perform(post("/api/sensor/spot").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"x\": 1, \"z\": 1}"))
                 .andExpect(status().is3xxRedirection());
+    }
+
+    @Test
+    void theCalibrationWalkGoesStepByStepForTheOwner() throws Exception {
+        mvc.perform(get("/api/sensors/walk").cookie(SIGNED_IN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stage").value("NONE"))
+                .andExpect(jsonPath("$.dots[0].pose").value("STAND"));
+        // A step that makes no sense now is refused with words for the page; a change needs the anti-forgery token.
+        mvc.perform(post("/api/sensors/walk/here").cookie(SIGNED_IN).with(csrf()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.error").isString());
+        mvc.perform(post("/api/sensors/walk/start").cookie(SIGNED_IN)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/sensors/walk/start").with(csrf())).andExpect(status().is3xxRedirection());
+        mvc.perform(post("/api/sensors/walk/start").cookie(SIGNED_IN).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stage").value("GOING"))
+                .andExpect(jsonPath("$.seconds").value(6));
+        mvc.perform(post("/api/sensors/walk/here").param("near", "true").cookie(SIGNED_IN).with(csrf()))
+                .andExpect(jsonPath("$.stage").value("HOLDING"));
+        mvc.perform(post("/api/sensors/walk/back").cookie(SIGNED_IN).with(csrf()))
+                .andExpect(jsonPath("$.stage").value("GOING"));
+        mvc.perform(post("/api/sensors/walk/skip").cookie(SIGNED_IN).with(csrf()))
+                .andExpect(jsonPath("$.at").value(1))
+                .andExpect(jsonPath("$.dots[0].stood").value("NOT"));
+        mvc.perform(post("/api/sensors/walk/stop").cookie(SIGNED_IN).with(csrf()))
+                .andExpect(jsonPath("$.stage").value("NONE"));
     }
 
     @Test

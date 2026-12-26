@@ -16,8 +16,10 @@ and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's 
   in the evening, just enough to find your way at night. Day follows the sun when the home's location is known,
   otherwise the clock.
 - **The sensor view.** The floor plan drawn to scale, in 3D, with each tracked person, the range radar's arc and a
-  day of recordings to scroll back through. The sensor places itself again after it is moved, by fitting the spots
-  people stay at to the spots they used before.
+  day of recordings to scroll back through.
+- **The calibration walk.** The page shows one dot after another on the floor plan; you stand on each for six seconds
+  and every sensor is read. All sensors are then placed together: where each hangs, which way it faces and how far it
+  leans, also using every moment two of them saw you on the way. A place that does no better than the old one is not used.
 - **Energy.** Each bulb's draw is estimated from how it is set and its model's figures, added up per day, and
   shown with a cost per kWh. Good to about a quarter either way: nothing measures it.
 - **Light history.** One line per change, with what made it: the page, the sensor rule, the daylight rule, or
@@ -109,8 +111,10 @@ Everything about your home lives in one JSON file, read once at start-up; edit i
 | `zone` | The home's time zone, e.g. `Europe/Madrid`. Missing: the server's. |
 | `location` | `{"latitude", "longitude"}`, to about a kilometre, for sunrise and sunset. Missing: day is 07:00 to 19:00. |
 | `plan` | The floor plan (below). Missing: the page lists the rooms, and the sensor rule follows nobody. |
-| `sensor` | `{"x", "z", "height", "facing"}`: where the sensor first stood, in floor metres, its height in metres and its facing in degrees. Missing: a corner of the plan, 2 m up. Once the sensor has placed itself, `data/sensor-placement.json` wins. |
-| `otherSensors` | Where the other sensors hang, by number: `{"2": {"x", "z", "height", "facing"}}`. Only drawn on the floor plan. |
+| `sensor` | `{"x", "z", "height", "facing"}`: where the sensor first stood, in floor metres, its height in metres and its facing in degrees. Missing: a corner of the plan, 2 m up. Once a calibration walk has placed it, `data/sensor-placement.json` wins. |
+| `otherSensors` | Where the other sensors hang, by number: `{"2": {"x", "z", "height", "facing"}}`, until a calibration walk has placed them. |
+| `stand` | The dots of the calibration walk: `[[x, z], …]` in floor metres, in walking order. Pick eight to twelve on free floor that together every sensor sees, at least three or four each; a doorway is a good one. Missing: the middle of each area. |
+| `rest` | Where someone sits and lies down, visited at the end of a walk for fifteen seconds each: `[{"pose": "SIT", "at": [x, z], "name": "the couch"}, {"pose": "LIE", …}]`. What the sensors say there is kept with the walk, not used to place them. |
 
 The plan is in metres from the corner at the window wall: `x` across, `z` into the home. The lights rule knows three
 areas: the living room and the bedroom side by side along the window wall, and the kitchen (with any hall) behind them.

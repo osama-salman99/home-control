@@ -1,0 +1,484 @@
+package work.osmosis.homecontrol.placement;
+
+import jakarta.annotation.PreDestroy;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.IntFunction;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.home.Home;
+import work.osmosis.homecontrol.reflex.FloorPlan;
+import work.osmosis.homecontrol.sensor.MoreSensors;
+import work.osmosis.homecontrol.sensor.Reading;
+
+/**
+ * The calibration walk: how every sensor in the home is placed. The page shows one dot after another on the floor
+ * plan; the person stands on each, says so, and stays a few seconds while every sensor is read. With the last dot all
+ * sensors are placed together ({@link WalkFit}), from the dots and from every moment on the way that two of them saw the
+ * same person. Last come the spots to sit and to lie down on: what the sensors say there is only kept, to learn to
+ * tell sitting and lying from standing.
+ *
+ * <p>A sensor is only given its new place when that place would have done better on dots it was not told about: each
+ * dot is left out in turn, the sensors are placed by the others, and the left-out dot says how far off that is. One
+ * that saw too few dots, or that does no better, stays where it was. Nothing here switches a light.
+ *
+ * <p>The walk is kept in memory by the copy that has the house and is over after ten quiet minutes. What it heard is
+ * written to a folder next to the jar, to be fitted again later with a better method.
+ */
+@Service
+@org.springframework.context.annotation.DependsOn("homeFile")
+public class Walk {
+
+    private static final Logger log = LoggerFactory.getLogger(Walk.class);
+
+    /** Where a walk is: none, on the way to a dot, being read on it, working out the places, or finished. */
+    public enum Stage { NONE, GOING, HOLDING, WORKING, DONE }
+
+    /** How someone stood on a dot: on it, as near as they could get, or not at all because something is in the way. */
+    public enum Stood { ON, NEAR, NOT }
+
+    /** What to do on a dot. */
+    public enum Pose { STAND, SIT, LIE }
+
+    /**
+     * One dot: where it is, the room it is in, what to do there and on what ("the couch", or null), how it was stood on
+     * (null: not yet), and the sensors that saw someone there.
+     */
+    public record Dot(double x, double z, FloorPlan.Room room, Pose pose, String name, Stood stood, List<Integer> seen) {
+        Dot as(Stood how, List<Integer> seen) {
+            return new Dot(x, z, room, pose, name, how, seen);
+        }
+    }
+
+    /**
+     * What came of a sensor: given its new place; kept where it was because that was as good; kept because the walk
+     * could not tell where it hangs; kept because it saw too few dots; or it saw nobody at all.
+     */
+    public enum Outcome { PLACED, KEPT, UNSURE, FEW, UNSEEN }
+
+    /**
+     * What came of one sensor: how many dots it saw, and how far off (m) it was before and is now, each on dots it was
+     * not told about. Null distances for a sensor that saw nobody.
+     */
+    public record Found(int sensor, int dots, Double before, Double after, Outcome outcome) {
+        public boolean placed() {
+            return outcome == Outcome.PLACED;
+        }
+    }
+
+    /**
+     * What the page draws: the stage, the dots, which one it is at, how many seconds each takes and how many are left of
+     * this one (0 while it still waits for a sensor to see them), who sees someone now, and what came of it.
+     */
+    public record View(Stage stage, int at, List<Dot> dots, int seconds, int left, List<Integer> sees, List<Found> found) {
+    }
+
+    /** A step that makes no sense now, with the reason the page shows. */
+    public static class Refused extends RuntimeException {
+        Refused(String reason) {
+            super(reason);
+        }
+    }
+
+    private record Heard(long at, int sensor, List<double[]> people) {
+    }
+
+    static final long TICK = 200;
+    /** How long someone is read on a dot, longer while no sensor sees them, and from how long before they said so (ms). */
+    static final long HOLD = 6000, HOLD_MOST = 15_000, BEFORE = 1000;
+    /** How long someone sits or lies to be read (ms). */
+    static final long REST = 15_000;
+    /** A tracker slot counts on a dot once it held someone in this many looks: two seconds. */
+    static final int LOOKS = 10;
+    /** A sensor is placed from no fewer dots than this. */
+    static final int LEAST = 3;
+    /** Between two moments used that two sensors shared (ms), and how close together their readings must be. */
+    static final long APART = 1000;
+    static final long IDLE = 600_000;
+    /** A new place must do better than the old one by this much (m), or the old one stays. */
+    static final double BETTER = 0.03;
+    /** A place that still puts someone further than this (m) from the dots is no place to trust. */
+    static final double GOOD = 0.75;
+
+    private final Placements placements;
+    private final Supplier<List<Integer>> numbers;
+    private final IntFunction<Reading> readings;
+    private final int living;
+    private final LongSupplier clock;
+    private final Path dir;
+    private final ObjectMapper json = new ObjectMapper();
+    private final ScheduledExecutorService timer;
+
+    private Stage stage = Stage.NONE;
+    private final List<Dot> dots = new ArrayList<>();
+    private final Map<Integer, long[]> windows = new TreeMap<>();
+    private final List<Heard> heard = new ArrayList<>();
+    private int at;
+    private long since, touched;
+    private boolean near;
+    private List<Found> found;
+
+    @Autowired
+    public Walk(Placements placements, MoreSensors sensors, @Value("${home.sensor.walks-dir:}") String dir) {
+        this(placements, sensors::numbers, sensors::reading, sensors.followed(), System::currentTimeMillis,
+                dir.isBlank() ? null : Path.of(dir), Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "calibration-walk");
+                    t.setDaemon(true);
+                    return t;
+                }));
+        timer.scheduleAtFixedRate(this::safeTick, TICK, TICK, TimeUnit.MILLISECONDS);
+    }
+
+    Walk(Placements placements, Supplier<List<Integer>> numbers, IntFunction<Reading> readings, int living, LongSupplier clock,
+         Path dir, ScheduledExecutorService timer) {
+        this.placements = placements;
+        this.numbers = numbers;
+        this.readings = readings;
+        this.living = living;
+        this.clock = clock;
+        this.dir = dir;
+        this.timer = timer;
+    }
+
+    @PreDestroy
+    void stopTimer() {
+        if (timer != null) {
+            timer.shutdownNow();
+        }
+    }
+
+    public synchronized View view() {
+        List<Integer> sees = numbers.get().stream().filter(n -> !people(n).isEmpty()).toList();
+        long hold = hold();
+        int seconds = (int) (hold / 1000);
+        int left = stage != Stage.HOLDING ? seconds : (int) Math.max(0, Math.ceilDiv(since + hold - clock.getAsLong(), 1000));
+        return new View(stage, at, stage == Stage.NONE ? spots() : List.copyOf(dots), seconds, left, sees, found);
+    }
+
+    public synchronized View start() {
+        List<Dot> spots = spots();
+        if (spots.stream().filter(d -> d.pose() == Pose.STAND).count() < LEAST) {
+            throw new Refused("The home file names no spots to stand on");
+        }
+        clear();
+        dots.addAll(spots);
+        stage = Stage.GOING;
+        log.info("A calibration walk over {} dots begins", dots.size());
+        return view();
+    }
+
+    /** How long the dot the walk is at takes. */
+    private long hold() {
+        return at < dots.size() && dots.get(at).pose() != Pose.STAND ? REST : HOLD;
+    }
+
+    /** The person is on the dot, or as near to it as they can get. */
+    public synchronized View here(boolean near) {
+        if (stage != Stage.GOING) {
+            throw new Refused("There is no dot to stand on now");
+        }
+        this.near = near;
+        stage = Stage.HOLDING;
+        since = touched = clock.getAsLong();
+        return view();
+    }
+
+    /** Nobody can stand on this one: on to the next dot. */
+    public synchronized View skip() {
+        if (stage != Stage.GOING && stage != Stage.HOLDING) {
+            throw new Refused("There is no dot to skip now");
+        }
+        dots.set(at, dots.get(at).as(Stood.NOT, List.of()));
+        next();
+        return view();
+    }
+
+    /** Back to the dot before, to stand on it again. */
+    public synchronized View back() {
+        if (stage == Stage.HOLDING) {
+            stage = Stage.GOING;
+        } else if (stage == Stage.GOING && at > 0) {
+            at--;
+            dots.set(at, dots.get(at).as(null, List.of()));
+            windows.remove(at);
+        } else {
+            throw new Refused("There is no dot before this one");
+        }
+        touched = clock.getAsLong();
+        return view();
+    }
+
+    public synchronized View stop() {
+        clear();
+        return view();
+    }
+
+    private void clear() {
+        stage = Stage.NONE;
+        dots.clear();
+        windows.clear();
+        heard.clear();
+        found = null;
+        at = 0;
+        touched = clock.getAsLong();
+    }
+
+    private void next() {
+        at++;
+        stage = at < dots.size() ? Stage.GOING : Stage.WORKING;
+        touched = clock.getAsLong();
+    }
+
+    private void safeTick() {
+        try {
+            tick();
+        } catch (RuntimeException e) {
+            log.warn("The calibration walk failed: {}", e.toString(), e);
+            stop();
+        }
+    }
+
+    /** Five times a second while a walk is on: hears every sensor, and finishes a dot that has been read. */
+    void tick() {
+        synchronized (this) {
+            if (stage == Stage.NONE || stage == Stage.DONE) {
+                return;
+            }
+            long now = clock.getAsLong();
+            if (now - touched > IDLE) {
+                log.info("The calibration walk was left alone for ten minutes and is over");
+                clear();
+                return;
+            }
+            if (stage != Stage.WORKING) {
+                for (int n : numbers.get()) {
+                    List<double[]> people = people(n);
+                    if (!people.isEmpty()) {
+                        heard.add(new Heard(now, n, people));
+                    }
+                }
+            }
+            if (stage == Stage.HOLDING && now - since >= hold()) {
+                List<Integer> seen = numbers.get().stream().filter(n -> !slots(n, since - BEFORE, now).isEmpty()).toList();
+                // Someone standing is waited for a little longer; someone lying still may well be seen by no tracker.
+                if (seen.isEmpty() && dots.get(at).pose() == Pose.STAND && now - since < HOLD_MOST) {
+                    return;
+                }
+                dots.set(at, dots.get(at).as(near ? Stood.NEAR : Stood.ON, seen));
+                windows.put(at, new long[] {since - BEFORE, now});
+                next();
+            }
+            if (stage != Stage.WORKING) {
+                return;
+            }
+        }
+        List<Found> result = work();
+        synchronized (this) {
+            if (stage == Stage.WORKING) {
+                found = result;
+                stage = Stage.DONE;
+            }
+        }
+    }
+
+    /** Everyone a sensor holds now, as {slot, x, y}. */
+    private List<double[]> people(int n) {
+        Reading r = readings.apply(n);
+        return r == null || !r.online() || r.tracker() == null ? List.of()
+                : r.tracker().targets().stream().map(t -> new double[] {t.n(), t.x(), t.y()}).toList();
+    }
+
+    /** Each slot a sensor held someone in long enough between two moments: the middle of what it read, {x, y}. */
+    private List<double[]> slots(int n, long from, long to) {
+        Map<Integer, List<double[]>> by = new TreeMap<>();
+        for (Heard h : heard) {
+            if (h.sensor() == n && h.at() >= from && h.at() <= to) {
+                h.people().forEach(p -> by.computeIfAbsent((int) p[0], k -> new ArrayList<>()).add(p));
+            }
+        }
+        return by.values().stream().filter(l -> l.size() >= LOOKS).map(l -> new double[] {middle(l, 1), middle(l, 2)}).toList();
+    }
+
+    private static double middle(List<double[]> l, int i) {
+        double[] v = l.stream().mapToDouble(p -> p[i]).sorted().toArray();
+        return v.length % 2 == 1 ? v[v.length / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+    }
+
+    /** Places the sensors by what the walk heard, keeps the places that hold up, and says what came of each. */
+    private List<Found> work() {
+        List<WalkFit.Dot> spots = new ArrayList<>();
+        List<WalkFit.Sight> sights = new ArrayList<>();
+        List<WalkFit.Pair> pairs = new ArrayList<>();
+        Map<Integer, Placement> was = new TreeMap<>(placements.others());
+        List<Integer> all;
+        synchronized (this) {
+            all = numbers.get();
+            for (Map.Entry<Integer, long[]> e : windows.entrySet()) {
+                long[] w = e.getValue();
+                Dot d = dots.get(e.getKey());
+                if (d.pose() != Pose.STAND) {
+                    continue;
+                }
+                for (int n : all) {
+                    List<double[]> seen = slots(n, w[0], w[1]);
+                    if (!seen.isEmpty()) {
+                        sights.add(new WalkFit.Sight(spots.size(), n, seen));
+                    }
+                }
+                spots.add(new WalkFit.Dot(d.x(), d.z(), d.stood() == Stood.NEAR ? WalkFit.Dot.NEAR : WalkFit.Dot.ON));
+            }
+            pairs.addAll(shared());
+            write();
+        }
+        was.put(living, placements.current());
+        was.keySet().retainAll(all);
+        // A sensor nobody ever said the place of is looked for from the middle of the flat.
+        double[] inner = FloorPlan.inner();
+        for (int n : all) {
+            was.computeIfAbsent(n, k -> inner == null ? Placement.FIRST
+                    : new Placement((inner[0] + inner[2]) / 2, (inner[1] + inner[3]) / 2, 2.2, 0));
+        }
+        WalkFit fit = new WalkFit(spots, sights, pairs, was, inner);
+        Set<Integer> kept = new HashSet<>();
+        Map<Integer, List<WalkFit.Sight>> own = new TreeMap<>();
+        for (int n : all) {
+            own.put(n, sights.stream().filter(s -> s.sensor() == n).toList());
+            if (own.get(n).size() < LEAST) {
+                kept.add(n);
+            }
+        }
+        Map<Integer, Double> before = new TreeMap<>(), after = new TreeMap<>();
+        own.forEach((n, l) -> before.put(n, fit.off(was.get(n), l)));
+        // Leaving out each dot in turn, and once more without the sensors that did no better.
+        for (int round = 0; round < 2; round++) {
+            Map<Integer, double[]> sum = new TreeMap<>();
+            for (int d = 0; d < spots.size(); d++) {
+                int left = d;
+                Map<Integer, Placement> p = fit.fit(kept, d);
+                own.forEach((n, l) -> l.stream().filter(s -> s.dot() == left).forEach(s -> {
+                    double[] t = sum.computeIfAbsent(n, k -> new double[2]);
+                    t[0] += fit.miss(p.get(n), s);
+                    t[1]++;
+                }));
+            }
+            sum.forEach((n, t) -> after.put(n, t[0] / t[1]));
+            Set<Integer> worse = new HashSet<>();
+            for (int n : all) {
+                if (!kept.contains(n) && (after.get(n) > before.get(n) - BETTER || after.get(n) > GOOD)) {
+                    worse.add(n);
+                }
+            }
+            if (worse.isEmpty()) {
+                break;
+            }
+            kept.addAll(worse);
+        }
+        Map<Integer, Placement> now = fit.fit(kept, -1);
+        List<Found> out = new ArrayList<>();
+        Map<Integer, Placement> others = new TreeMap<>();
+        for (int n : all) {
+            boolean placed = !kept.contains(n);
+            int seen = own.get(n).size();
+            Outcome outcome = seen == 0 ? Outcome.UNSEEN : seen < LEAST ? Outcome.FEW : placed ? Outcome.PLACED
+                    : before.get(n) <= GOOD ? Outcome.KEPT : Outcome.UNSURE;
+            out.add(new Found(n, seen, seen == 0 ? null : before.get(n), seen == 0 ? null : placed ? after.get(n) : before.get(n), outcome));
+            if (placed && n != living) {
+                others.put(n, now.get(n));
+            }
+        }
+        // A walk that told nothing (nobody seen, too few dots) is no calibration.
+        if (out.stream().anyMatch(f -> f.outcome() == Outcome.PLACED || f.outcome() == Outcome.KEPT)) {
+            boolean moved = !kept.contains(living);
+            placements.walked(clock.getAsLong(), moved ? now.get(living) : null, own.get(living).size(),
+                    moved ? after.get(living) : 0, others);
+        }
+        log.info("The calibration walk found {}, from {} dots and {} shared moments", out, spots.size(), pairs.size());
+        return out;
+    }
+
+    /** The moments two sensors each held just one person, one a second for each two. */
+    private List<WalkFit.Pair> shared() {
+        Map<Long, Map<Integer, double[]>> looks = new TreeMap<>();
+        // Not while sitting or lying: a body lower down is read nearer than it is.
+        List<long[]> resting = windows.entrySet().stream().filter(e -> dots.get(e.getKey()).pose() != Pose.STAND).map(Map.Entry::getValue).toList();
+        for (Heard h : heard) {
+            if (h.people().size() == 1 && resting.stream().noneMatch(w -> h.at() >= w[0] && h.at() <= w[1])) {
+                double[] p = h.people().getFirst();
+                looks.computeIfAbsent(h.at(), k -> new TreeMap<>()).put(h.sensor(), new double[] {p[1], p[2]});
+            }
+        }
+        List<WalkFit.Pair> out = new ArrayList<>();
+        Map<List<Integer>, Long> last = new LinkedHashMap<>();
+        looks.forEach((t, by) -> {
+            List<Integer> who = List.copyOf(by.keySet());
+            for (int i = 0; i < who.size(); i++) {
+                for (int k = i + 1; k < who.size(); k++) {
+                    List<Integer> two = List.of(who.get(i), who.get(k));
+                    if (t - last.getOrDefault(two, 0L) >= APART) {
+                        last.put(two, t);
+                        out.add(new WalkFit.Pair(two.get(0), by.get(two.get(0)), two.get(1), by.get(two.get(1))));
+                    }
+                }
+            }
+        });
+        return out;
+    }
+
+    /** What the walk heard, one file a walk, to be fitted again later. */
+    private void write() {
+        if (dir == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(dir);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("at", clock.getAsLong());
+            m.put("living", living);
+            m.put("placement", placements.current());
+            m.put("others", placements.others());
+            m.put("dots", dots);
+            m.put("windows", windows);
+            m.put("heard", heard);
+            Files.writeString(dir.resolve("walk-" + clock.getAsLong() + ".json"), json.writeValueAsString(m), StandardCharsets.UTF_8);
+        } catch (IOException | JacksonException e) {
+            log.warn("Could not keep what the walk heard in {}: {}", dir, e.getMessage());
+        }
+    }
+
+    /** The dots to stand on, in walking order: the home file's, else the middle of each area; then where to sit and lie. */
+    private static List<Dot> spots() {
+        Home.Plan plan = Home.get().plan();
+        List<double[]> stand = Home.get().stand();
+        if (stand == null) {
+            stand = plan == null || plan.areas() == null ? List.of() : plan.areas().stream().map(Home.Area::at).toList();
+        }
+        List<Dot> out = new ArrayList<>();
+        stand.forEach(s -> out.add(new Dot(s[0], s[1], FloorPlan.room(s), Pose.STAND, null, null, List.of())));
+        if (Home.get().rest() != null) {
+            for (Home.Rest r : Home.get().rest()) {
+                Pose pose = "LIE".equalsIgnoreCase(r.pose()) ? Pose.LIE : Pose.SIT;
+                out.add(new Dot(r.at()[0], r.at()[1], FloorPlan.room(r.at()), pose, r.name(), null, List.of()));
+            }
+        }
+        return out;
+    }
+}

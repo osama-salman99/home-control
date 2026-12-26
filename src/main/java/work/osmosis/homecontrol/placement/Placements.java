@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,11 +17,13 @@ import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import work.osmosis.homecontrol.handover.Handover;
+import work.osmosis.homecontrol.home.Home;
 
 /**
- * Where the living room's sensor stands now, and every time it placed itself again: the one place the rule for the
- * lights and the sensor view take it from. Kept next to the jar, so a restart keeps it; with no file, it stands where
- * it first stood ({@link Placement#first}).
+ * Where the home's sensors hang, and every time the living room's was placed again: the one place the rule for the
+ * lights and the sensor view take it from. The calibration walk ({@link Walk}) sets it. Kept next to the jar, so a
+ * restart keeps it; until a walk has placed a sensor, it hangs where the home file says ({@link Placement#first},
+ * {@link Home#otherSensors}).
  */
 @Service
 @org.springframework.context.annotation.DependsOn("homeFile")
@@ -28,31 +32,24 @@ public class Placements implements Handover {
     private static final Logger log = LoggerFactory.getLogger(Placements.class);
     /** The most recalibrations kept, newest first. */
     static final int KEEP = 50;
+    /** A sensor placed further than this (m) from where it was, or turned further (degrees), has been moved. */
+    static final double MOVED = 0.6, TURNED = 40;
 
     /**
-     * One recalibration: when it was applied, from when the sensor is taken to have stood at the new place (the
-     * moment it seemed to move), why it looked, where it was and where it is now, and how well it fitted.
+     * One recalibration of the living room's sensor: when it was applied, from when it is taken to have hung at the
+     * new place, why, where it was and where it is now, and how well it fitted.
      *
-     * @param spots how many of the spots people stay at lined up
+     * @param spots how many spots it was fitted to
      * @param error how far off they were on average, in metres
      */
     public record Recalibration(long at, long movedAt, String why, Placement from, Placement to, int spots, double error) {
     }
 
-    /** It seems to have moved at {@code from}, for this reason, and is finding its place again. */
-    public record Relearn(long from, String why) {
-    }
-
-    /** The last time it looked and what it found. */
-    public record Check(long at, String said) {
-    }
-
     /**
-     * Everything kept: the placement, since when, the moment from which a move is looked for, any move it is
-     * placing itself after, the last check and the recalibrations, newest first.
+     * Everything kept: the living room's sensor and since when it hangs there, its recalibrations, newest first, the
+     * other sensors a walk has placed, by number, and when the last walk that told anything was finished (null: never).
      */
-    public record State(Placement placement, long since, long quietFrom, Relearn relearn, Check check,
-                        List<Recalibration> recalibrations) {
+    public record State(Placement placement, long since, List<Recalibration> recalibrations, Map<Integer, Placement> others, Long walked) {
     }
 
     private final ObjectMapper json;
@@ -66,7 +63,7 @@ public class Placements implements Handover {
         this.state = load();
     }
 
-    /** Where the sensor stands now, as the other copy last placed it. */
+    /** Where the sensors hang now, as the other copy last placed them. */
     @Override
     public void take() {
         synchronized (this) {
@@ -75,16 +72,26 @@ public class Placements implements Handover {
         listeners.forEach(Runnable::run);
     }
 
-    /** Where the sensor stands now. */
+    /** Where the living room's sensor hangs now. */
     public Placement current() {
         return state.placement();
+    }
+
+    /** Where the other sensors hang, by number: as the walk placed them, else as the home file says. */
+    public Map<Integer, Placement> others() {
+        Map<Integer, Placement> out = new TreeMap<>();
+        if (Home.get().otherSensors() != null) {
+            out.putAll(Home.get().otherSensors());
+        }
+        out.putAll(state.others());
+        return out;
     }
 
     public State state() {
         return state;
     }
 
-    /** Where the sensor stood at {@code t}, as far as it knows now: a move counts from when it seemed to happen. */
+    /** Where the living room's sensor hung at {@code t}, as far as is known now. */
     public Placement at(long t) {
         Placement p = null;
         for (Recalibration r : state.recalibrations()) {
@@ -96,40 +103,38 @@ public class Placements implements Handover {
         return p != null ? p : state.placement();
     }
 
-    /** Called after the placement changes, from whichever thread changed it. */
+    /** Called after a placement changes, from whichever thread changed it. */
     public void watch(Runnable listener) {
         listeners.add(listener);
     }
 
-    /** It seems to have moved at {@code from}; a later reason replaces an earlier one, an earlier one is ignored. */
-    public synchronized void relearn(long from, String why) {
-        State s = state;
-        if (s.relearn() != null && s.relearn().from() >= from) {
-            return;
-        }
-        log.info("The living room's sensor seems to have moved ({}); placing itself again from what it sees next", why);
-        keep(new State(s.placement(), s.since(), s.quietFrom(), new Relearn(from, why), s.check(), s.recalibrations()));
-    }
-
-    /** It looked and found {@code said}; {@code settled} ends a move it was placing itself after, as still in place. */
-    public synchronized void checked(long at, String said, boolean settled) {
-        State s = state;
-        keep(new State(s.placement(), s.since(), settled ? at : s.quietFrom(), settled ? null : s.relearn(),
-                new Check(at, said), s.recalibrations()));
-    }
-
-    /** Moves the sensor to {@code to}, as from {@code movedAt}, and keeps a line saying so. */
-    public void recalibrate(long at, long movedAt, String why, Placement to, int spots, double error) {
+    /**
+     * What a walk found: the living room's new place (null to leave it) with how many dots and how far off they were,
+     * and the other sensors' (none: they were right as they were). A small correction says where it has hung all along;
+     * a big one, that it was moved since.
+     */
+    public void walked(long at, Placement living, int spots, double error, Map<Integer, Placement> others) {
         synchronized (this) {
             State s = state;
-            List<Recalibration> list = new ArrayList<>(KEEP);
-            list.add(new Recalibration(at, movedAt, why, s.placement(), to, spots, Math.round(error * 100) / 100.0));
-            s.recalibrations().stream().limit(KEEP - 1).forEach(list::add);
-            log.info("The living room's sensor placed itself again ({}): {} -> {}, {} spots, {} m off", why, s.placement(), to,
-                    spots, String.format("%.2f", error));
-            keep(new State(to, at, at, null, new Check(at, "placed itself again"), List.copyOf(list)));
+            Map<Integer, Placement> all = new TreeMap<>(s.others());
+            all.putAll(others);
+            if (living == null) {
+                keep(new State(s.placement(), s.since(), s.recalibrations(), Map.copyOf(all), at));
+            } else {
+                Placement was = s.placement();
+                boolean moved = Math.hypot(living.x() - was.x(), living.z() - was.z()) > MOVED
+                        || Math.abs(Math.IEEEremainder(living.facing() - was.facing(), 360)) > TURNED;
+                long from = moved ? at : s.since();
+                List<Recalibration> list = new ArrayList<>(KEEP);
+                list.add(new Recalibration(at, from, "calibration walk", was, living, spots, Math.round(error * 100) / 100.0));
+                s.recalibrations().stream().limit(KEEP - 1).forEach(list::add);
+                keep(new State(living, from, List.copyOf(list), Map.copyOf(all), at));
+            }
+            log.info("The calibration walk placed the living room's sensor at {} and the others at {}", living, others);
         }
-        listeners.forEach(Runnable::run);
+        if (living != null || !others.isEmpty()) {
+            listeners.forEach(Runnable::run);
+        }
     }
 
     private void keep(State s) {
@@ -145,12 +150,12 @@ public class Placements implements Handover {
             Files.writeString(tmp, json.writeValueAsString(s), StandardCharsets.UTF_8);
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException | JacksonException e) {
-            log.warn("Could not keep the sensor's placement in {}: {}", file, e.getMessage());
+            log.warn("Could not keep the sensors' places in {}: {}", file, e.getMessage());
         }
     }
 
     private State load() {
-        State first = new State(Placement.first(), 0, 0, null, null, List.of());
+        State first = new State(Placement.first(), 0, List.of(), Map.of(), null);
         if (file == null || !Files.exists(file)) {
             return first;
         }
@@ -159,10 +164,10 @@ public class Placements implements Handover {
             if (s.placement() == null) {
                 return first;
             }
-            return new State(s.placement(), s.since(), s.quietFrom(), s.relearn(), s.check(),
-                    s.recalibrations() == null ? List.of() : List.copyOf(s.recalibrations()));
+            return new State(s.placement(), s.since(), s.recalibrations() == null ? List.of() : List.copyOf(s.recalibrations()),
+                    s.others() == null ? Map.of() : Map.copyOf(s.others()), s.walked());
         } catch (IOException | JacksonException e) {
-            log.warn("Could not read {}; the sensor stands where it was first fitted: {}", file, e.getMessage());
+            log.warn("Could not read {}; the sensors hang where they were first fitted: {}", file, e.getMessage());
             return first;
         }
     }

@@ -18,14 +18,14 @@ const RANGE_HALF = Math.PI * 75 / 180; // the range radar 75
 const REACH = 6;                       // metres the tracker reaches
 const SAME_M = 1.2;                    // two sensors seeing someone this near each other see the same person
 // Where a sensor is, in metres from the plan's top-left corner: +x to the right, +z down, y up, and the way it faces.
-// Home Control keeps the living room's and places it again by itself when it is moved (/api/sensor/placement); the
-// others hang where the home file says. Until that answers, the living room's is at the server's neutral first spot
+// Home Control keeps them all, as the calibration walk placed them (/api/sensor/placement), with how far each leans
+// sideways, in degrees with its right side dipped. Until that answers, the living room's is at the server's neutral first spot
 // (Placement.FIRST): the top-left corner, two metres up, facing diagonally across the floor.
 // The radars measure straight-line distance from up there; a body's middle is about a metre off the floor (drop).
 function placed(p) {
   const facing = p.facing * Math.PI / 180;
   const ahead = { x: Math.cos(facing), z: Math.sin(facing) };
-  return { x: p.x, z: p.z, height: p.height, facing, ahead, right: { x: -ahead.z, z: ahead.x }, drop: Math.max(0, p.height - 1) };
+  return { x: p.x, z: p.z, height: p.height, facing, ahead, right: { x: -ahead.z, z: ahead.x }, drop: Math.max(0, p.height - 1), lean: (p.lean || 0) * Math.PI / 180 };
 }
 let placement = null;
 // Every sensor with a known place: its number, its room's name and colour, where it hangs (place) and where it hung at
@@ -102,11 +102,13 @@ function across(r, p) { return Math.sqrt(Math.max(0, r * r - p.drop * p.drop)); 
 
 // A tracker position (x to its right, y ahead) put on the home's floor, kept off the outer walls.
 function toFloor(x, y, p) {
-  const r = Math.hypot(x, y);
-  const k = r > 0 ? across(r, p) / r : 0;
+  // As Placement.floor on the server: a sensor that leans puts part of the depth below it into the sideways reading.
+  const right = (x - p.drop * Math.sin(p.lean)) / Math.cos(p.lean);
+  const ahead = Math.sqrt(Math.max(0, x * x + y * y - right * right - p.drop * p.drop));
+  const inside = (v, lo, hi) => Math.min(Math.max(v, lo + WALL_GAP), hi - WALL_GAP);
   return {
-    x: Math.max(INNER.x0 + WALL_GAP, p.x + y * k * p.ahead.x + x * k * p.right.x),
-    z: Math.max(INNER.z0 + WALL_GAP, p.z + y * k * p.ahead.z + x * k * p.right.z),
+    x: inside(p.x + p.ahead.x * ahead + p.right.x * right, INNER.x0, INNER.x1),
+    z: inside(p.z + p.ahead.z * ahead + p.right.z * right, INNER.z0, INNER.z1),
   };
 }
 

@@ -219,7 +219,7 @@ public class Reflex implements Handover {
     private final Sensors sensors;
     private final Lights lights;
     private final ObjectMapper json;
-    /** Where the sensor stands now: it places itself again when it is moved. */
+    /** Where the living room's sensor hangs now: the calibration walk places it. */
     private final Supplier<Placement> placement;
     private final Path file;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();

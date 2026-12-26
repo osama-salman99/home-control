@@ -76,7 +76,7 @@ public final class FloorPlan {
     }
 
     /** The area a spot is in. */
-    static Room room(double[] spot) {
+    public static Room room(double[] spot) {
         return room(spot[0], spot[1], 0);
     }
 

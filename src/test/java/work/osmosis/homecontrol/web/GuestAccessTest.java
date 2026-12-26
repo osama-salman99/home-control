@@ -94,13 +94,14 @@ class GuestAccessTest {
                 "GET /api/sensor/live", "GET /api/sensor/history", "GET /api/sensor/history/frames",
                 "GET /api/sensors/air", "GET /api/sensor/brightest", "GET /api/sensor/placement", "GET /api/sensors", "GET /api/sensors/{number}/air",
                 "GET /api/sensors/{number}/history", "GET /api/sensors/{number}/history/frames", "GET /api/sensors/history",
-                "GET /api/sensors/history/frames", "GET /api/sensors/footprints", "GET /api/sensors/live", "GET /api/backup-wifi")) {
+                "GET /api/sensors/history/frames", "GET /api/sensors/footprints", "GET /api/sensors/live", "GET /api/sensors/walk",
+                "GET /api/backup-wifi")) {
             NEEDS.put(view, "view");
         }
         for (String edit : List.of("POST /api/speaker", "POST /api/laundry/{id}", "POST /api/air/levels",
                 "POST /api/daylight/plan", "POST /api/left-on", "POST /api/where-ask", "POST /api/feedback",
-                "POST /api/sensor/spot", "POST /api/push/subscription", "POST /api/sensor/recalibrate",
-                "POST /api/sensor/recalibrate/stop", "POST /api/sensors/{number}/room", "GET /api/measure/turns", "POST /api/measure/turns",
+                "POST /api/sensor/spot", "POST /api/push/subscription", "POST /api/sensors/walk/start",
+                "POST /api/sensors/walk/here", "POST /api/sensors/walk/skip", "POST /api/sensors/walk/back", "POST /api/sensors/walk/stop", "POST /api/sensors/{number}/room", "GET /api/measure/turns", "POST /api/measure/turns",
                 "GET /api/backup-wifi/password", "POST /api/backup-wifi/try")) {
             NEEDS.put(edit, "edit");
         }
