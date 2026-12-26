@@ -66,7 +66,8 @@ h1 { margin: 14px 0 26px; font-size: 32px; font-weight: 800; line-height: 1.15; 
   <h1 id="title">No connection</h1>
   <section class="card" aria-label="Local controls">
     <p class="join"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8.6a15 15 0 0 1 20 0M5.2 12a10 10 0 0 1 13.6 0M8.6 15.4a5 5 0 0 1 6.8 0M12 19h.01"/></svg><span>At home, join the Wi-Fi<strong>Home Lights</strong></span></p>
-    <a class="go" href="http://10.78.0.1/">Local controls</a>
+    <!-- _top: inside the launcher's frame a plain address would be refused, as the launcher itself is a secure page. -->
+    <a class="go" href="http://10.78.0.1/" target="_top">Local controls</a>
   </section>
   <a class="back" id="back" href="/" hidden>Back</a>
   <p class="again" id="again" role="status"><i></i>Trying again</p>
