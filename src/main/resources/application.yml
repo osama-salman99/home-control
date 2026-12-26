@@ -36,7 +36,7 @@ osmosis:
     # Every privilege here starts with this: a guest gets home-control:lights, the owner holds everything.
     service: home-control
     app-name: Home Control
-    public-paths: /sw.js,/favicon.svg,/manifest.json,/icon-192.png,/icon-512.png,/icon-maskable-512.png,/startup-dark.png
+    public-paths: /sw.js,/favicon.svg,/manifest.json,/icon-192.png,/icon-512.png,/icon-maskable-512.png,/startup-dark.png,/offline.html
     # The deployer's handover call has no form token; it only exists on the 127.0.0.1-only management port.
     csrf-ignore-patterns: /actuator/handover
 
@@ -66,6 +66,11 @@ home:
     # Further radar sensors' prefixes, comma-separated (HOME_MORE_SENSOR_TOPICS): numbers 2, 3 and so on in this
     # order. They are recorded and shown, and switch no lights. Empty: only the one above.
     more-sensor-topics: ${HOME_MORE_SENSOR_TOPICS:}
+  backup-wifi:
+    # The Pi's own Wi-Fi for when the internet is gone (pi/backup-lights), as the owner reads it on the page. Empty: this
+    # home has none, and the page says nothing of it.
+    name: ${HOME_BACKUP_WIFI_NAME:}
+    password: ${HOME_BACKUP_WIFI_PASSWORD:}
   daylight:
     # The share of the brightest daylight the living room is kept at, as picked on the page.
     file: data/daylight.json

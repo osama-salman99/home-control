@@ -26,6 +26,10 @@ and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's 
   drum clean due. Sent as Web Push to the home-screen app, or to an [ntfy](https://ntfy.sh) topic when one is set.
 - **Speaker and laundry (optional).** A Bluetooth speaker's power and a Samsung washer and dryer (programs, your own
   presets, start, pause, a rinse after each wash), each through a small bridge of your own that speaks MQTT.
+- **Lights without internet (optional).** A small lights page on the machine at home (a Raspberry Pi, say), behind a
+  Wi-Fi of its own that comes on only while this app can't be reached from there. The app shows its name and password
+  and can switch it on for a try; when the app itself can't be opened, the phone shows a page with the way there. See
+  [pi/backup-lights](pi/backup-lights/README.md).
 - **Guests.** The owner may do everything; a guest with the `home-control:lights` privilege sees the lights and
   scenes only. Every other call needs `home-control:view` (to see) or `home-control:edit` (to change settings).
 
@@ -90,6 +94,8 @@ the same way (upper case, dots and dashes as underscores).
 | `HOME_PRICE_PER_KWH` | `0.30` | What a kWh costs, for the energy card. |
 | `HOME_SHARED_WITH` | *(empty)* | One other site (its origin) that may read the sensor and the lights with the visitor's login, such as a floor-plan app. Empty: none. |
 | `HOME_ALERTS_NTFY_URL` | *(empty)* | An ntfy topic's full address, used when the phone has no push sign-up. Empty: no ntfy. Anyone who knows a topic's name can read it, so pick a long random one. |
+| `HOME_BACKUP_WIFI_NAME` | *(empty)* | The backup Wi-Fi's name (`pi/backup-lights`). Empty: there is none, and the page says nothing of it. |
+| `HOME_BACKUP_WIFI_PASSWORD` | *(empty)* | Its password, shown to the owner when asked for. |
 | `HOME_STANDBY_OTHER` | *(empty)* | For zero-downtime deploys: the other copy's handover address (below). Empty: always the only copy. |
 
 ## The home file

@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import work.osmosis.homecontrol.backup.BackupGateway;
+import work.osmosis.homecontrol.backup.BackupWifi;
 import work.osmosis.homecontrol.laundry.LaundryGateway;
 import work.osmosis.homecontrol.laundry.Machine;
 import work.osmosis.homecontrol.speaker.Speaker;
@@ -19,7 +21,7 @@ import work.osmosis.homecontrol.speaker.SpeakerGateway;
  */
 @Component
 @ConditionalOnProperty(name = "home.gateway", havingValue = "demo")
-public class DemoGateway implements LightGateway, SpeakerGateway, LaundryGateway {
+public class DemoGateway implements LightGateway, SpeakerGateway, LaundryGateway, BackupGateway {
 
     private static final class Bulb {
         final String name;
@@ -44,6 +46,7 @@ public class DemoGateway implements LightGateway, SpeakerGateway, LaundryGateway
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private final Instant since = Instant.now();
     private Speaker speaker = new Speaker(true, "Speaker", true, 64, null);
+    private volatile BackupWifi.State backup = new BackupWifi.State(false, null, null, null);
     private final Map<String, Machine> laundry = new LinkedHashMap<>();
     private final List<Runnable> laundryListeners = new CopyOnWriteArrayList<>();
 
@@ -133,6 +136,16 @@ public class DemoGateway implements LightGateway, SpeakerGateway, LaundryGateway
             }
         }
         listeners.forEach(Runnable::run);
+    }
+
+    @Override
+    public BackupWifi.State backupWifi() {
+        return backup;
+    }
+
+    @Override
+    public void tryBackupWifi(boolean on) {
+        backup = new BackupWifi.State(on, on ? "try" : null, on ? Instant.now().getEpochSecond() + 600 : null, backup.joined());
     }
 
     @Override

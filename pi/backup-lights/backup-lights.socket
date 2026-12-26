@@ -1,0 +1,10 @@
+[Unit]
+Description=The backup lights page's address, on the backup Wi-Fi only
+Requires=backup-wifi-firewall.service
+After=backup-wifi-firewall.service
+
+[Socket]
+ListenStream=@IP@:80
+BindToDevice=@IF@
+FreeBind=yes
+Backlog=32

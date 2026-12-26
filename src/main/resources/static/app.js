@@ -267,7 +267,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     });
   }
 
+  var problemNow = null;     // the problem on screen, in its own words
   function problem(text) {
+    problemNow = text || null;
     if (text === SIGNED_OUT) { forgetKept(); }
     var p = $('problem');
     p.hidden = !text;
@@ -282,7 +284,20 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       again.addEventListener('click', function () { location.reload(); });
       p.appendChild(again);
     }
-    if (text === UNREACHABLE || text === NO_CONNECTION) { watchBack(); }
+    if (text === UNREACHABLE || text === NO_CONNECTION) {
+      p.classList.add('act');
+      p.appendChild(localControls());
+      watchBack();
+    }
+  }
+
+  // The way to the lights that needs neither the internet nor this server: the Pi's own Wi-Fi (offline.html says how).
+  function localControls() {
+    var a = document.createElement('a');
+    a.className = 'btn local';
+    a.href = '/offline.html';
+    a.textContent = 'Local controls';
+    return a;
   }
 
   // ── Colours: the white a bulb gives off at a colour temperature, and mixing several bulbs ──
@@ -514,7 +529,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // phone is back online) and clears the words the moment the app answers.
   var backTimer = null;
   var backMs = 3000;
-  function lostTouch() { var t = $('problem').textContent; return t === UNREACHABLE || t === NO_CONNECTION; }
+  function lostTouch() { return problemNow === UNREACHABLE || problemNow === NO_CONNECTION; }
   function watchBack(now) {
     if (backTimer && !now) { return; }
     clearTimeout(backTimer);
@@ -587,7 +602,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       .then(function (me) {
         var held = me.privileges || [];
         var whole = me.owner === true || held.indexOf('*') >= 0 || held.indexOf('home-control:view') >= 0;
-        if ($('problem').textContent === UNREACHABLE) { problem(null); }
+        if (problemNow === UNREACHABLE) { problem(null); }
         keepAs('me', JSON.stringify({ whole: whole }));
         if (access && access.kept) {
           // The page was drawn from the kept picture for the same kind of visitor: nothing to redo, only to let fresh news in.
@@ -3322,6 +3337,84 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       setterHtml('lefton', BELL, 'How long something is on with nobody seen before the phone is told') + '</div></div>';
   }
 
+  // ── The Pi's own Wi-Fi, for when the internet is gone ──
+  // It comes on by itself then, with a small lights page behind it (pi/backup-lights). Here: its name, its password
+  // when asked for, and switching it on for ten minutes so a phone joins once and remembers it.
+  var WIFI = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.6 6.2a9.6 9.6 0 0 1 12.8 0M3.8 8.7a6.4 6.4 0 0 1 8.4 0M6 11.1a3.2 3.2 0 0 1 4 0M8 13.4h.01"/></svg>';
+
+  var COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="3"/><path d="M15.5 8.5V6.5a3 3 0 0 0-3-3h-6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h2"/></svg>';
+
+  function backupHtml() {
+    return '<div class="backup part' + (guest() ? ' locked' : '') + '"' + (guest() ? '' : ' hidden') + '><h3>Backup Wi-Fi</h3>' +
+      '<div class="bw"><i class="bwi">' + WIFI + '</i><span class="bname">' + (guest() ? 'Wi-Fi' : '') + '</span><span class="bws" role="status" hidden></span></div>' +
+      '<div class="bwb"><button class="btn" type="button" data-pass>Password</button><button class="btn" type="button" data-try>Try it</button></div>' +
+      '<button class="btn bwp" type="button" data-copy hidden><span></span>' + COPY + '</button></div>';
+  }
+
+  function wireBackup(box) {
+    var pass = box.querySelector('[data-pass]'), attempt = box.querySelector('[data-try]'), copy = box.querySelector('[data-copy]'), word = copy.querySelector('span');
+    var now = null, wanted = null, timer = null;
+    function open() { return sheet && box.isConnected; }
+
+    function look() {
+      clearTimeout(timer);
+      if (!open()) { return; }
+      fetch('/api/backup-wifi', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' })
+        .then(function (r) { return r.status === 200 ? r.json() : null; }, function () { return now; })
+        .then(function (v) {
+          now = v;
+          paint();
+          // Closely while something is happening, else now and then.
+          if (open()) { timer = setTimeout(look, wanted || now && now.state.on ? 2000 : 15000); }
+        });
+    }
+
+    function paint() {
+      box.hidden = !now;
+      if (!now) { return; }
+      var s = now.state;
+      // A tap shows at once; the Pi takes some seconds, and is believed again after 20.
+      if (wanted && (s.on === wanted.on || Date.now() - wanted.at > 20000)) { wanted = null; }
+      var left = s.until ? Math.max(1, Math.round((s.until * 1000 - Date.now()) / 60000)) : 0;
+      var say = wanted ? (wanted.on ? 'Switching on\u2026' : 'Switching off\u2026') : s.on ? (s.why === 'try' ? 'On for ' + left + ' min' : 'On') : s.joined ? '' : 'Not tried yet';
+      var chip = box.querySelector('.bws');
+      chip.textContent = say;
+      chip.hidden = !say;
+      chip.classList.toggle('on', !!(s.on && !wanted));
+      box.querySelector('.bname').textContent = now.name;
+      attempt.textContent = s.on ? 'Stop' : 'Try it';
+      attempt.disabled = !!wanted || (s.on && s.why !== 'try');
+    }
+
+    attempt.addEventListener('click', function () {
+      var on = !now.state.on;
+      wanted = { on: on, at: Date.now() };
+      paint();
+      post('/api/backup-wifi/try', { on: on }).then(look, function (e) { wanted = null; problem(e.message); paint(); });
+    });
+    pass.addEventListener('click', function () {
+      if (!copy.hidden) { copy.hidden = true; word.textContent = ''; pass.textContent = 'Password'; return; }
+      fetch('/api/backup-wifi/password', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' })
+        .then(function (r) { if (!r.ok) { throw unreachable(); } return r.json(); }, function () { throw unreachable(); })
+        .then(function (a) {
+          word.textContent = a.password;
+          copy.setAttribute('aria-label', 'Copy the password');
+          copy.hidden = false;
+          pass.textContent = 'Hide';
+        }).catch(function (e) { problem(e.message); });
+    });
+    // The password is its own copy button; the word "Copied" stands in its place for a moment.
+    copy.addEventListener('click', function () {
+      var text = word.textContent;
+      if (text === 'Copied' || !navigator.clipboard) { return; }
+      navigator.clipboard.writeText(text).then(function () {
+        word.textContent = 'Copied';
+        setTimeout(function () { if (!copy.hidden) { word.textContent = text; } }, 1500);
+      }).catch(function () {});
+    });
+    look();
+  }
+
   // ── What changed the lights, and why ──
   // The question automated lights raise ("what switched it on?"): the server keeps every change with what made it,
   // and a room's sheet shows its last day, newest first. Read only; owner only, as the history needs view.
@@ -4072,7 +4165,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
           return '<button class="swatch" type="button" style="--s:' + c + '" data-colour="' + pure(c) + '" aria-label="Colour ' + c + '"></button>';
         }).join('') + '</div></section>' + bulbs + (REFLEX_ROOMS[room] ? followHtml(room) : '') +
         (t.kind === 'all' && !homeCard ? '<div class="reflex all part" hidden><h3>Sensor</h3>' + followAllHtml() + '</div>' : '') +
-        (t.kind === 'all' ? leftOnHtml() : '') + logHtml() +
+        (t.kind === 'all' ? leftOnHtml() + backupHtml() : '') + logHtml() +
       '</div>';
     wire(panel, t);
     lock(panel);
@@ -4087,6 +4180,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       wireSetter(leftOnSet, function (v) { return post('/api/left-on', { afterMinutes: v }); });
       paintLeftOn();
     }
+    if (t.kind === 'all' && !guest()) { wireBackup(panel.querySelector('.backup')); }
     $('sheet').hidden = false;
     // The next frame, so it slides up rather than appearing.
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
@@ -4594,6 +4688,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       NOT_SET_UP: 'Not connected to home yet.'
     }[link] || '';
     $('say').innerHTML = say;
+    var way = p.querySelector('.local');
+    if (way) { way.remove(); }
+    if (link === 'UNREACHABLE') { p.appendChild(localControls()); }
     p.hidden = !say;
     p.className = 'phase ' + (link === 'CONNECTING' ? 'wait' : link === 'NOT_SET_UP' ? '' : 'bad');
     $('field').classList.toggle('fail', link === 'UNREACHABLE' || link === 'HOME_OFFLINE');
@@ -5123,6 +5220,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     try { return Date.now() - Number(localStorage.getItem(LATER_KEY) || 0) < WEEK; } catch (e) { return false; }
   }
 
+  // Every phone and computer keeps the page that shows the way to the lights without internet, with or without
+  // notifications. Asked for once the opening is over.
+  function keepOfflinePage() {
+    if (!('serviceWorker' in navigator)) { return; }
+    setTimeout(function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); }, 4000);
+  }
+
   function setUpPush() {
     if (!pushable()) { return; }
     navigator.serviceWorker.register('/sw.js').then(function (reg) {
@@ -5348,6 +5452,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   askEarly();
   connect();
   loadAccess();
+  keepOfflinePage();
 
   // Everything past the lights, once the login service has said this person may see the whole house.
   function startWholeHouse() {

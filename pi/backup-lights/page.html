@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Home Lights</title>
+<style>
+@font-face { font-family: 'Manrope'; src: url('/font.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
+/* Home Control's own colours (app.css), so this reads as the same app. */
+:root {
+  color-scheme: light dark;
+  --night: #150E0D; --text: #F7ECEA; --soft: #B9A7A4; --card: #332826; --fill: rgba(255, 255, 255, .12);
+  --press: rgba(255, 255, 255, .22); --brand: #FF6F5E; --ink: #241614; --card-shadow: none; --bad: #FF8069;
+  --cool: #DCE6FF; --warm: #FFB65C;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --night: #EADFDD; --text: #241614; --soft: #5F4D4A; --card: #FFFDFC; --fill: rgba(65, 30, 25, .1);
+    --press: rgba(65, 30, 25, .2); --bad: #B02A13; --cool: #BFD2FF; --warm: #FFB65C;
+    --card-shadow: 0 1px 2px rgba(85, 36, 30, .05), 0 8px 24px rgba(85, 36, 30, .07);
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--night); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; min-height: 100dvh; background: var(--night); color: var(--text);
+  font: 500 16px/1.4 'Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  display: flex; flex-direction: column; justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+main { width: 100%; max-width: 1040px; margin: 0 auto; display: grid; gap: 12px; grid-template-columns: 1fr; }
+.room { background: var(--card); border-radius: 24px; padding: 14px 16px 16px; box-shadow: var(--card-shadow); min-width: 0; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; }
+h2 { margin: 0; padding-left: 4px; font-size: 20px; font-weight: 700; line-height: 1.2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button {
+  font: inherit; color: inherit; border: 0; margin: 0; background: var(--fill); cursor: pointer; touch-action: manipulation;
+  transition: background-color .2s, color .2s, box-shadow .2s, opacity .2s;
+}
+button:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.power { width: 52px; height: 52px; flex: none; border-radius: 50%; display: grid; place-items: center; }
+.power svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.themes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.theme { height: 52px; border-radius: 26px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
+.theme i { width: 18px; height: 18px; flex: none; border-radius: 50%; background: var(--c); }
+.energize { --c: var(--cool); }
+.relax { --c: var(--warm); }
+.power[aria-pressed="true"] { background: var(--brand); color: var(--ink); box-shadow: 0 0 18px rgba(255, 111, 94, .45); }
+.theme[aria-pressed="true"] { background: var(--c); color: var(--ink); }
+.theme[aria-pressed="true"] i { background: var(--ink); box-shadow: inset 0 0 0 5px var(--c), 0 0 0 2px var(--ink); }
+button:active { background: var(--press); }
+button[aria-pressed="true"]:active { opacity: .75; }
+.away h2, .away button { color: var(--soft); }
+.away button { opacity: .45; cursor: default; }
+.why { display: none; margin-left: auto; font-size: 14px; color: var(--soft); white-space: nowrap; }
+.away .why { display: block; }
+.wait { grid-column: 1 / -1; text-align: center; font-size: 18px; font-weight: 700; padding: 48px 16px; }
+.wait.bad { color: var(--bad); }
+[hidden] { display: none !important; }
+@media (min-width: 720px) { main { grid-template-columns: 1fr 1fr; gap: 16px; } }
+@media (hover: hover) and (pointer: fine) { button:not([aria-pressed="true"]):hover { background: var(--press); } .away button:hover { background: var(--fill); } }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }
+</style>
+</head>
+<body>
+<main id="rooms" aria-label="Lights">
+  <p class="wait" id="say" role="status">Finding your lights…</p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var root = document.getElementById('rooms'), say = document.getElementById('say');
+  var cards = {};      // room -> its card
+  var asked = {};      // room -> what a tap asked for, shown until the lights say so themselves or 6 s have passed
+  var last = null, misses = 0, since = Date.now(), busy = false;
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text) { e.textContent = text; }
+    return e;
+  }
+
+  function button(cls, label, room, act) {
+    var b = el('button', cls);
+    b.type = 'button';
+    b.setAttribute('aria-label', room.name + ', ' + label);
+    b.setAttribute('aria-pressed', 'false');
+    b.addEventListener('click', function () { tap(room.id, act()); });
+    return b;
+  }
+
+  function card(room) {
+    var c = { box: el('section', 'room') };
+    var top = el('div', 'top');
+    top.appendChild(el('h2', '', room.name));
+    top.appendChild(el('span', 'why', room.id === 'all' ? 'No lights answer' : 'Off at the wall'));
+    c.power = button('power', 'on or off', room, function () { return shown(room.id).on ? 'off' : 'on'; });
+    c.power.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M6.6 6.6a8 8 0 1 0 10.8 0"/></svg>';
+    top.appendChild(c.power);
+    c.box.appendChild(top);
+    var themes = el('div', 'themes');
+    ['energize', 'relax'].forEach(function (t) {
+      var name = t.charAt(0).toUpperCase() + t.slice(1);
+      c[t] = button('theme ' + t, name, room, function () { return t; });
+      c[t].appendChild(el('i'));
+      c[t].appendChild(document.createTextNode(name));
+      themes.appendChild(c[t]);
+    });
+    c.box.appendChild(themes);
+    return c;
+  }
+
+  // How a room is, or how a tap just asked it to be.
+  function shown(id) {
+    var room = last.rooms.filter(function (r) { return r.id === id; })[0] || { on: false, theme: null, here: false };
+    var a = asked[id];
+    if (!a) { return room; }
+    if (Date.now() - a.at > 6000 || (room.on === a.on && (!a.on || !a.theme || room.theme === a.theme))) { delete asked[id]; return room; }
+    return { on: a.on, theme: a.on ? a.theme : null, here: room.here };
+  }
+
+  function draw() {
+    if (!last || !last.ready) {
+      root.classList.remove('up');
+      Object.keys(cards).forEach(function (id) { cards[id].box.hidden = true; });
+      say.hidden = false;
+      var late = Date.now() - since > 8000;
+      say.textContent = misses > 1 ? 'Join the Home Lights Wi-Fi' : late ? 'The lights aren’t answering' : 'Finding your lights…';
+      say.classList.toggle('bad', misses > 1 || late);
+      return;
+    }
+    since = Date.now();
+    say.hidden = true;
+    last.rooms.forEach(function (room) {
+      var c = cards[room.id];
+      if (!c) { c = cards[room.id] = card(room); root.appendChild(c.box); }
+      var s = shown(room.id);
+      c.box.hidden = false;
+      c.box.classList.toggle('away', !room.here);
+      c.power.setAttribute('aria-pressed', String(s.on));
+      ['power', 'energize', 'relax'].forEach(function (k) { c[k].disabled = !room.here; });
+      ['energize', 'relax'].forEach(function (t) { c[t].setAttribute('aria-pressed', String(s.on && s.theme === t)); });
+    });
+    Object.keys(cards).forEach(function (id) {
+      if (!last.rooms.some(function (r) { return r.id === id; })) { cards[id].box.remove(); delete cards[id]; }
+    });
+  }
+
+  function call(path, body) {
+    var stop = window.AbortController ? new AbortController() : null;
+    var t = setTimeout(function () { if (stop) { stop.abort(); } }, 4000);
+    var how = { cache: 'no-store', signal: stop ? stop.signal : undefined };
+    if (body) {
+      how.method = 'POST';
+      how.headers = { 'Content-Type': 'application/json', 'X-Backup-Lights': '1' };
+      how.body = JSON.stringify(body);
+    }
+    return fetch(path, how).then(function (r) {
+      clearTimeout(t);
+      if (!r.ok) { throw new Error(r.status); }
+      return r.json();
+    }, function (e) { clearTimeout(t); throw e; });
+  }
+
+  function heard(state) { misses = 0; last = state; draw(); }
+  function lost() { misses++; if (misses > 1) { last = null; } draw(); }
+
+  function tap(id, action) {
+    var want = { at: Date.now(), on: action !== 'off', theme: action === 'on' || action === 'off' ? null : action };
+    (id === 'all' ? last.rooms.filter(function (r) { return r.here; }).map(function (r) { return r.id; }).concat('all') : [id])
+      .forEach(function (room) { asked[room] = want; });
+    if (id !== 'all') { delete asked.all; }
+    draw();
+    call('/do', { room: id, action: action }).then(heard, function () { asked = {}; lost(); });
+  }
+
+  function look() {
+    if (busy || document.hidden) { return; }
+    busy = true;
+    call('/state').then(heard, lost).then(function () { busy = false; });
+  }
+  look();
+  setInterval(look, 1500);
+  document.addEventListener('visibilitychange', look);
+})();
+</script>
+</body>
+</html>

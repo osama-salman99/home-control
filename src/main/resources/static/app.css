@@ -1363,6 +1363,25 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .reflex small:empty { display: none; }
 .reflex .follow[hidden] { display: none; }
 .sensor-body .sv-host + .part { margin-top: 18px; }
+
+/* ── The Pi's own Wi-Fi, in the whole home's sheet ── */
+.backup { margin-top: 12px; }
+.backup[hidden] { display: none; }
+.backup + .part { margin-top: 12px; }
+.bw { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.bwi { flex: none; display: grid; color: var(--soft); }
+.bwi svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.bw .bname { flex: 1; min-width: 0; font-size: var(--fs-3); font-weight: 700; }
+.bws { flex: none; padding: 4px 11px; border-radius: var(--r-pill); background: var(--fact); color: var(--soft); font-size: var(--fs-1); font-weight: 700; }
+.bws.on { background: color-mix(in srgb, var(--gold) 24%, transparent); color: var(--text); }
+.bws[hidden] { display: none; }
+.bwb { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.bwb .btn, .bwp { text-align: center; }
+.bwp { width: 100%; margin-top: 10px; font-size: var(--fs-3); letter-spacing: .02em; background: var(--strip); -webkit-user-select: text; user-select: text;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+.bwp svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
+.notice .local, .phase .local { flex: none; white-space: nowrap; }
+.phase .local { margin-left: auto; color: var(--text); }
 .whereask { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(var(--lift), .1); }
 .learn { display: grid; gap: 16px; }
 .learn .lnone { margin: 0; font-size: var(--fs-2); color: var(--soft); }

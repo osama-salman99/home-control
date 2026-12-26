@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#EADFDD" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#150E0D" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Home Control</title>
+<!-- What Home Control shows when it can't be opened: the way to the lights through the Pi's own Wi-Fi (pi/backup-lights).
+     The phone keeps this page (sw.js), so everything it needs is in it. It also opens from the app itself, as
+     /offline.html, while the app is up but home can't be reached. -->
+<style>
+@font-face { font-family: 'Manrope'; src: url('/fonts/manrope-v23-latin.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
+/* Home Control's own colours (app.css). */
+:root {
+  color-scheme: light dark;
+  --night: #150E0D; --text: #F7ECEA; --soft: #B9A7A4; --card: #332826; --fill: rgba(255, 255, 255, .12); --fill-hi: rgba(255, 255, 255, .19);
+  --brand: #FF6F5E; --brand-ink: #FF6F5E; --card-shadow: none;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --night: #EADFDD; --text: #241614; --soft: #5F4D4A; --card: #FFFDFC; --fill: rgba(65, 30, 25, .12); --fill-hi: rgba(65, 30, 25, .19);
+    --brand-ink: #B23A2C; --card-shadow: 0 1px 2px rgba(85, 36, 30, .05), 0 8px 24px rgba(85, 36, 30, .07);
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--night); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; min-height: 100dvh; background: var(--night); color: var(--text);
+  font: 500 16px/1.4 'Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; -webkit-tap-highlight-color: transparent;
+  display: grid; place-items: center;
+  padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+main { width: 100%; max-width: 400px; text-align: center; }
+svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mark { width: 72px; height: 72px; color: var(--brand-ink); }
+h1 { margin: 14px 0 26px; font-size: 32px; font-weight: 800; line-height: 1.15; }
+.card { background: var(--card); border-radius: 24px; box-shadow: var(--card-shadow); padding: 18px 16px 16px; }
+.join { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 0 16px; text-align: left; }
+.join svg { width: 34px; height: 34px; flex: none; color: var(--soft); }
+.join span { display: block; font-size: 14px; color: var(--soft); }
+.join strong { display: block; font-size: 22px; font-weight: 700; line-height: 1.2; color: var(--text); }
+.go, .back {
+  display: flex; align-items: center; justify-content: center; min-height: 54px; border-radius: 999px; font: inherit; font-weight: 700; text-decoration: none;
+  border: 0; width: 100%; cursor: pointer; touch-action: manipulation; transition: background-color .2s, opacity .2s, transform .12s;
+}
+.go { background: var(--brand); color: #241614; font-size: 18px; }
+.back { background: var(--fill); color: var(--text); margin-top: 12px; }
+.go:active, .back:active { transform: scale(.97); opacity: .85; }
+.go:focus-visible, .back:focus-visible { outline: 3px solid var(--brand-ink); outline-offset: 3px; }
+.again { display: flex; align-items: center; justify-content: center; gap: 9px; margin: 22px 0 0; font-size: 14px; color: var(--soft); min-height: 20px; }
+.again i { width: 8px; height: 8px; border-radius: 50%; background: var(--brand); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+[hidden] { display: none !important; }
+@media (max-height: 480px) and (orientation: landscape) { .mark { width: 44px; height: 44px; } h1 { margin: 4px 0 12px; font-size: 22px; } .again { margin-top: 12px; } }
+@media (hover: hover) and (pointer: fine) { .go:hover { opacity: .92; } .back:hover { background: var(--fill-hi); } }
+@media (prefers-reduced-motion: reduce) { .go, .back { transition: none; } .again i { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M8.6 15.4a5 5 0 0 1 6.8 0M5.2 12a10 10 0 0 1 4.6-2.6M18.8 12a10 10 0 0 0-5-2.7M2 8.6a15 15 0 0 1 4.3-2.7M22 8.6a15 15 0 0 0-11.4-3.9M12 19h.01"/></svg>
+  <h1 id="title">No connection</h1>
+  <section class="card" aria-label="Local controls">
+    <p class="join"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8.6a15 15 0 0 1 20 0M5.2 12a10 10 0 0 1 13.6 0M8.6 15.4a5 5 0 0 1 6.8 0M12 19h.01"/></svg><span>At home, join the Wi-Fi<strong>Home Lights</strong></span></p>
+    <a class="go" href="http://10.78.0.1/">Local controls</a>
+  </section>
+  <a class="back" id="back" href="/" hidden>Back</a>
+  <p class="again" id="again" role="status"><i></i>Trying again</p>
+</main>
+<script>
+(function () {
+  // Opened from the app: the app itself works, only home can't be reached, so there is nothing to wait for here.
+  if (location.pathname === '/offline.html') {
+    document.getElementById('title').textContent = 'Local controls';
+    document.getElementById('back').hidden = false;
+    document.getElementById('again').hidden = true;
+    return;
+  }
+  // Shown in the app's place: the app opens by itself the moment it answers.
+  var asking = false;
+  function ask() {
+    if (asking || document.hidden) { return; }
+    asking = true;
+    var stop = window.AbortController ? new AbortController() : null;
+    var late = setTimeout(function () { if (stop) { stop.abort(); } }, 8000);
+    fetch('/version', { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: stop ? stop.signal : undefined })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (v) { if (v && v.version) { location.reload(); } })
+      .catch(function () {})
+      .then(function () { clearTimeout(late); asking = false; });
+  }
+  setInterval(ask, 4000);
+  window.addEventListener('online', ask);
+  document.addEventListener('visibilitychange', ask);
+})();
+</script>
+</body>
+</html>

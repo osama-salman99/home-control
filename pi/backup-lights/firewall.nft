@@ -1,0 +1,49 @@
+#!/usr/sbin/nft -f
+# The backup Wi-Fi's own rules, loaded at boot before the network starts. The Wi-Fi never comes on without them
+# (backup_wifi.py looks). @IF@ is the radio's interface and @IP@ the page's address; install.sh fills them in.
+#
+# From the backup Wi-Fi a phone can get an address, ask for a name and open the page; everything else on the Pi (the
+# message hub, Zigbee2MQTT, ssh) is refused, and nothing passes through to the router, the tunnel or the internet.
+# The page's address is refused from everywhere else.
+table inet backup_wifi {}
+delete table inet backup_wifi
+table inet backup_wifi {
+    # Before Docker sends its own ports on to a container.
+    chain early {
+        type filter hook prerouting priority -310; policy accept;
+        iifname != { "@IF@", "lo" } ip daddr @NET@ drop
+        # Addresses are handed out on the backup Wi-Fi only.
+        iifname != { "@IF@", "lo" } udp dport 67 drop
+        iifname != "@IF@" accept
+        meta nfproto ipv6 drop
+        udp dport 67 ip daddr { @IP@, 255.255.255.255 } accept
+        ip daddr != @IP@ drop
+        udp dport 53 accept
+        tcp dport { 53, 80, 443 } accept
+        icmp type echo-request limit rate 10/second accept
+        drop
+    }
+    chain incoming {
+        type filter hook input priority -10; policy accept;
+        iifname != "@IF@" accept
+        udp dport { 53, 67 } accept
+        tcp dport { 53, 80 } accept
+        icmp type echo-request accept
+        # An app that asks for its secure address hears "nobody here" at once, instead of waiting.
+        meta l4proto tcp reject with tcp reset
+        drop
+    }
+    chain through {
+        type filter hook forward priority -10; policy accept;
+        iifname "@IF@" drop
+        oifname "@IF@" drop
+    }
+    chain outgoing {
+        type filter hook output priority -10; policy accept;
+        oifname != "@IF@" accept
+        udp sport { 53, 67 } accept
+        tcp sport { 53, 80, 443 } accept
+        icmp type echo-reply accept
+        drop
+    }
+}

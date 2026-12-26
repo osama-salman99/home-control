@@ -93,13 +93,14 @@ class GuestAccessTest {
                 "GET /api/planner/lights/live", "GET /api/push/key", "GET /api/sensor", "GET /api/sensor/footprints",
                 "GET /api/sensor/live", "GET /api/sensor/history", "GET /api/sensor/history/frames",
                 "GET /api/sensor/air", "GET /api/sensor/brightest", "GET /api/sensor/placement", "GET /api/sensors", "GET /api/sensors/{number}/co2",
-                "GET /api/sensors/{number}/history", "GET /api/sensors/{number}/history/frames")) {
+                "GET /api/sensors/{number}/history", "GET /api/sensors/{number}/history/frames", "GET /api/backup-wifi")) {
             NEEDS.put(view, "view");
         }
         for (String edit : List.of("POST /api/speaker", "POST /api/laundry/{id}", "POST /api/air/levels",
                 "POST /api/daylight/plan", "POST /api/left-on", "POST /api/where-ask", "POST /api/feedback",
                 "POST /api/sensor/spot", "POST /api/push/subscription", "POST /api/sensor/recalibrate",
-                "POST /api/sensor/recalibrate/stop", "POST /api/sensors/{number}/room", "GET /api/measure/turns", "POST /api/measure/turns")) {
+                "POST /api/sensor/recalibrate/stop", "POST /api/sensors/{number}/room", "GET /api/measure/turns", "POST /api/measure/turns",
+                "GET /api/backup-wifi/password", "POST /api/backup-wifi/try")) {
             NEEDS.put(edit, "edit");
         }
     }
@@ -207,6 +208,23 @@ class GuestAccessTest {
         mvc.perform(post("/api/set").cookie(forged).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"target\":\"Kitchen\",\"kind\":\"room\",\"on\":false}"))
                 .andExpect(status().is3xxRedirection());
+    }
+
+    /** The phone keeps this page for when nothing can be reached, so it must come without signing in; it holds no secret. */
+    @Test
+    void thePageForWhenThereIsNoConnectionNeedsNoSignIn() throws Exception {
+        String page = mvc.perform(get("/offline.html")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(page).contains("Local controls").doesNotContainIgnoringCase("password");
+        // Its name in the phone's store is made from what it holds: the build must have filled it in.
+        String worker = mvc.perform(get("/sw.js")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(worker).containsPattern("'offline-[0-9a-f]{12}'");
+    }
+
+    @Test
+    void theBackupWifisPasswordIsNeverKeptOnTheWay() throws Exception {
+        MvcResult r = mvc.perform(get("/api/backup-wifi/password").cookie(FakeLogin.owner())).andExpect(status().isOk()).andReturn();
+        assertThat(r.getResponse().getHeader("Cache-Control")).contains("no-store");
+        mvc.perform(get("/api/backup-wifi/password")).andExpect(status().is3xxRedirection());
     }
 
     @Test

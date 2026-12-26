@@ -1,0 +1,48 @@
+[Unit]
+Description=The backup lights page, on the backup Wi-Fi only
+Requires=backup-wifi-firewall.service backup-lights.socket
+After=backup-wifi-firewall.service backup-lights.socket
+
+[Service]
+# Started and stopped by backup-wifi.service, together with the Wi-Fi.
+DynamicUser=yes
+EnvironmentFile=/etc/backup-lights/settings
+LoadCredential=hub:/etc/backup-lights/hub-lights
+RuntimeDirectory=backup-lights
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 /opt/backup-lights/backup_lights.py
+Restart=on-failure
+RestartSec=2
+
+# It is handed its one socket, may reach the hub on this machine, and has no right to anything else.
+CapabilityBoundingSet=
+# (Its hub library opens a line to itself on this machine; the firewall and the address list below keep that inside.)
+SocketBindDeny=any
+SocketBindAllow=ipv4:tcp
+IPAddressDeny=any
+IPAddressAllow=localhost @NET@
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+MemoryMax=96M
+TasksMax=48

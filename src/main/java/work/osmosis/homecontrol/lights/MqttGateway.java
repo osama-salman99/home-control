@@ -34,6 +34,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import work.osmosis.homecontrol.backup.BackupGateway;
+import work.osmosis.homecontrol.backup.BackupWifi;
 import work.osmosis.homecontrol.handover.Handover;
 import work.osmosis.homecontrol.handover.Standby;
 import work.osmosis.homecontrol.sensor.LivingSensor;
@@ -58,13 +60,15 @@ import work.osmosis.homecontrol.speaker.SpeakerGateway;
  */
 @Component
 @ConditionalOnProperty(name = "home.gateway", havingValue = "mqtt", matchIfMissing = true)
-public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway, LaundryGateway, MqttCallbackExtended, Handover {
+public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway, LaundryGateway, BackupGateway, MqttCallbackExtended, Handover {
 
     private static final Logger log = LoggerFactory.getLogger(MqttGateway.class);
     /** How often to try again while the Pi cannot be reached. */
     static final long RETRY_SECONDS = 15;
     static final String SPEAKER_STATE = "speaker/state";
     static final String SPEAKER_SET = "speaker/set";
+    static final String BACKUP_STATE = "backup-wifi/state";
+    static final String BACKUP_SET = "backup-wifi/set";
     /** The Pi's laundry bridge reports each machine on {@code laundry/<id>/state} and takes commands on {@code laundry/<id>/set}. */
     static final String LAUNDRY = "laundry/";
     /** The radar sensor's topic prefix, ending in a slash. */
@@ -242,6 +246,8 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     private volatile Link link;
     private volatile Instant since = Instant.now();
     private volatile Speaker speaker;
+    /** The Pi's own Wi-Fi, as the Pi last said; the hub keeps the last word, so it comes with every connection. */
+    private volatile BackupWifi.State backup;
     /** Said once per outage, not every fifteen seconds. */
     private volatile boolean toldUnreachable;
 
@@ -421,7 +427,8 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         log.info("Connected to the Pi's message hub");
         toldUnreachable = false;
         List<String> listen = new ArrayList<>(List.of(base + "/bridge/state", base + "/bridge/devices", base + "/bridge/groups",
-                base + "/+", base + "/+/availability", base + "/bridge/logging", base + "/" + Zigbee2Mqtt.NETWORK_MAP_REPLY, SPEAKER_STATE, LAUNDRY + "+/state"));
+                base + "/+", base + "/+/availability", base + "/bridge/logging", base + "/" + Zigbee2Mqtt.NETWORK_MAP_REPLY, SPEAKER_STATE, LAUNDRY + "+/state",
+                BACKUP_STATE));
         listen.addAll(sensorTopics(SENSOR));
         further.values().forEach(f -> listen.addAll(sensorTopics(f.prefix())));
         String[] topics = listen.toArray(String[]::new);
@@ -476,6 +483,10 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 laundry.put(id, Machine.parse(id, message.getPayload(), System.currentTimeMillis()));
                 laundryListeners.forEach(Runnable::run);
             }
+            return;
+        }
+        if (topic.equals(BACKUP_STATE)) {
+            backup = BackupWifi.State.parse(message.getPayload());
             return;
         }
         if (topic.equals(SPEAKER_STATE)) {
@@ -1104,6 +1115,16 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 log.debug("Checking whether the bulbs answer: {}", e.getMessage());
             }
         }, ms, TimeUnit.MILLISECONDS);
+    }
+
+    @Override
+    public BackupWifi.State backupWifi() {
+        return backup;
+    }
+
+    @Override
+    public void tryBackupWifi(boolean on) {
+        publish(BACKUP_SET, on ? "try" : "stop");
     }
 
     @Override

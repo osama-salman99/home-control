@@ -1,0 +1,41 @@
+[Unit]
+Description=Switches the backup Wi-Fi on while Home Control can't be reached
+Requires=backup-wifi-firewall.service
+After=backup-wifi-firewall.service NetworkManager.service network.target docker.service
+
+[Service]
+EnvironmentFile=/etc/backup-lights/settings
+LoadCredential=hub:/etc/backup-lights/hub-wifi
+ExecStart=/usr/bin/python3 /opt/backup-lights/backup_wifi.py
+ExecStopPost=/usr/bin/python3 /opt/backup-lights/backup_wifi.py --off
+Restart=always
+RestartSec=10
+StateDirectory=backup-wifi
+
+# It talks to NetworkManager, systemd and nft as root, and may do nothing else as root.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=96M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

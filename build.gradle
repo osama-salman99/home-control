@@ -55,4 +55,10 @@ processResources {
     filesMatching(['**/*.html', 'osmosis-version']) {
         filter(ReplaceTokens, tokens: [OSMOSIS_VERSION: osmosisVersion])
     }
+    // The phone keeps offline.html under a name made from what it holds, so it fetches a changed one anew (sw.js).
+    def offlinePage = file('src/main/resources/static/offline.html')
+    inputs.file(offlinePage)
+    filesMatching('static/sw.js') {
+        filter(ReplaceTokens, tokens: [OFFLINE_PAGE: offlinePage.bytes.digest('SHA-256').take(12)])
+    }
 }
