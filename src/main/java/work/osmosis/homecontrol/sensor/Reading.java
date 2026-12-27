@@ -21,6 +21,25 @@ public record Reading(boolean online, Instant heardAt, Tracker tracker, Range ra
     }
 
     public record Tracker(boolean presence, boolean moving, boolean still, List<Target> targets) {
+
+        /**
+         * Nearer than this (m) to the sensor a target is no person. The sensors hang 2.25 m up or higher, so even the
+         * head of someone standing right under one is further off; what shows this close is something at the sensor
+         * itself, a curtain moving in front of it for one. Measured on the first night: one such target sat 0.16-0.24 m
+         * from the living room's sensor for four minutes in an empty home, and of 39,000 other positions the nearest
+         * was 0.6 m off.
+         */
+        public static final double NEAREST = 0.4;
+
+        /**
+         * What a tracker said, without the targets that are no person ({@link #NEAREST}). With only such targets it
+         * saw nobody, whatever its own flags say: it raises them for any target.
+         */
+        public static Tracker heard(boolean presence, boolean moving, boolean still, List<Target> targets) {
+            List<Target> people = targets.stream().filter(t -> Math.hypot(t.x(), t.y()) >= NEAREST).toList();
+            boolean nobody = people.isEmpty() && !targets.isEmpty();
+            return new Tracker(presence && !nobody, moving && !nobody, still && !nobody, people);
+        }
     }
 
     /**

@@ -94,7 +94,7 @@ public final class SensorLog {
             still.add(whole(v[STILL_GATES + i]));
         }
         return new Reading(on(v[ONLINE]), heardAt,
-                new Reading.Tracker(on(v[TRACKER_PRESENCE]), on(v[TRACKER_MOVING]), on(v[TRACKER_STILL]), targets),
+                Reading.Tracker.heard(on(v[TRACKER_PRESENCE]), on(v[TRACKER_MOVING]), on(v[TRACKER_STILL]), targets),
                 new Reading.Range(on(v[RANGE_PRESENCE]), on(v[RANGE_MOVING]), on(v[RANGE_STILL]),
                         decimal(v[MOVING_DISTANCE]), decimal(v[STILL_DISTANCE]), whole(v[MOVE_ENERGY]), whole(v[STILL_ENERGY]),
                         Float.isNaN(v[GATE]) ? 0.75 : round(v[GATE]), move, still),

@@ -32,6 +32,40 @@ class LivingSensorTest {
         assertThat(r.tracker().targets()).containsExactly(new Reading.Target(1, 0.788, 1.62, -0.15, 0.36));
     }
 
+    /** A curtain moving in front of a sensor shows as a target a hand's width off: nobody is that near one on the ceiling. */
+    @Test
+    void aTargetRightAtTheSensorIsNoPerson() {
+        LivingSensor s = new LivingSensor(() -> Instant.EPOCH);
+        say(s, "sensor/ld2450_target-1_x/state", "-10");
+        say(s, "sensor/ld2450_target-1_y/state", "200");
+        say(s, "binary_sensor/ld2450_presence/state", "ON");
+        say(s, "binary_sensor/ld2450_still_target/state", "ON");
+        Reading r = s.reading();
+        assertThat(r.tracker().targets()).isEmpty();
+        assertThat(r.tracker().presence()).as("the tracker raises its flag for any target").isFalse();
+        assertThat(r.tracker().still()).isFalse();
+
+        // Someone walking in under it is still seen, beside whatever sits at the sensor.
+        say(s, "sensor/ld2450_target-2_x/state", "-300");
+        say(s, "sensor/ld2450_target-2_y/state", "500");
+        r = s.reading();
+        assertThat(r.tracker().targets()).extracting(Reading.Target::n).containsExactly(2);
+        assertThat(r.tracker().presence()).isTrue();
+    }
+
+    /** The recordings made before this was known hold such targets: they play back without them. */
+    @Test
+    void aTargetRightAtTheSensorIsNotPlayedBackEither() {
+        Reading kept = new Reading(true, Instant.EPOCH,
+                new Reading.Tracker(true, false, true, java.util.List.of(new Reading.Target(1, 0.01, 0.19, 0, 0.36))),
+                new Reading.Range(false, false, false, null, null, null, null, 0.75,
+                        java.util.Collections.nCopies(LivingSensor.GATES, null), java.util.Collections.nCopies(LivingSensor.GATES, null)),
+                new Reading.Air(null, null, null, null));
+        Reading back = SensorLog.unflatten(SensorLog.flatten(kept), Instant.EPOCH);
+        assertThat(back.tracker().targets()).isEmpty();
+        assertThat(back.tracker().presence()).isFalse();
+    }
+
     /** On connecting, the hub replays the stored "offline" notice and then the last values: still offline. */
     @Test
     void valuesTheHubKeptAreNoSignTheSensorIsThere() {

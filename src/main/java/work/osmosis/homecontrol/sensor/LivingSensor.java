@@ -210,7 +210,7 @@ public final class LivingSensor {
         }
         boolean live = online;
         return new Reading(live, heardAt,
-                new Reading.Tracker(live && trackerPresence, live && trackerMoving, live && trackerStill,
+                Reading.Tracker.heard(live && trackerPresence, live && trackerMoving, live && trackerStill,
                         live ? List.copyOf(list) : List.of()),
                 new Reading.Range(live && rangePresence, live && rangeMoving, live && rangeStill,
                         live ? movingDistance : null, live ? stillDistance : null, live ? moveEnergy : null,
