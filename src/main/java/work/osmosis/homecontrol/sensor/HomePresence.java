@@ -49,6 +49,11 @@ public class HomePresence {
         return new Now(online && heard > 0, present);
     }
 
+    /** Whether any sensor at all answers: with none, nothing is known of the home. */
+    public boolean anyOnline() {
+        return sensors.all().stream().anyMatch(e -> e.now() != null && e.now().online());
+    }
+
     /** Every sensor in a few words, lowest number first; one that has never said anything is left out. */
     public List<Status> sensors() {
         return sensors.all().stream().filter(e -> e.now() != null)

@@ -35,7 +35,6 @@ import work.osmosis.homecontrol.handover.Handover;
 import work.osmosis.homecontrol.handover.Standby;
 import work.osmosis.homecontrol.sensor.History;
 import work.osmosis.homecontrol.sensor.HomePresence;
-import work.osmosis.homecontrol.sensor.Sensors;
 
 /**
  * Asks the phone "Where are you?" now and then, at moments picked at random. The answers given
@@ -47,11 +46,11 @@ import work.osmosis.homecontrol.sensor.Sensors;
  * <p>{@link #PER_DAY} a day, steering clear of the times someone is most likely asleep or out, {@link #GAP} apart
  * at least, only between {@link #FROM} and {@link #UNTIL}, every minute of it as likely
  * as the next. The day's moments are drawn when it starts and kept, so a restart neither draws again nor moves them.
- * A moment when the sensor has seen nobody for {@link #AWAY_AFTER} (out, or asleep in a room it cannot see) is
+ * A moment when no sensor has seen anybody for {@link #AWAY_AFTER} (out, or asleep in a room none of them sees) is
  * not asked but drawn again, later that day, so the questions land while someone is home and up. Timing by the
  * habits of past weeks did no better than chance in testing on recordings; looking back at the last hour does
- * clearly better. It looks back an hour, not at the moment itself: asking only while the sensor sees
- * someone would leave out the moments it misses, which are what the score is for. A moment while the sensor is not answering, or that has passed while nothing was
+ * clearly better. It looks back an hour, not at the moment itself: asking only while a sensor sees
+ * someone would leave out the moments they miss, which are what the score is for. A moment while no sensor at all is answering, or that has passed while nothing was
  * running, is skipped, not moved; an answer given anyway does not move one either, since those come mostly when the
  * lights were wrong and skipping the time after them would leave the sample leaning the rule's way. The owner can switch it off on the sensor's sheet. What it has asked today, and whether it is on, are
  * kept next to the jar, so a deploy neither forgets the setting nor asks twice.
@@ -75,7 +74,7 @@ public class WhereAsk implements Handover {
     public record Request(Boolean on) {
     }
 
-    private final Sensors sensors;
+    private final HomePresence home;
     private final WebPush push;
     private final Path file;
     private final Supplier<Instant> clock;
@@ -92,9 +91,9 @@ public class WhereAsk implements Handover {
     private Instant lastAsked, lastAnswer, pending;
 
     @Autowired
-    public WhereAsk(Sensors sensors, WebPush push, @Value("${home.where-ask.file:data/where-ask.json}") String file,
-                    Standby standby, HomePresence home) {
-        this(sensors, push, file.isBlank() ? null : Path.of(file), Instant::now, new Random(), home::outline,
+    public WhereAsk(HomePresence home, WebPush push, @Value("${home.where-ask.file:data/where-ask.json}") String file,
+                    Standby standby) {
+        this(home, push, file.isBlank() ? null : Path.of(file), Instant::now, new Random(), home::outline,
                 Executors.newSingleThreadExecutor(r -> {
                     Thread t = new Thread(r, "where-ask");
                     t.setDaemon(true);
@@ -103,9 +102,9 @@ public class WhereAsk implements Handover {
         this.standby = standby;
     }
 
-    WhereAsk(Sensors sensors, WebPush push, Path file, Supplier<Instant> clock, Random random,
+    WhereAsk(HomePresence home, WebPush push, Path file, Supplier<Instant> clock, Random random,
              Supplier<History.Outline> recent, Executor sender) {
-        this.sensors = sensors;
+        this.home = home;
         this.recent = recent;
         this.push = push;
         this.file = file;
@@ -179,8 +178,7 @@ public class WhereAsk implements Handover {
             return false;
         }
         planned.removeFirst();
-        Sensors.Summary s = sensors.summary();
-        boolean ask = on && !now.isAfter(next.plus(LATE)) && s != null && s.online();
+        boolean ask = on && !now.isAfter(next.plus(LATE)) && home.anyOnline();
         if (ask && !seenWithin(now, AWAY_AFTER)) {
             ask = false;
             planned = again(today, now, planned, random);

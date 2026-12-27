@@ -20,6 +20,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import work.osmosis.homecontrol.sensor.History;
+import work.osmosis.homecontrol.sensor.HomePresence;
+import work.osmosis.homecontrol.sensor.MoreSensors;
 import work.osmosis.homecontrol.sensor.Sensors;
 
 /** "Where are you?" at random moments: 8 a day, apart, in waking hours, only while someone is home, and the answer marked. */
@@ -28,7 +30,7 @@ class WhereAskTest {
     @TempDir
     Path dir;
 
-    final Sensors sensors = mock(Sensors.class);
+    final MoreSensors sensors = mock(MoreSensors.class);
     final WebPush push = mock(WebPush.class);
     final List<Instant> asked = new ArrayList<>();
     /** Midnight in the home's time zone (UTC+1). */
@@ -52,7 +54,16 @@ class WhereAskTest {
     }
 
     void online(boolean on) {
-        when(sensors.summary()).thenReturn(new Sensors.Summary(on, false, 0, false, null, null, null, null, null));
+        online(on, on);
+    }
+
+    /** The living room's sensor, the one the lights follow, and the bedroom's; a third has never said anything. */
+    void online(boolean living, boolean bedroom) {
+        when(sensors.all()).thenReturn(List.of(entry(1, true, living), entry(2, false, bedroom), new MoreSensors.Entry(3, false, null, null, null)));
+    }
+
+    static MoreSensors.Entry entry(int number, boolean followed, boolean on) {
+        return new MoreSensors.Entry(number, followed, null, new Sensors.Summary(on, false, 0, false, null, null, null, null, null), null);
     }
 
     WhereAsk ask() {
@@ -62,7 +73,7 @@ class WhereAskTest {
                 return rolls[roll++ % rolls.length];
             }
         };
-        return new WhereAsk(sensors, push, dir.resolve("where-ask.json"), () -> now, r, this::recent, Runnable::run);
+        return new WhereAsk(new HomePresence(sensors), push, dir.resolve("where-ask.json"), () -> now, r, this::recent, Runnable::run);
     }
 
     History.Outline recent() {
@@ -171,6 +182,15 @@ class WhereAskTest {
         assertThat(asked).as("09:00 passed while nothing was running: skipped, not moved").isEmpty();
         minutes(a, Duration.ofMinutes(10));
         assertThat(asked).extracting(WhereAskTest::local).containsExactly("09:45");
+    }
+
+    /** The bedroom's sensor alone still says whether anyone is home. */
+    @Test
+    void askedWhileOnlyAnotherRoomsSensorAnswers() {
+        online(false, true);
+        WhereAsk a = ask();
+        minutes(a, Duration.ofHours(24));
+        assertThat(asked).extracting(WhereAskTest::local).containsExactly(EIGHT);
     }
 
     @Test
