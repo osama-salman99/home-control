@@ -1155,6 +1155,19 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     paintSetter(el, LEFT_ON_CHOICES, leftOn.afterMinutes, minutesShort, function (v) {
       return v === 0 ? 'Never tell me' : 'Tell me after ' + (v % 60 ? v + ' minutes' : v === 60 ? '1 hour' : (v / 60) + ' hours');
     });
+    // While a quiet sensor is all that keeps the reminder from being sent, the row says which one, as the plan does.
+    var under = el && el.closest('.lrow').querySelector('small');
+    if (under) {
+      var why = leftOnBlind();
+      under.textContent = why || 'With nobody home';
+      under.classList.toggle('bad', !!why);
+    }
+  }
+
+  // The server's reason in the plan's few words: "Kitchen sensor not answering".
+  function leftOnBlind() {
+    var why = String(leftOn.cannotTell || '').replace(/^[^:]*: /, '').replace(/\bthe /g, '').replace(/ (is|are) not answering$/, ' not answering');
+    return why ? why.charAt(0).toUpperCase() + why.slice(1) : '';
   }
 
   function hhmm(m) { return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
