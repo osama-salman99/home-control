@@ -28,8 +28,9 @@ and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's 
   the correction also does better on moments it was not worked out from; a big one (a sensor knocked or moved) asks
   for a walk on the phone.
 - The floor plan shows who is where from every sensor at once: each sensor's sightings are put on the home's floor
-  through its own place, and two sensors holding the same person count them once. A sensor that stops answering is
-  named on the plan by its room.
+  through its own place and followed from reading to reading, so one person held by several sensors counts once and a
+  ghost target counts as nobody. Someone more counts after a second and a half. A sensor that stops answering is named
+  on the plan by its room.
 - **For a 3D planner.** One other site (`HOME_SHARED_WITH`) may read the home with the visitor's own login
   (`home-control:view`), and change nothing. The bulbs are at `/api/planner/lights` and, as a stream,
   `/api/planner/lights/live`. Every sensor is at:
@@ -37,6 +38,7 @@ and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's 
     at most five a second.
   - `GET /api/planner/sensors/frames?at=<ms>&seconds=<0-30>`: the same moments from the recordings, five a second
     (0 seconds gives the one at that time), none past now. Anything else asked for is a 400.
+    Each recorded moment is read by itself, so who is there may differ a little from what was shown live.
   - `GET /api/planner/sensors/history`: when any sensor saw anyone, one letter a minute.
 
   A moment is `{"at", "people": [{"x", "z", "room", "sensors"}], "sensors": [{"number", "room", "online", "place":
