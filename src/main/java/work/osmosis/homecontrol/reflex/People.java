@@ -3,6 +3,8 @@ package work.osmosis.homecontrol.reflex;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,18 +53,28 @@ public class People {
 
     /** Everyone seen now, in a steady order: by area, then from the window wall inwards. */
     public List<Person> now() {
-        List<Sight> sights = new ArrayList<>();
+        Map<Integer, Reading> seen = new TreeMap<>();
+        Map<Integer, Placement> hung = new TreeMap<>();
         for (int n : numbers.get()) {
-            Reading r = readings.apply(n);
-            Placement p = places.apply(n);
+            seen.put(n, readings.apply(n));
+            hung.put(n, places.apply(n));
+        }
+        return seen(seen, hung);
+    }
+
+    /** Everyone in one moment's readings, live or recorded: each sensor's reading and place, by its number. */
+    public static List<Person> seen(Map<Integer, Reading> readings, Map<Integer, Placement> places) {
+        List<Sight> sights = new ArrayList<>();
+        new TreeMap<>(readings).forEach((n, r) -> {
+            Placement p = places.get(n);
             if (r == null || !r.online() || r.tracker() == null || p == null) {
-                continue;
+                return;
             }
             for (Reading.Target t : r.tracker().targets()) {
                 double[] at = p.floor(t.x(), t.y());
                 sights.add(new Sight(n, at[0], at[1]));
             }
-        }
+        });
         return merge(sights);
     }
 

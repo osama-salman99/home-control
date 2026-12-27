@@ -83,7 +83,7 @@ class SignedOutStreamsTest {
 
     @Test
     void everyLiveStreamEndsOnceItsSignInIsSignedOut() throws Exception {
-        List<String> paths = List.of("/api/sensor/live", "/api/planner/lights/live", "/api/events");
+        List<String> paths = List.of("/api/sensor/live", "/api/planner/lights/live", "/api/planner/sensors/live", "/api/events");
         Cookie lost = ownerSignIn();
         Cookie kept = ownerSignIn();
         List<MvcResult> streams = new ArrayList<>();

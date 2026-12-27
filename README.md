@@ -28,6 +28,19 @@ and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's 
 - The floor plan shows who is where from every sensor at once: each sensor's sightings are put on the home's floor
   through its own place, and two sensors holding the same person count them once. A sensor that stops answering is
   named on the plan by its room.
+- **For a 3D planner.** One other site (`HOME_SHARED_WITH`) may read the home with the visitor's own login
+  (`home-control:view`), and change nothing. The bulbs are at `/api/planner/lights` and, as a stream,
+  `/api/planner/lights/live`. Every sensor is at:
+  - `GET /api/planner/sensors/live`: a stream of `home` events, the current moment on connecting and then each change,
+    at most five a second.
+  - `GET /api/planner/sensors/frames?at=<ms>&seconds=<0-30>`: the same moments from the recordings, five a second
+    (0 seconds gives the one at that time), none past now. Anything else asked for is a 400.
+  - `GET /api/planner/sensors/history`: when any sensor saw anyone, one letter a minute.
+
+  A moment is `{"at", "people": [{"x", "z", "room", "sensors"}], "sensors": [{"number", "room", "online", "place":
+  {"x", "z", "height", "facing", "lean"}, "range": {"gate", "moveGates", "stillGates"}}]}`, in metres on the home's
+  floor and degrees. Someone two sensors see is one person with both numbers. `place` is null for a sensor that has
+  none, `range` while a sensor is off.
 - **Energy.** Each bulb's draw is estimated from how it is set and its model's figures, added up per day, and
   shown with a cost per kWh. Good to about a quarter either way: nothing measures it.
 - **Light history.** One line per change, with what made it: the page, the sensor rule, the daylight rule, or
@@ -103,7 +116,7 @@ the same way (upper case, dots and dashes as underscores).
 | `HOME_MORE_SENSOR_TOPICS` | *(empty)* | Further radar sensors' prefixes, comma-separated: sensors 2, 3 and so on. They are recorded and shown, and switch no lights yet. Each sensor's room is set in `data/sensor-rooms.json`, read once at start-up: `{"1": "LIVING_ROOM", "2": "BEDROOM", "3": "KITCHEN"}`. |
 | `HOME_LIVING_ROOM_SENSOR` | `1` | The number of the sensor that hangs in the living room. The lights rule, the floor plan and the air warning go by it, and its recordings are kept in `data/sensor`, whichever number it has. |
 | `HOME_PRICE_PER_KWH` | `0.30` | What a kWh costs, for the energy card. |
-| `HOME_SHARED_WITH` | *(empty)* | One other site (its origin) that may read the sensor and the lights with the visitor's login, such as a floor-plan app. Empty: none. |
+| `HOME_SHARED_WITH` | *(empty)* | One other site (its origin) that may read the sensors and the lights with the visitor's login, such as a floor-plan app. Empty: none. |
 | `HOME_ALERTS_NTFY_URL` | *(empty)* | An ntfy topic's full address, used when the phone has no push sign-up. Empty: no ntfy. Anyone who knows a topic's name can read it, so pick a long random one. |
 | `HOME_BACKUP_WIFI_NAME` | *(empty)* | The backup Wi-Fi's name (`pi/backup-lights`). Empty: there is none, and the page says nothing of it. |
 | `HOME_BACKUP_WIFI_PASSWORD` | *(empty)* | Its password, shown to the owner when asked for. |
