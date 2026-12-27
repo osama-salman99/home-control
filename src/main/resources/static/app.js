@@ -1069,7 +1069,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // ── Small chips that set a number: the chip shows it, and a tap opens the phone's own picker ──
   var BELL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/></svg>';
   var DOWN = '<svg class="dd" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg>';
-  var OFF_CHOICES = [10, 30, 60, 120, 300, 600, 1800];
+  var OFF_CHOICES = [1, 2, 3, 5, 10, 30, 60, 120, 300, 600, 1800];
   var NOTIFY_CHOICES = [600, 700, 800, 900, 1000, 1200, 1500];
   var STUFFY_CHOICES = [800, 900, 1000, 1200, 1400, 2000];
   // How long the home stays empty with a light or the speaker on before the phone is told; 0 is never.
@@ -1106,7 +1106,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   function secondsShort(v) { return v % 60 ? v + ' s' : (v / 60) + ' min'; }
-  function secondsLong(v) { return v % 60 ? v + ' seconds' : v === 60 ? '1 minute' : (v / 60) + ' minutes'; }
+  function secondsLong(v) { return v === 1 ? '1 second' : v % 60 ? v + ' seconds' : v === 60 ? '1 minute' : (v / 60) + ' minutes'; }
   function ppm(v) { return v + ' ppm'; }
 
   function minutesShort(v) { return v === 0 ? 'Never' : v % 60 ? v + ' min' : (v / 60) + ' h'; }

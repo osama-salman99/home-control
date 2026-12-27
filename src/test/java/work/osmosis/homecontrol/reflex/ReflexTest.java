@@ -1022,15 +1022,17 @@ class ReflexTest {
         radar.sees(true);
         radar.sees(false);
         assertThat(timer.seconds).as("a room left empty waits the new time").isEqualTo(300);
-        assertThatThrownBy(() -> r.apply(new Reflex.Request(null, null, 2))).isInstanceOf(Reflex.Refused.class);
+        assertThatThrownBy(() -> r.apply(new Reflex.Request(null, null, 0))).isInstanceOf(Reflex.Refused.class);
         assertThatThrownBy(() -> r.apply(new Reflex.Request(null, null, 7200))).isInstanceOf(Reflex.Refused.class);
         assertThat(r.state().offAfter()).isEqualTo(300);
+        r.apply(new Reflex.Request(null, null, 1));
+        assertThat(r.state().offAfter()).as("a second is the shortest wait").isEqualTo(1);
     }
 
     @Test
     void anUnreadableOrOutOfRangePolicyFallsBackToTheUsual(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("reflex.json");
-        Files.writeString(file, "{\"offAfter\":1}", StandardCharsets.UTF_8);
+        Files.writeString(file, "{\"offAfter\":0}", StandardCharsets.UTF_8);
         assertThat(reflex(file.toString()).state().offAfter()).isEqualTo(Reflex.MIN_OFF_AFTER);
         Files.writeString(file, "not json", StandardCharsets.UTF_8);
         Reflex r = reflex(file.toString());

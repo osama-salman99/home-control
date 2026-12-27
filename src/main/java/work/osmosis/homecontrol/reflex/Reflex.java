@@ -164,7 +164,8 @@ public class Reflex implements Handover {
     static final String ALL = "All";
     /** Seconds a room stays on after the tracker last saw someone in it. */
     static final int DEFAULT_OFF_AFTER = 10;
-    static final int MIN_OFF_AFTER = 5;
+    /** The shortest wait: a second. The still sign and a full tracker still hold a room past it. */
+    static final int MIN_OFF_AFTER = 1;
     static final int MAX_OFF_AFTER = 3600;
     /** Still energy (0-100) at which the range radar is taken to see someone still; an empty room stays at 2. */
     static final int STILL_ENERGY = 4;
@@ -824,7 +825,7 @@ public class Reflex implements Handover {
 
     private void offAfter(int seconds) {
         if (seconds < MIN_OFF_AFTER || seconds > MAX_OFF_AFTER) {
-            throw new Refused("The lights wait between " + MIN_OFF_AFTER + " seconds and an hour");
+            throw new Refused("The lights wait between a second and an hour");
         }
         synchronized (this) {
             if (seconds == offAfter) {
