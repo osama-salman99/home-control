@@ -1188,8 +1188,17 @@ class ReflexTest {
         bulbs.on = true;
         radar.sees(false);
         at(spot);
+        inSightAWhile();
         radar.lost();
         return r;
+    }
+
+    /**
+     * Whoever just came in stays in the tracker's sight for longer than a target that is not there does
+     * ({@link Presence#BRIEF}): someone real, whom a faint still echo may hold.
+     */
+    void inSightAWhile() {
+        clock.pass(Presence.BRIEF);
     }
 
     /** Someone in the living room walking to a spot and lost there. */
@@ -1198,6 +1207,7 @@ class ReflexTest {
         bulbs.on = true;
         radar.sees(false);
         at(SEAT);
+        inSightAWhile();
         at(spot);
         radar.lost();
         return r;
@@ -1210,6 +1220,7 @@ class ReflexTest {
         bulbs.on = true;
         radar.sees(false);
         at(SEAT);
+        inSightAWhile();
         at(lostAt);
         radar.lost();
         assertThat(timer.seconds).isEqualTo(Reflex.DEFAULT_OFF_AFTER);
@@ -1469,6 +1480,7 @@ class ReflexTest {
         r.apply(new Reflex.Request("Kitchen", false, null));
         radar.sees(false);
         at(SEAT);
+        inSightAWhile();
         at(BY_THE_DOOR);
         at(IN_THE_DOORWAY);
         at(PAST_THE_WALL);

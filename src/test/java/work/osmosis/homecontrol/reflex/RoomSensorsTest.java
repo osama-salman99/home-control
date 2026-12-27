@@ -256,6 +256,56 @@ class RoomSensorsTest {
         assertThat(switched(false)).containsExactly("Kitchen");
     }
 
+    /**
+     * A tracker now and then reports someone who is not there, for about a second. The living room's faint still echo,
+     * which an empty room gives half the time, does not hold the room lit for them.
+     */
+    @Test
+    void someoneOneTrackerSawForASecondIsNotHeldByAFaintEcho() {
+        walks(LIVING, STEP_FROM_SEAT, SEAT);
+        assertThat(switched(true)).containsExactly("Living room");
+        radars.get(LIVING).lost();
+        assertThat(timer.seconds).as("the tracker may have lost someone real: the wait for that").isEqualTo(Presence.LOST_WAIT);
+        clock.pass(5);
+        radars.get(LIVING).still(4, 6);
+        clock.pass(Presence.LOST_WAIT - 5 + 1);
+        radars.get(LIVING).still(4, 7);
+        assertThat(home.now().rooms().get(FloorPlan.Room.LIVING_ROOM).is()).as("empty once that wait is over, faint echoes or not")
+                .isEqualTo(Presence.Is.NOBODY);
+        timer.fire();
+        assertThat(switched(false)).containsExactly("Living room");
+    }
+
+    /** The same second with the range radar itself saying someone is there is a person who sat down: held as ever. */
+    @Test
+    void someoneSeenForASecondWhomTheRangeRadarFeelsIsHeld() {
+        walks(LIVING, STEP_FROM_SEAT, SEAT);
+        radars.get(LIVING).lost();
+        radars.get(LIVING).range(true);
+        for (int i = 0; i < 6; i++) {
+            radars.get(LIVING).still(4, 6);
+            clock.pass(5);
+            timer.fire();
+        }
+        assertThat(switched(false)).isEmpty();
+        assertThat(room("Living room").keptOn()).isEqualTo(Reflex.STILL);
+    }
+
+    /** Someone in sight for longer than a blip lasts is held by the faint echo, as someone sitting far from the sensor needs. */
+    @Test
+    void someoneSeenForLongerIsHeldByAFaintEcho() {
+        walks(LIVING, STEP_FROM_SEAT, SEAT);
+        clock.pass(Presence.BRIEF);
+        walks(LIVING, STEP_FROM_SEAT, SEAT);
+        radars.get(LIVING).lost();
+        for (int i = 0; i < 6; i++) {
+            radars.get(LIVING).still(4, 6);
+            clock.pass(5);
+            timer.fire();
+        }
+        assertThat(switched(false)).isEmpty();
+    }
+
     /** The gate nearest the sensor goes on echoing for close to a minute after someone went out of the front door. */
     @Test
     void oneGateEchoingAloneHoldsNothing() {

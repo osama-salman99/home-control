@@ -147,6 +147,8 @@ final class Eye {
     Instant bodyAt;
     /** When its range radar last felt someone still, faintly (a {@link Presence#STILL_FAINT}) and for certain. */
     Instant faintAt, stillAt;
+    /** When its range radar itself last said someone is there, moving or still: in an empty home it never does (measured over five hours). */
+    Instant rangeAt;
 
     /** The rooms it has any view of from where it hangs, worked out once for each place. */
     private Placement viewedFrom;
@@ -178,6 +180,9 @@ final class Eye {
         }
         if (Presence.body(r)) {
             bodyAt = now;
+        }
+        if (r.range().presence()) {
+            rangeAt = now;
         }
         List<Integer> gates = r.range().stillGates();
         int last = lastGate(place, room, r.range().gate());

@@ -57,6 +57,8 @@ import work.osmosis.homecontrol.sensor.Sensors;
  * feels someone still ({@link #STILL_HOLD}). That radar tells distance and no direction, and feels people through walls,
  * so it never counts for someone last seen elsewhere, and never brings anyone in. It stops counting once the tracker has
  * seen nobody for {@link #STILL_ALONE_MAX} seconds, so something that echoes like a person is not taken for one for good.
+ * Someone lost within {@link #BRIEF} seconds of coming in, whom one tracker alone ever spoke for, is held by that radar
+ * only once it says for itself that someone is there: a tracker now and then reports a target that is not.
  *
  * <p>The bedroom has one door, so nobody leaves or comes in but through it: someone lost well inside is still there,
  * felt or not, until someone is seen walking elsewhere; and someone who turns up in the middle of it, or in bed, did not just come in.
@@ -179,6 +181,12 @@ public class Presence {
      * wait is set: it loses people who stop walking for up to ten seconds before either radar has them again.
      */
     static final int LOST_WAIT = 10;
+    /**
+     * Seconds from coming in within which someone lost again was hardly seen. A tracker now and then reports a target
+     * that is not there, moving fast for about a second (measured: 1.3 s, at night in an empty kitchen). On one
+     * tracker's word alone such a stay is not held by a faint still echo, which an empty room gives half the time.
+     */
+    static final int BRIEF = 3;
     /** Two sightings nearer than this (m) may be one person, seen by two sensors that disagree; further apart they are two. */
     static final double TWO_APART = 2.0;
     /** Two sensors' sightings nearer than this (m) are one person almost for certain: what a placed pair differs by, twice over. */
@@ -289,6 +297,10 @@ public class Presence {
         final Set<Integer> outside = new HashSet<>();
         /** The spot on this room's floor its own sensor last had someone at. */
         double[] lastSpot;
+        /** When whoever is in it was seen coming in; null when they were found in it at the start or said so themselves. */
+        Instant cameAt;
+        /** Whether they were lost again within {@link #BRIEF} of coming in, and whether anything but one tracker has spoken for them. */
+        boolean brief, vouched;
         /** The bedroom: when anyone was last known to be in it, seen or held resting, and when anyone was last seen walking in another room. */
         Instant heldAt, elsewhereAt;
         /** The bedroom: whether more than one person may be in it, so that one seen going leaves nobody certain to have. */
@@ -687,6 +699,8 @@ public class Presence {
                         || saw == Seen.MAYBE && own == null && nobodyHeld() ? Who.IN : Who.OUT;
                 if (who != next) {
                     who = next;
+                    cameAt = null;
+                    brief = false;
                     since = leftAt = now;
                     open = who == Who.OUT;
                     sureAt = own != null ? now.plusSeconds(hold()) : now;
@@ -696,7 +710,9 @@ public class Presence {
             unwaive();
             switch (who) {
                 case IN -> {
+                    vouched |= cameAt != null && vouches(own, true);
                     if (saw == Seen.AWAY || saw == Seen.NOBODY) {
+                        brief = cameAt != null && Duration.between(cameAt, now).toMillis() < BRIEF * 1000L;
                         // Lost with a sensor of its own watching, they may only be keeping still.
                         who = saw == Seen.NOBODY && own != null ? Who.LOST : Who.OUT;
                         since = leftAt = now;
@@ -709,6 +725,7 @@ public class Presence {
                     if (saw == Seen.HERE) {
                         who = Who.IN;
                         since = now;
+                        brief = false;
                     } else if (saw == Seen.AWAY) {
                         who = Who.OUT;
                         gone = true;
@@ -717,7 +734,8 @@ public class Presence {
                 default -> {
                     if (arriving(own, now)) {
                         who = Who.IN;
-                        since = now;
+                        since = cameAt = now;
+                        brief = vouched = false;
                         lastHere = true;
                         open = false;
                         if (!closed() || fromOutside(own, now)) {
@@ -772,6 +790,13 @@ public class Presence {
             if (at == null) {
                 return null;
             }
+            if (brief && !closed()) {
+                // Hardly seen, and by one tracker only: a faint echo is not them until something else speaks for them.
+                vouched |= vouches(own(), false);
+                if (!vouched) {
+                    return null;
+                }
+            }
             Eye own = own() == null ? eyes.get(living) : own();
             Instant tracked = own == null || own.trackedAt == null ? startedAt : own.trackedAt;
             if (Duration.between(tracked, now).toSeconds() >= STILL_ALONE_MAX) {
@@ -812,6 +837,31 @@ public class Presence {
             return false;
         }
 
+        /**
+         * Whether anything but one tracker speaks for whoever came in: since then a range radar that reaches them said
+         * someone is there, or the room's own felt someone still for certain, or ({@code seen}, while they are in
+         * sight) another sensor's tracker has them too.
+         */
+        private boolean vouches(Eye own, boolean seen) {
+            Eye shared = lastShared ? eyes.get(living) : null;
+            for (Eye e : eyes.values()) {
+                if (!e.usable) {
+                    continue;
+                }
+                if ((e == own || e == shared) && (e.rangeAt != null && !e.rangeAt.isBefore(cameAt)
+                        || e == own && e.stillAt != null && !e.stillAt.isBefore(cameAt))) {
+                    return true;
+                }
+                for (Eye.Slot s : e.slots) {
+                    if (seen && e != own && lastSpot != null && s.held
+                            && Math.hypot(s.spot[0] - lastSpot[0], s.spot[1] - lastSpot[1]) < AGREE) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         /** When someone still was last felt where this room's people sit; null for never. */
         private Instant stillAt() {
             Eye own = own();
@@ -831,6 +881,8 @@ public class Presence {
             lastHere = here;
             lastShared = shared;
             companyAt = null;
+            cameAt = null;
+            brief = false;
             waived.clear();
             if (!here) {
                 for (Eye e : eyes.values()) {
