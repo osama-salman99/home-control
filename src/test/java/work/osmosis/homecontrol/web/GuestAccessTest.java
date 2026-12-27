@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import eu.osmosis.auth.core.LookupWithClock;
+import eu.osmosis.auth.core.PrivilegeLookup;
 import eu.osmosis.auth.core.SsoCookie;
 import jakarta.servlet.http.Cookie;
 import java.nio.file.Files;
@@ -26,6 +28,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -60,6 +63,13 @@ import tools.jackson.databind.ObjectMapper;
 class GuestAccessTest {
 
     static final FakeLogin LOGIN = new FakeLogin();
+    static final LookupWithClock CLOCK = new LookupWithClock();
+    @TestBean(name = "osmosisPrivilegeLookup")
+    PrivilegeLookup lookup;
+
+    static PrivilegeLookup lookup() {
+        return CLOCK.lookup(LOGIN.url());
+    }
 
     static {
         try {
@@ -347,8 +357,9 @@ class GuestAccessTest {
         assertThat(closed(stream, 10)).as("the guest's stream while they hold the lights").isFalse();
 
         LOGIN.give("ivan"); // still a guest, just without the lights
-        // The login service's answer is kept 15 seconds, then the stream is asked about every second;
-        // the wait leaves room for a busy build machine.
+        // The login service's answer is kept 15 seconds (skipped here), then the stream is asked about every
+        // second; the wait leaves room for a busy build machine.
+        CLOCK.forgetAnswers();
         assertThat(closed(stream, 40_000)).as("the guest's stream after the owner took the lights away").isTrue();
         assertThat(closed(owners, 10)).as("the owner's stream").isFalse();
         mvc.perform(get("/api/house").cookie(FakeLogin.guest("ivan"))).andExpect(status().isForbidden());

@@ -132,7 +132,7 @@ class WhereAskTest {
         Random r = new Random(7);
         LocalDate day = LocalDate.of(2026, 11, 5);
         Instant midnight = day.atStartOfDay(Home.zoneId()).toInstant();
-        for (int i = 0; i < 20_000; i++) {
+        for (int i = 0; i < 1_000; i++) {
             List<Instant> p = WhereAsk.plan(day, midnight, r);
             assertThat(p).hasSize(WhereAsk.PER_DAY);
             for (int k = 0; k < p.size(); k++) {

@@ -3,6 +3,8 @@ package work.osmosis.homecontrol.web;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 
+import eu.osmosis.auth.core.LookupWithClock;
+import eu.osmosis.auth.core.PrivilegeLookup;
 import eu.osmosis.auth.core.SsoCookie;
 import jakarta.servlet.http.Cookie;
 import java.time.Instant;
@@ -16,6 +18,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.convention.TestBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -39,14 +42,21 @@ import org.springframework.test.web.servlet.MvcResult;
         "home.scenes.used-file=",
         "home.lights.history-file=build/signed-out-streams-test-history.jsonl",
         "home.sensor.feedback-file=build/signed-out-streams-test-feedback.jsonl",
-        // Asked about again every second, so the test waits only for the wall's own 15 seconds.
+        // Asked about again every second; the wall's own 15 seconds are skipped by moving its clock on.
         "home.events.recheck-seconds=1"
 })
 @AutoConfigureMockMvc
 class SignedOutStreamsTest {
 
     static final FakeLogin LOGIN = new FakeLogin();
-    /** The wall's 15 seconds, one recheck, and room for a slow build machine. */
+    static final LookupWithClock CLOCK = new LookupWithClock();
+    @TestBean(name = "osmosisPrivilegeLookup")
+    PrivilegeLookup lookup;
+
+    static PrivilegeLookup lookup() {
+        return CLOCK.lookup(LOGIN.url());
+    }
+    /** One recheck, and room for a slow build machine. */
     private static final long RECHECK_TIME_MS = 25_000;
     private static long nextExpiry = Instant.now().getEpochSecond() + 3600;
 
@@ -94,6 +104,7 @@ class SignedOutStreamsTest {
         }
 
         LOGIN.signOut(lost);
+        CLOCK.forgetAnswers();
 
         long until = System.currentTimeMillis() + RECHECK_TIME_MS;
         SoftAssertions all = new SoftAssertions();
