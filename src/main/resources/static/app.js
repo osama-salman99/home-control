@@ -3225,7 +3225,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // ── The Sensors sheet ──
   // Who is where, now and over the last days. All: the flat from above with everyone on it; a room's tab: what its own
   // sensor sees. Under the picture one strip of 24 hours moves everything in view to the moment picked on it, and that
-  // moment stays when another tab is opened. Setup (calibration, the questions, how often the lights were right) is the
+  // moment stays when another tab is opened. Setup (calibration, the questions, how often the sensors were right) is the
   // All tab's second segment, or stands under "Where are you?" where the window is wide enough for both.
   // sheet.tab: 0 for All, else a sensor's number; sheet.time: the strip (timeline.js); sheet.past: the moment shown, as
   // recorded; sheet.then: the rooms with someone in them then; sheet.view: the 3D view's module once it is open.
@@ -3288,7 +3288,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
           '<button class="recal" type="button">Calibrate</button></div><ol></ol><button class="more" type="button" hidden></button></div></section>' +
         '<section class="part whereask lefton"><div class="follow"><div class="names"><span class="bname">Ask where I am</span><small>8 questions a day</small></div>' +
           '<button class="sw" type="button" role="switch" aria-checked="false" aria-label="Ask me where I am 8 times a day"></button></div></section>' +
-        '<section class="part"><h3>How often the lights get it right</h3><div class="learn">' + learnRows(null) + '</div></section></div>', 'sn-setup') +
+        '<section class="part"><h3>How often the sensors get it right</h3><div class="learn">' + learnRows(null) + '</div></section></div>', 'sn-setup') +
       '</div>';
     panel.querySelector('[data-close]').addEventListener('click', closeSheet);
     panel.querySelectorAll('[data-say]').forEach(function (b) {
@@ -3791,7 +3791,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       .catch(function () { setTimeout(function () { if (panel && sensorPanel() === panel) { loadLearning(); } }, 10000); });
   }
 
-  // A row per room: its name, how often the lights were right, and on how many answers that rests.
+  // A row per room: its name, how often the sensors were right about who is in it, and on how many answers that rests.
   function learnRows(rooms, waiting) {
     return SENSOR_ROOMS.map(function (q) {
       var r = rooms && rooms[q[2]], fair = r && r.fairScored > 0, of = !r ? 0 : fair ? r.fairScored : r.scored;
@@ -3805,7 +3805,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   function rightPct(right, of) { return of ? Math.round(100 * right / of) : 0; }
 
-  // How often the lights were right, on the fair sample (the random asks) when there is one.
+  // How often the sensors were right, on the fair sample (the random asks) when there is one.
   function paintLearning(state) {
     var panel = sensorPanel();
     var box = panel && panel.querySelector('.learn');

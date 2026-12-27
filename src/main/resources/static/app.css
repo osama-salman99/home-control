@@ -1272,7 +1272,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
               where it hangs); it takes whatever height the rest leaves, so every tab is one screen and no tab moves another
    .sn-time   live or the moment looked at, and the strip of 24 hours
    .sn-under  "Where are you?" on All, a sensor's air on its own tab, both as tall
-   .sn-cards  calibration, the questions, how often the lights were right: the Setup page, or under the rest when wide */
+   .sn-cards  calibration, the questions, how often the sensors were right: the Setup page, or under the rest when wide */
 #panel:has(> .sensor-body) { height: 200vh; }
 @media (min-width: 720px) and (min-height: 600px) { #panel:has(> .sensor-body) { height: min(900px, 100%); } }
 #panel:has(> .sensor-body) > .segs { margin-top: 0; }
