@@ -538,7 +538,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     height: 55%;
     background: var(--theme, none);
     filter: blur(28px);
-    opacity: calc(var(--glow) * .6);
+    opacity: calc(var(--glow) * .5);
     -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent);
     mask-image: linear-gradient(to bottom, #000 40%, transparent);
     pointer-events: none;
@@ -655,7 +655,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .segs[hidden], .segs button[hidden] { display: none; }
 .segs button {
     flex: 1 1 0; min-width: 0; min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 0 6px;
-    border: 0; border-radius: var(--r-pill); background: transparent; color: var(--soft); font: inherit; font-size: var(--fs-2); line-height: 18px; font-weight: 600;
+    border: 0; border-radius: var(--r-pill); background: transparent; color: color-mix(in srgb, var(--soft) 65%, var(--text)); font: inherit; font-size: var(--fs-2); line-height: 18px; font-weight: 600;
     white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
     transition: background var(--t-press) var(--ease), color var(--t-press) var(--ease);
 }
