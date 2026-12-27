@@ -212,6 +212,24 @@ class RoomSensorsTest {
         assertThat(switched(true)).as("well inside, far from the one in the bedroom").containsExactly("Living room");
     }
 
+    /**
+     * Walking along the line: the living room's own sensor puts them a step into the kitchen, the others just short of
+     * it, and all of them together in the living room. They come in once, not at every reading.
+     */
+    @Test
+    void someoneWalkingAlongTheLineComesInOnce() {
+        for (int i = 0; i < 24; i++) {
+            double x = 1.2 + i * 0.1;
+            sees(COOKING, new double[] {x, 5.75});
+            sees(SLEEPING, new double[] {x, 5.75});
+            sees(LIVING, new double[] {x, 6.35});
+            clock.now = clock.now.plusMillis(100);
+        }
+        Presence.InRoom living = home.now().rooms().get(FloorPlan.Room.LIVING_ROOM);
+        assertThat(living.is()).isEqualTo(Presence.Is.SOMEONE);
+        assertThat(living.came()).isEqualTo(1);
+    }
+
     /** One half of a position arrives without the other: no walk of two metres. */
     @Test
     void halfAPositionThatJumpsIsNotTakenAtItsWord() {

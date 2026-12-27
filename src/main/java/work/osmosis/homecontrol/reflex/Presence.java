@@ -469,7 +469,7 @@ public class Presence {
                     }
                     return Seen.HERE;
                 }
-                if (seenByAnother(own, now)) {
+                if (seenByAnother(own, now) || walkedInto()) {
                     return Seen.HERE;
                 }
                 // With every slot taken, nobody in this room may be someone the tracker has no slot for.
@@ -512,6 +512,11 @@ public class Presence {
             // Presence without a place (the range radar alone), or a position in no room (a doorway, beyond a wall), says
             // nothing about which room, so it keeps the room as it is.
             return full ? Seen.MAYBE : away ? Seen.AWAY : anyone || someone ? Seen.MAYBE : Seen.NOBODY;
+        }
+
+        /** Whether all the sensors taken together have someone walking here, sooner than any two of them agree on it. */
+        private boolean walkedInto() {
+            return !closed() && people.stream().anyMatch(p -> p.room() == room && p.moving() && p.sure());
         }
 
         /** Whether any sensor sees someone else moving, too far from {@code spot} to be the same person and out of this room. */
@@ -561,8 +566,7 @@ public class Presence {
                     }
                 }
             }
-            if (!coming && !closed() && people.stream().anyMatch(p -> p.room() == room && p.moving() && p.sure())) {
-                // All the sensors taken together have someone walking here, sooner than any two of them agree on it.
+            if (!coming && walkedInto()) {
                 coming = true;
                 body = eyes.values().stream().anyMatch(e -> e.usable && e.body(now));
             }
