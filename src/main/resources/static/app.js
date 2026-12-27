@@ -58,9 +58,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var sensor = null;
   var sensorCard = null;
   var planEl = null;
-  // The Whole home card of the list of cards (the page when the floor plan could not be fetched), which carries the
-  // switch for the lights following the sensor. The two screens have no such card: the whole home's sheet opens from the middle of the ring round
-  // the round power button, and carries that switch itself.
+  // The Whole home card of the list of cards (the page when the floor plan could not be fetched).
   var homeCard = null;
   // The area of the floor plan each person the sensors see is in ("LIVING_ROOM", "BEDROOM", ...), one entry a person:
   // every sensor's sightings, joined on the server so someone two sensors hold counts once.
@@ -69,29 +67,21 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var sensorsNow = [];
   // The flat's floor plan (/flat.js), shared with the 3D view; the card's map is drawn once it has loaded.
   var flat = null;
-  // The lights rule: which rooms follow the sensor and what it takes the room to be; what the page has just asked
-  // of it for one room, until the stream confirms; and what the user last told the sensor, shown for a moment.
+  // The lights rule: which rooms are on Auto and what it takes each room to be; and what the page has just asked of it,
+  // by switch, until the stream confirms.
   var reflex = null;
-  var followSwitch = null;
-  var FOLLOW_MS = 6000;
-  // The rooms that can follow, and the name of each one's switch in the rule's state.
-  var REFLEX_ROOMS = { 'Living room': 'follow', 'Kitchen': 'kitchen' };
-  // The one switch on the Sensor card that sets every room at once.
-  var ALL_ROOMS = 'All';
+  var switchAsked = {};
+  var CONFIRM_MS = 6000;
+  // The rooms an older server can put on Auto, and the name of each one's switch in its state; a newer one lists them.
+  var AUTO_KEYS = { 'Living room': 'follow', 'Kitchen': 'kitchen' };
   var saying = null;
   var noted = null;
   // Where the sensors hang (/api/sensor/placement) and every time the living room's was placed again.
   var placement = null;
   var placeAll = false;
-  // The lights' history (every change and what made it, the last day), fetched while a room's sheet is open; logAll
-  // unfolds the whole day instead of the newest few.
+  // The lights' history (every change and what made it, the last day), fetched while a room's sheet is open.
   var lightLog = null;
   var logSoon = null;
-  var logAll = false;
-  // A room's history starts folded to its heading each time the sheet opens: the newest change is already said at the top,
-  // so the rest only takes room when asked for.
-  var logOpen = false;
-  var LOG_SHOWN = 6;
   // A screen big enough to hold the page at its own height (app.css, "A big screen") shows the whole home's history in
   // the room left over, kept fresh like an open sheet's: under the rooms when they are two to a row, else under the tiles.
   var ROOMY = matchMedia('(min-width: 720px) and (min-height: 760px)');
@@ -261,6 +251,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     '<rect width="100" height="100" fill="#fff"/><path d="M41.5 56.5A13 13 0 1 0 58.5 56.5" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/>' +
     '<path d="M50 50V65" fill="none" stroke="#000" stroke-width="8" stroke-linecap="round"/></mask>' +
     '<path mask="url(#homemark)" d="M50 12L90 46H81V82Q81 88 75 88H25Q19 88 19 82V46H10Z" fill="currentColor" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/></svg>';
+  // The segments of a room's sheet: a picture, a drop of colour, a bulb, a hand off the switch (it goes by itself), a clock.
+  var SCENE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M3.5 16.5l4.8-4.6 4 3.8 3-2.6 5.2 4.4"/><circle cx="15.6" cy="9.2" r="1.5"/></svg>';
+  var BULB = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.8 16.2c-.3-1.5-2.8-2.9-2.8-6.3a6 6 0 0 1 12 0c0 3.4-2.5 4.8-2.8 6.3z"/><path d="M9.6 19.2h4.8M10.8 21.6h2.4"/></svg>';
+  var WAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7.2" r="3.2"/><path d="M3 20c0-3.8 2.7-6.3 6-6.3s6 2.5 6 6.3"/><path d="M16.2 4.8a5 5 0 0 1 0 5.6M18.9 2.9a8.6 8.6 0 0 1 0 9.4"/></svg>';
+  var PAST = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 8.8A8.5 8.5 0 1 1 3.5 12"/><path d="M3.6 4.6v4.6h4.6M12 7.5V12l3.2 2"/></svg>';
   // Each room's round icon on the phone's plan: the thing one is near in that room.
   var ROOM_ICONS = { LIVING_ROOM: SOFA, BEDROOM: BED, KITCHEN: POT };
 
@@ -750,7 +745,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     laundry: function (d) { takeLaundry(d); },
     homeair: function (d) { homeAir = d; paintAirCard(); },
     sensor: function (d) { takeSensor(d); },
-    sensors: function (d) { sensorsNow = Array.isArray(d) ? d : []; paintSensorCard(); },
+    sensors: function (d) { sensorsNow = Array.isArray(d) ? d : []; paintSensorCard(); paintLights(); },
     reflex: function (d) { takeReflex(d); },
     follow: function (d) { takeReflex(d); },
     air: function (d) { takeLevels(d); },
@@ -1104,7 +1099,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     sel.addEventListener('change', function () {
       var v = Number(sel.value);
       if (el.short) { el.querySelector('.sv').textContent = el.short(v); }
-      send(v).catch(function (e) { problem(e.message); paintFollowAll(); paintAirLevels(); paintLeftOn(); });
+      send(v).catch(function (e) { problem(e.message); render(); paintAirLevels(); paintLeftOn(); });
     });
   }
 
@@ -2589,17 +2584,16 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // ── Sensor ──
   function takeSensor(next) {
-    var first = !sensor, wasAway = sensorAway();
+    var first = !sensor;
     sensor = next;
-    // Going off or coming back changes the rooms' follow marks and switches too, not only the sensor's own card.
     if (first) { render(); return; }
     paintAirCard();
-    if (sensorAway() !== wasAway) { render(); }
   }
 
   function takeWhere(next) {
     where = next || [];
     paintSensorCard();
+    paintLights();
   }
 
   // The floor plan the card's map and the 3D view share. Its own version in the address, like the 3D view's.
@@ -2851,10 +2845,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // silence is still a warning, as that is when a fault matters: the lights have stopped following.
   var AWAY_MS = 30 * 60 * 1000;
   var awayTimer = null;
-
-  function sensorAway() {
-    return !!sensor && !sensor.online && (!sensor.quietSince || Date.now() - Date.parse(sensor.quietSince) >= AWAY_MS);
-  }
 
   // Whether one sensor has been quiet for so long that it is off rather than failing.
   function quietLong(x) { return !x.quietSince || Date.now() - Date.parse(x.quietSince) >= AWAY_MS; }
@@ -3459,6 +3449,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       .catch(function () { placementFailed = true; paintPlace(); /* the card keeps what it showed; the next poll will do */ });
   }
 
+  function lower(t) { return t ? t.charAt(0).toLowerCase() + t.slice(1) : ''; }
   function upper(t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : ''; }
 
   // Since when the sensors are calibrated; every past time folds away below, with what changed.
@@ -3562,83 +3553,160 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
   }
 
-  // ── The lights rule: the living room and the kitchen follow the sensor ──
+  // ── The lights rule: a room on Auto goes by its sensor ──
 
   function takeReflex(next) {
     reflex = next;
-    if (followSwitch && settled(followSwitch)) { followSwitch = null; }
+    settleSwitches();
     render();
   }
 
-  // Whether the rooms now say what the pending switch asked for.
-  function settled(sw) {
-    var rooms = sw.room === ALL_ROOMS ? Object.keys(REFLEX_ROOMS) : [sw.room];
-    return rooms.every(function (room) { return reflex[REFLEX_ROOMS[room]] === sw.on; });
+  // The rooms the server can put on Auto, in the home's order: only a room with lights of its own.
+  function autoRooms() {
+    if (!reflex || !house) { return []; }
+    return house.rooms.map(function (r) { return r.name; }).filter(function (n) { return reflex.auto ? n in reflex.auto : !!AUTO_KEYS[n]; });
   }
 
-  function anyFollowing() {
-    return Object.keys(REFLEX_ROOMS).some(function (room) { return !!reflex[REFLEX_ROOMS[room]]; });
+  // What the server last said of one switch: 'ahead', or a room's name for its Auto.
+  function serverSays(key) {
+    if (!reflex) { return false; }
+    return !!(key === 'ahead' ? reflex.ahead : reflex.auto && key in reflex.auto ? reflex.auto[key] : reflex[AUTO_KEYS[key]]);
   }
+  function switchNow(key) { return switchAsked[key] ? switchAsked[key].on : serverSays(key); }
+  function following(room) { return switchNow(room); }
 
-  // One room, or every room at once: the all switch is on while any room follows, like the house's
-  // "All off" button, so a tap turns every room off, or every room on when none follows.
-  function switchFollow(room) {
-    if (!reflex || followSwitch || (room !== ALL_ROOMS && !REFLEX_ROOMS[room])) { return; }
-    var on = room === ALL_ROOMS ? !anyFollowing() : !reflex[REFLEX_ROOMS[room]];
-    followSwitch = { room: room, on: on, until: Date.now() + FOLLOW_MS };
-    post('/api/reflex', { room: room, follow: on }).catch(function (e) {
-      followSwitch = null;
+  // A tap shows at once. Tapped again while the first is still on its way, the last wish is sent as soon as that one is
+  // answered, so no tap is lost and the server ends on what the switch shows. Each switch has its own.
+  function askSwitch(key, body) {
+    if (!reflex) { return; }
+    var a = switchAsked[key] || (switchAsked[key] = {});
+    a.on = !(a.sent ? a.on : serverSays(key));
+    a.sent = true;
+    if (!a.busy) { sendSwitch(key, a, body); }
+    render();
+  }
+  function sendSwitch(key, a, body) {
+    var on = a.on;
+    a.busy = true;
+    a.until = Infinity;
+    post('/api/reflex', body(on)).then(function () {
+      a.busy = false;
+      if (a.on !== on) { sendSwitch(key, a, body); return; }
+      // The stream says it back; if it never does, the switch returns to what the server last said.
+      a.until = Date.now() + CONFIRM_MS;
+      settleSwitches();
+      render();
+      setTimeout(function () { settleSwitches(); render(); }, CONFIRM_MS + 50);
+    }, function (e) {
+      delete switchAsked[key];
       problem(e.message);
       render();
     });
-    render();
-    setTimeout(function () { if (followSwitch && followSwitch.until <= Date.now()) { followSwitch = null; render(); } }, FOLLOW_MS + 50);
+  }
+  function settleSwitches() {
+    Object.keys(switchAsked).forEach(function (key) {
+      var a = switchAsked[key];
+      if (!a.busy && (serverSays(key) === a.on || a.until <= Date.now())) { delete switchAsked[key]; }
+    });
+  }
+  function switchAuto(room) { askSwitch(room, function (on) { return { room: room, follow: on }; }); }
+  function switchAhead() { askSwitch('ahead', function (on) { return { ahead: on }; }); }
+
+  // The sensor a room goes by, whether it answers, and what it sees there.
+  function autoSensor(room) {
+    var mine = (reflex.rooms || {})[room] || {}, area = areaOf(room);
+    var x = sensorsNow.filter(function (s) { return mine.sensor != null ? s.number === mine.sensor : s.room === area; })[0];
+    if (!x && !('sensor' in mine)) { x = sensorsNow[0]; }
+    var up = mine.sensorOnline != null ? mine.sensorOnline : x ? x.online : reflex.sensorOnline !== false;
+    var n = counts()[area] || 0;
+    return { icon: (x && ROOM_ICONS[x.room]) || RADAR, name: x ? (roomName(x.room) ? roomName(x.room) + ' sensor' : 'Sensor ' + x.number) : 'Sensor',
+      up: up, some: n > 0 || !!mine.present, sees: n ? 'Seeing ' + n : mine.present ? 'Seeing someone' : 'Seeing nobody' };
   }
 
-  function following(room) {
-    if (!reflex || !REFLEX_ROOMS[room]) { return false; }
-    return followSwitch && (followSwitch.room === room || followSwitch.room === ALL_ROOMS) ? followSwitch.on : reflex[REFLEX_ROOMS[room]];
+  // Why the lights stay on with nobody seen.
+  function keptWhy(room) {
+    var kept = ((reflex.rooms || {})[room] || {}).keptOn;
+    return kept === 'still' ? 'Someone still' : kept === 'full' ? 'Too many to tell' : '';
   }
 
-  function paintFollowAll() {
-    if (homeCard) { paintFollowBox(homeCard.querySelector('.follow')); }
-    var inSheet = sheet && sheet.el.querySelector('.reflex.all .follow');
-    if (inSheet) { paintFollowBox(inSheet); }
+  // One line of a card: its name, a few words under it, and what stands at its end.
+  function rowHtml(name, under, end, cls, icon) {
+    return '<div class="lrow' + (cls ? ' ' + cls : '') + '">' + (icon ? '<i class="lic">' + icon + '</i>' : '') +
+      '<span class="names"><span class="bname">' + esc(name) + '</span>' + (under == null ? '' : '<small>' + esc(under) + '</small>') + '</span>' + end + '</div>';
+  }
+  function switchHtml(attr, spoken) {
+    return '<button class="sw" type="button" role="switch" ' + attr + ' aria-label="' + esc(spoken) + '"></button>';
+  }
+  // How long a room stays lit after the last person leaves, one time for every room; and lighting the way ahead.
+  function waitHtml() {
+    return rowHtml('Off after', 'All rooms', setterHtml('off', CLOCK, 'How long the lights stay on after the last person leaves'), guest() ? 'locked' : '') +
+      rowHtml('Light ahead', 'As you walk to a room', switchHtml('data-ahead' + (guest() ? ' disabled' : ''), 'Light the room you are walking to'), 'ahead' + (guest() ? ' locked' : ''));
   }
 
-  function paintFollowBox(box) {
-    if (!box) { return; }
-    // A guest is never told about the sensor itself, only whether the rooms follow it.
-    box.hidden = !reflex || (wholeHouse() && !sensor);
-    // In the sheet its heading goes with it.
-    if (box.parentNode.classList.contains('reflex')) { box.parentNode.hidden = box.hidden; }
-    if (box.hidden) { return; }
-    var living = following('Living room'), kitchen = following('Kitchen');
-    var on = living || kitchen;
-    var sw = box.querySelector('.sw');
+  // The Auto page: one room's own switch and what it goes by; or, for the whole home, a line for every room.
+  function autoHtml(t) {
+    if (t.kind === 'room') {
+      return '<section class="part auto one">' + rowHtml('Auto lights', null, switchHtml('data-auto="' + esc(t.name) + '"', 'Auto lights in the ' + t.name.toLowerCase())) +
+        '<div class="while-on">' + (guest() ? '' : rowHtml('', null, '<span class="tag state"></span>', 'sense', ' ') + rowHtml('Kept on', null, '<span class="tag"></span>', 'kept')) + waitHtml() + '</div></section>';
+    }
+    return '<div class="auto every"><section class="part"><h3>Auto lights</h3><div class="rooms"></div></section><section class="part while-on">' + waitHtml() + '</section></div>' + leftOnHtml() + backupHtml();
+  }
+
+  function paintSwitch(sw, on) {
+    if (!sw) { return; }
     sw.classList.toggle('on', on);
     sw.setAttribute('aria-checked', String(on));
-    // How long a room stays lit after the last person leaves it: only while a room follows the sensor.
-    var set = box.querySelector('.set');
-    var paused = sensorAway() ? tag('Sensor off') : '';
-    if (!set) { box.querySelector('small').innerHTML = paused || (living === kitchen ? '' : tag((living ? 'Living room' : 'Kitchen') + ' only')); return; }
-    set.hidden = !on;
-    if (guest()) { box.querySelector('small').innerHTML = paused || (living === kitchen ? '' : tag((living ? 'Living room' : 'Kitchen') + ' only')); return; }
-    paintSetter(set, OFF_CHOICES, reflex.offAfter, secondsShort, function (v) { return 'Off ' + secondsLong(v) + ' after you leave'; });
-    // The switch says all or none; a chip appears only when one room follows and the other doesn't.
-    box.querySelector('small').innerHTML = paused || (living === kitchen ? '' : tag((living ? 'Living room' : 'Kitchen') + ' only'));
   }
 
-  // Each room's own switch, in its sheet; a guest gets it too.
-  function followHtml(room) {
-    return '<div class="reflex part" data-room="' + esc(room) + '" hidden><h3>Sensor</h3><div class="follow"><div class="names"><span class="bname">Follow the sensor</span>' +
-      '<small></small></div><button class="sw" type="button" role="switch" data-follow="' + esc(room) + '" aria-label="Follow the sensor"></button></div></div>';
+  function paintAuto(el, t) {
+    var box = el.querySelector('.auto');
+    if (!box) { return; }
+    var rooms = autoRooms(), one = t.kind === 'room';
+    // Only where a sensor is known; a guest is never told of the sensor itself, only which rooms go by it.
+    var has = !!reflex && (guest() || !!sensor) && (one ? rooms.indexOf(t.name) >= 0 : rooms.length > 0);
+    if (one) { el.shell.offer('auto', has); }
+    box.hidden = !has;
+    if (!has) { return; }
+    var on = one ? following(t.name) : rooms.some(following);
+    if (one) {
+      paintSwitch(box.querySelector('[data-auto]'), on);
+      if (!guest()) {
+        var s = autoSensor(t.name), sense = box.querySelector('.sense'), kept = keptWhy(t.name);
+        setHtml(sense.querySelector('.lic'), s.icon);
+        setHtml(sense.querySelector('.bname'), esc(s.name));
+        var chip = sense.querySelector('.tag'), cls = 'tag ' + (s.up ? 'state' + (s.some ? ' on' : '') : 'warn');
+        if (chip.className !== cls) { chip.className = cls; }
+        setHtml(chip, s.up ? s.sees : 'Not answering');
+        box.querySelector('.kept').hidden = !kept;
+        setHtml(box.querySelector('.kept .tag'), kept);
+      }
+    } else {
+      var list = box.querySelector('.rooms'), key = rooms.join('|');
+      if (list.key !== key) {
+        list.key = key;
+        list.innerHTML = rooms.map(function (n) { return rowHtml(n, '', switchHtml('data-auto="' + esc(n) + '"', 'Auto lights in the ' + n.toLowerCase()), 'aroom', ROOM_ICONS[areaOf(n)] || SUN); }).join('');
+        list.querySelectorAll('.aroom').forEach(function (l, i) { l.setAttribute('data-room', areaOf(rooms[i]) || ''); });
+      }
+      list.querySelectorAll('.aroom').forEach(function (l, i) {
+        var n = rooms[i], is = following(n), s = guest() ? null : autoSensor(n);
+        paintSwitch(l.querySelector('.sw'), is);
+        var small = l.querySelector('small');
+        small.classList.toggle('bad', !!s && !s.up);
+        setHtml(small, !s ? '' : !s.up ? 'Sensor not answering' : is && keptWhy(n) ? 'Kept on: ' + keptWhy(n).toLowerCase() : s.sees);
+      });
+    }
+    box.querySelector('.while-on').hidden = !on;
+    var set = box.querySelector('[data-set="off"]');
+    if (!guest()) { paintSetter(set, OFF_CHOICES, reflex.offAfter, secondsShort, function (v) { return 'Off ' + secondsLong(v) + ' after you leave'; }); }
+    // Only once the server can do it.
+    box.querySelector('.ahead').hidden = reflex.ahead == null || guest();
+    paintSwitch(box.querySelector('[data-ahead]'), switchNow('ahead'));
   }
 
   // The phone is told when a light or the speaker has been on this long with nobody seen.
   function leftOnHtml() {
-    return '<div class="lefton part' + (guest() ? ' locked' : '') + '"><h3>Reminders</h3><div class="follow"><div class="names"><span class="bname">Left on with nobody home</span></div>' +
-      setterHtml('lefton', BELL, 'How long something is on with nobody seen before the phone is told') + '</div></div>';
+    return '<section class="part lefton' + (guest() ? ' locked' : '') + '"><h3>Reminder</h3>' +
+      rowHtml('Left on', 'With nobody home', setterHtml('lefton', BELL, 'How long something is on with nobody seen before the phone is told')) + '</section>';
   }
 
   // ── The Pi's own Wi-Fi, for when the internet is gone ──
@@ -3756,8 +3824,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   // What the lights became: "Off", "On, 10%", "Relax, 57%".
-  function logResult(e) {
-    var b = e.brightness != null ? pct(e.brightness) : '';
+  function logResult(e, brief) {
+    var b = e.brightness != null && !(brief && (e.scene || e.on === true)) ? pct(e.brightness) : '';
     var named = e.scene && scene(e.scene) ? scene(e.scene).name : '';
     // A bulb the hub stops hearing has almost always been cut at the wall switch, as the cards say too; a lone lit one
     // may only have lost the hub's signal.
@@ -3767,7 +3835,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (named) { return named + (b ? ', ' + b : ''); }
     if (e.on === true) { return 'On' + (b ? ', ' + b : ''); }
     if (b) { return 'Brightness ' + b; }
-    if (e.warmth != null) { return 'Warmth ' + kelvin(e.warmth); }
+    if (e.warmth != null) { return whiteName(e.warmth); }
     if (e.colour) { return 'Colour'; }
     return 'Changed';
   }
@@ -3812,9 +3880,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // Which room a change was for, said only on the Whole home sheet.
   function logWho(e, t) {
     if (t.kind !== 'all') { return ''; }
-    var room = e.kind === 'all' ? 'Every room' : e.target ? (bulbRoom(e.target) || e.target) : lightsRooms(e);
+    var room = logRoom(e);
     return room ? '<span class="who">' + esc(room) + '</span>' : '';
   }
+  function logRoom(e) { return e.kind === 'all' ? 'Every room' : e.target ? (bulbRoom(e.target) || e.target) : lightsRooms(e); }
 
   function bulbRoom(n) {
     var r = house.rooms.filter(function (r) { return r.lights.indexOf(n) >= 0; })[0];
@@ -3844,126 +3913,57 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   function logIcon(e) { return '<i class="ic ' + esc(e.source) + '">' + (LOG_ICONS[e.source] || CLOCK) + '</i>'; }
 
-  function logRow(e, t) {
+  // A list of changes, newest first, a heading for each earlier day. The reason is said once for a run of changes that
+  // share it, not on every line.
+  function logList(list, t) {
+    var last = new Date().toDateString(), said = null, html = '';
+    list.forEach(function (e) {
+      var day = new Date(e.at).toDateString(), why = logCause(e, t);
+      if (day !== last) { html += '<li class="day">' + esc(upper(dayName(e.at))) + '</li>'; last = day; said = null; }
+      html += logRow(e, t, why === said ? '' : why);
+      said = why;
+    });
+    return html || '<li class="none">Nothing changed in the last day</li>';
+  }
+
+  function logRow(e, t, why) {
     return '<li class="ev' + (e.on === false || (e.source === 'light' && e.detail !== 'answering again' && !lostLog(e)) ? ' off' : '') + '">' +
       '<span class="t">' + esc(clock(e.at)) + '</span>' + logIcon(e) +
       '<div class="what"><p class="res">' + logWho(e, t) + '<b>' + esc(logResult(e)) + '</b></p>' +
-      '<p class="why">' + esc(logCause(e, t)) + '</p></div></li>';
+      (why ? '<p class="why">' + esc(why) + '</p>' : '') + '</div></li>';
   }
 
   function paintLog() {
     var box = sheet && sheet.el.querySelector('.log');
     if (!box || !lightLog) { return; }
-    var t = sheet.target, list = mergeLog(logFor(t));
-    box.hidden = false;
-    var shown = logAll ? list : list.slice(0, LOG_SHOWN);
-    var last = new Date().toDateString(), html = '';
-    shown.forEach(function (e) {
-      var day = new Date(e.at).toDateString();
-      if (day !== last) { html += '<li class="day">' + esc(upper(dayName(e.at))) + '</li>'; last = day; }
-      html += logRow(e, t);
-    });
-    setHtml(box.querySelector('ol'), html || '<li class="none">Nothing changed in the last day</li>');
+    var t = sheet.target, list = mergeLog(logFor(t)), ol = box.querySelector('ol');
+    setHtml(ol, logList(list, t));
     // A phone set to a 12-hour clock writes "03:25 AM": the time column widens for it rather than wrapping.
-    box.querySelector('ol').classList.toggle('h12', /[a-z]/i.test(clock(Date.now())));
-    var more = box.querySelector('.more');
-    more.hidden = list.length <= LOG_SHOWN;
-    more.setAttribute('aria-expanded', String(logAll));
-    more.innerHTML = (logAll ? 'Show fewer' : 'Show all ' + list.length) + CHEVRON;
-    // The newest change, under the brightness bar: the answer to "why is it like this?" without scrolling.
+    ol.classList.toggle('h12', /[a-z]/i.test(clock(Date.now())));
+    // The newest change, under the brightness bar: the answer to "why is it like this?" at a glance.
     var now = sheet.el.querySelector('.why-now');
     if (!now) { return; }
     var e = list[0];
     now.classList.remove('wait');
-    if (!e) {
-      setHtml(now.querySelector('.what'), '<span class="res"><b>No changes</b></span><small>Nothing changed in the last day</small>');
-      now.querySelector('.ic').outerHTML = '<i class="ic">' + CLOCK + '</i>';
-      now.setAttribute('aria-label', 'Nothing changed in the last day');
-      return;
-    }
-    setHtml(now.querySelector('.what'), '<span class="res">' + logWho(e, t) + '<b>' + esc(logResult(e)) + '</b><span class="t">' +
-      esc(clock(e.at)) + '</span></span><small>' + esc(logCause(e, t)) + '</small>');
-    now.querySelector('.ic').outerHTML = logIcon(e);
-    now.setAttribute('aria-label', 'Last change: ' + logResult(e) + ' at ' + clock(e.at) + ', ' + logCause(e, t) + '. Show the history');
+    setHtml(now.querySelector('.what'), e ? '<b>' + esc(logResult(e, true)) + '</b><span class="t">' + esc(clock(e.at)) + '</span><small>' +
+      (t.kind === 'all' ? esc(logRoom(e)) + '<span class="cause">, ' + esc(lower(logCause(e, t))) + '</span>' : esc(logCause(e, t))) + '</small>' : '<small>Nothing changed in the last day</small>');
+    now.setAttribute('aria-label', e ? 'Last change: ' + logResult(e) + ' at ' + clock(e.at) + ', ' + logCause(e, t) + '. Show the history' : 'Nothing changed in the last day');
   }
 
   // The whole home's day on a big screen: every change, newest first, under the rooms.
   function paintFeed() {
     if (!feedEl || !lightLog || !house) { return; }
     var t = home(), list = mergeLog(logFor(t));
-    var last = new Date().toDateString(), html = '';
-    list.forEach(function (e) {
-      var day = new Date(e.at).toDateString();
-      if (day !== last) { html += '<li class="day">' + esc(upper(dayName(e.at))) + '</li>'; last = day; }
-      html += logRow(e, t);
-    });
     var ol = feedEl.querySelector('ol');
-    setHtml(ol, html || '<li class="none">Nothing changed in the last day</li>');
+    setHtml(ol, logList(list, t));
     ol.classList.toggle('h12', /[a-z]/i.test(clock(Date.now())));
   }
 
-  function logHtml() {
-    // A guest sees the heading, greyed out, and never the history.
-    if (guest()) { return '<div class="log part locked"><button class="log-head" type="button" aria-label="History">' + '<h3>History</h3>' + CHEVRON + '</button></div>'; }
-    return '<div class="log part" hidden><button class="log-head" type="button" aria-expanded="false" aria-controls="log-body">' +
-      '<h3>History</h3>' + CHEVRON + '</button><div class="log-slot" id="log-body"><div class="log-inner">' +
-      '<ol></ol><button class="more" type="button" hidden></button></div></div></div>';
-  }
-
+  // The newest change in one line; a tap shows the history. In place from the start (faint until the history arrives), so
+  // nothing below it moves when it fills in.
   function whyNowHtml() {
-    if (guest()) {
-      return '<button class="why-now locked" type="button" aria-label="The last change"><i class="ic">' + CLOCK + '</i><span class="what">' +
-        '<span class="res"><b>Last change</b></span></span>' + CHEVRON + '</button>';
-    }
-    // In place from the start (faint until the history arrives), so nothing below it moves when it fills in.
-    return '<button class="why-now wait" type="button" aria-label="The last change"><i class="ic"></i><span class="what">' +
-      '<span class="res"><b>Last change</b></span><small>Looking it up…</small></span>' + CHEVRON + '</button>';
-  }
-
-  // The sheet's history: the newest change takes you to the list; the list unfolds to the whole day.
-  function wireLog(panel) {
-    var box = panel.querySelector('.log');
-    if (!box || guest()) { return; }
-    logAll = false;
-    logOpen = false;
-    box.querySelector('.more').addEventListener('click', function () { logAll = !logAll; paintLog(); });
-    box.querySelector('.log-head').addEventListener('click', function () { foldLog(box, !logOpen); });
-    foldLog(box, false);
-    var now = panel.querySelector('.why-now');
-    if (now) {
-      now.addEventListener('click', function () {
-        foldLog(box, true);
-        var body = panel.querySelector('.panel-body');
-        var top = body.scrollTop + box.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
-        body.scrollTo({ top: top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      });
-    }
-    paintLog();
-    loadLog();
-  }
-
-  function foldLog(box, open) {
-    logOpen = open;
-    box.classList.toggle('open', open);
-    box.querySelector('.log-head').setAttribute('aria-expanded', String(open));
-    box.querySelector('.log-slot').inert = !open;
-  }
-
-  function paintFollow(el) {
-    // A room's own switch only: the whole home's box has no room, and is painted by paintFollowAll().
-    var box = el.querySelector('.reflex[data-room]');
-    if (!box) { return; }
-    box.hidden = !reflex;
-    if (!reflex) { return; }
-    var room = box.getAttribute('data-room');
-    var on = following(room);
-    var sw = box.querySelector('.sw');
-    sw.classList.toggle('on', on);
-    sw.setAttribute('aria-checked', String(on));
-    // Each room is read on its own: where the sensor puts someone on the floor plan decides which room they are in.
-    var mine = (reflex.rooms || {})[room] || {};
-    var why = sensorAway() ? 'Sensor off' : !on ? '' : mine.keptOn === 'still' ? 'Kept on: someone still' : mine.keptOn === 'full' ? 'Kept on: too many to tell' : '';
-    box.querySelector('small').innerHTML = why ? tag(why) : '';
+    return '<button class="why-now ' + (guest() ? 'locked' : 'wait') + '" type="button" aria-label="The last change"><span class="what">' +
+      (guest() ? '<b>Last change</b>' : '<small>Looking up the last change…</small>') + '</span>' + CHEVRON + '</button>';
   }
 
   // The Speaker tile: the whole tile is its switch.
@@ -4081,8 +4081,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   function state(text, on) { return '<span class="tag state' + (on ? ' on' : '') + '">' + esc(text) + '</span>'; }
-  // "Auto": the room's lights follow the sensor, so the chip shows a person.
-  var AUTO = '<span class="tag" title="Follows the sensor" aria-label="Follows the sensor">' +
+  // "Auto": the room's lights go by its sensor, so the chip shows a person.
+  var AUTO = '<span class="tag" title="The lights go by the sensor">' +
     '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="3.2" r="2"/><path d="M2 11.2c0-2.6 1.8-4.3 4-4.3s4 1.7 4 4.3z"/></svg>Auto</span>';
 
   // While nobody is seen in an auto room its lights count down to off: the chip says when, so the lights going out is
@@ -4091,7 +4091,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var TIMER = '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6.6" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4"/>' +
     '<path d="M6 4.2v2.6l1.6 1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
   var offTicker = 0;
-  function offIn(room) {
+  function offIn(room, named) {
     var mine = reflex && reflex.rooms && reflex.rooms[room];
     var at = mine && !mine.present && !mine.keptOn && mine.offAt ? Date.parse(mine.offAt) : NaN;
     var left = Math.ceil((at - Date.now()) / 1000);
@@ -4104,12 +4104,20 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       }, 1000);
     }
     var text = left >= 60 ? Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2) : left + ' s';
-    return '<span class="tag off-in" role="timer" aria-label="Lights off in ' + esc(text) + '">' + TIMER + 'Off in ' + esc(text) + '</span>';
+    return '<span class="tag off-in" role="timer" aria-label="Lights off in ' + esc(text) + '">' + TIMER + (named ? 'Auto, off in ' : 'Off in ') + esc(text) + '</span>';
   }
 
+  // The words are drawn twice: in the page's own colour on the empty part, and in whatever reads on the light (--say) on
+  // the lit part; app.css cuts each at the slider's own place.
   function sliderHtml(cls, label, icon, spoken) {
+    var words = '<span>' + (cls === 'mini' ? '' : (icon || '') + esc(label)) + '</span><span class="val"></span></div>';
     return '<div class="slider ' + cls + '" role="slider" tabindex="0" aria-label="' + esc(spoken || label) + '">' +
-      '<div class="fill"></div><div class="label"><span>' + (cls === 'mini' ? '' : (icon || '') + esc(label)) + '</span><span class="val"></span></div></div>';
+      '<div class="fill"></div><div class="label" aria-hidden="true">' + words + (cls === 'warmth' ? '' : '<div class="label over" aria-hidden="true">' + words) + '</div>';
+  }
+  // Black or white, whichever reads better on this colour.
+  function sayOn(hex) {
+    var v = rgb(hex).map(function (x) { x /= 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] > 0.179 ? '#050203' : '#fff';
   }
 
   // The favourites on every card, always the same ones in the same places.
@@ -4123,20 +4131,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       '</div>';
   }
 
-  // Every light in the house at once: its name, the scenes (All off floats at the bottom) and the one switch for the sensor.
+  // Every light in the house at once: its name and the scenes (All off floats at the bottom).
   // Only the list of cards has it (the page when the floor plan could not be fetched).
   function homeHtml(t) {
     return '<div class="head"><button class="names" type="button" data-open aria-label="' + esc(t.name) + ': every setting">' +
-        '<h2>' + esc(t.name) + CHEVRON + '</h2><p class="sub"></p></button></div>' + stripHtml() + followAllHtml();
-  }
-
-  // One switch for every room that can follow the sensor, with how long the lights wait: on the Whole home card where
-  // there is one, else in the whole home's sheet.
-  function followAllHtml() {
-    // A guest gets the switch too; how long the lights wait stays the owner's (greyed out and empty for a guest).
-    return '<div class="follow" hidden><div class="names"><span class="bname">Lights follow the sensor</span><small></small></div>' +
-      setterHtml('off', CLOCK, 'How long the lights wait after the last person leaves', guest() ? 'locked' : '') +
-      '<button class="sw" type="button" role="switch" data-follow="' + ALL_ROOMS + '" aria-label="Every room follows the sensor, or none"></button></div>';
+        '<h2>' + esc(t.name) + CHEVRON + '</h2><p class="sub"></p></button></div>' + stripHtml();
   }
 
   function cardHtml(t) {
@@ -4160,13 +4159,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     el.querySelectorAll('[data-open]').forEach(function (b) {
       b.addEventListener('click', function () { openSheet(t); });
     });
-    if (t.kind === 'all') {
-      homeCard = el;
-      el.querySelector('.follow .sw').addEventListener('click', function () { switchFollow(ALL_ROOMS); });
-    }
-    if (t.kind === 'all' && !guest()) {
-      wireSetter(el.querySelector('.follow .set'), function (v) { return post('/api/reflex', { offAfter: v }); });
-    }
+    if (t.kind === 'all') { homeCard = el; }
     lock(el);
     return { el: el, target: t };
   }
@@ -4266,7 +4259,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       });
       paintLaundry();
     }
-    paintFollowAll();
     // The Whole home card sits at the very bottom, under everything else.
     if (homeCard) { rooms.appendChild(homeCard); }
     // The history card fills what the screen has left on a big one (hidden on smaller ones, app.css).
@@ -4392,7 +4384,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (calibrateOnOpen) { openForCalibration(); }
     }
     paintLaundry();
-    paintFollowAll();
     placePager();
   }
 
@@ -4402,8 +4393,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (powerBtn) {
       powerBtn.addEventListener('click', function () { change(t, { on: !(summary(t.members).on > 0) }); });
     }
-    var follow = el.querySelector('[data-follow]');
-    if (follow) { follow.addEventListener('click', function () { switchFollow(follow.getAttribute('data-follow')); }); }
     el.querySelectorAll('[data-scene]').forEach(function (b) {
       b.addEventListener('click', function () { setScene(t, b.getAttribute('data-scene')); });
     });
@@ -4586,19 +4575,22 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // ── The panel: everything for one room, pulled up from the bottom ──
 
+  // One sheet for a room, a light that is in no room, and the whole home: brightness and the last change always in view,
+  // then Scenes, Colour, Lights, Auto and History.
+  function areaOf(room) { return (SENSOR_ROOMS.filter(function (r) { return r[2] === room; })[0] || [])[0]; }
+
   function openSheet(t) {
     if (!settable(t)) { return; }
-    var room = t.kind === 'room' ? t.name : null;
-    var group = function (kind, title) {
+    var room = t.kind === 'room' ? t.name : null, area = room && areaOf(room);
+    var tiles = function (kind, title) {
       var list = scenes.filter(function (s) { return s.kind === kind; });
-      return list.length ? '<section class="part"><h3>' + title + '</h3><div class="tiles">' + list.map(function (s) { return tileHtml(s); }).join('') + '</div></section>' : '';
+      return list.length ? '<section class="part" aria-label="' + title + '"><div class="tiles">' + list.map(function (s) { return tileHtml(s); }).join('') + '</div></section>' : '';
     };
     var bulbRow = function (n, inRoom) {
-      return '<div class="bulb" data-light="' + esc(n) + '"><i class="dot"></i><span class="bname">' + esc(shortName(n, inRoom)) + '</span>' +
-        '<button class="sw" type="button" role="switch" aria-label="' + esc(n) + '"></button>' +
-        sliderHtml('mini', n + ' brightness') + '</div>';
+      return '<div class="bulb" data-light="' + esc(n) + '"><span class="bname">' + esc(shortName(n, inRoom)) + '</span>' +
+        sliderHtml('mini', n + ' brightness') + '<button class="sw" type="button" role="switch" aria-label="' + esc(n) + '"></button></div>';
     };
-    // The whole home lists its bulbs room by room, each under its room's name, so one is found at a glance.
+    // The whole home lists its bulbs room by room, each room a card under its name, so one is found at a glance.
     var groups = room ? [{ name: room, lights: t.members }] : house.rooms.map(function (r) {
       return { name: r.name, lights: r.lights.filter(function (n) { return t.members.indexOf(n) >= 0; }) };
     });
@@ -4608,45 +4600,59 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       var rest = t.members.filter(function (n) { return !grouped[n]; });
       if (rest.length) { groups.push({ name: null, lights: rest }); }
     }
-    groups = groups.filter(function (g) { return g.lights.length; });
-    var bulbs = t.members.length > 1 ? '<section class="part"><h3>Lights</h3>' + groups.map(function (g) {
-      return '<div class="bulbs">' + (room ? '' : '<h4>' + esc(g.name || 'Other') + '</h4>') +
-        g.lights.map(function (n) { return bulbRow(n, g.name); }).join('') + '</div>';
-    }).join('') + '</section>' : '';
-    var panel = $('panel');
-    panel.innerHTML =
-      '<div class="grab" aria-hidden="true"></div>' +
-      '<div class="head"><div class="names"><h2 id="panel-title">' + esc(t.name) + '</h2><p class="sub"></p></div>' +
-        '<button class="power" type="button" aria-label="' + esc(t.name) + ' on or off">' + POWER + '</button>' +
-        '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
-      '<div class="panel-body">' +
-        '<section class="part">' + sliderHtml('bri', 'Brightness', SUN, t.name + ' brightness') + whyNowHtml() + '</section>' +
-        group('white', 'Whites') + group('colour', 'Colour scenes') +
-        '<section class="part"><h3>Warmth</h3>' + sliderHtml('warmth', 'Cool to warm', null, t.name + ' warmth') +
+    var bulbs = groups.filter(function (g) { return g.lights.length; }).map(function (g) {
+      return '<section class="part">' + (room ? '' : '<h3>' + esc(g.name || 'Other') + '</h3>') +
+        '<div class="bulbs">' + g.lights.map(function (n) { return bulbRow(n, g.name); }).join('') + '</div></section>';
+    }).join('');
+    var segs = [['scenes', SCENE, 'Scenes'], ['colour', DROP, 'Colour']], pages = pageHtml('scenes', tiles('white', 'Whites') + tiles('colour', 'Colour scenes'), '', 'data-col="left"') +
+      pageHtml('colour', '<section class="part"><h3>Warmth</h3>' + sliderHtml('warmth', 'Cool', null, t.name + ' warmth') +
         '</section><section class="part"><h3>Any colour</h3><div class="swatches">' + COLOURS.map(function (c) {
           return '<button class="swatch" type="button" style="--s:' + c + '" data-colour="' + pure(c) + '" aria-label="Colour ' + c + '"></button>';
-        }).join('') + '</div></section>' + bulbs + (REFLEX_ROOMS[room] ? followHtml(room) : '') +
-        (t.kind === 'all' && !homeCard ? '<div class="reflex all part" hidden><h3>Sensor</h3>' + followAllHtml() + '</div>' : '') +
-        (t.kind === 'all' ? leftOnHtml() + backupHtml() : '') + logHtml() +
-      '</div>';
+        }).join('') + '</div></section>');
+    if (t.members.length > 1) { segs.push(['lights', BULB, 'Lights']); pages += pageHtml('lights', bulbs, room ? '' : 'long'); }
+    if (t.kind !== 'light') { segs.push(['auto', WAND, 'Auto']); pages += pageHtml('auto', autoHtml(t)); }
+    segs.push(['history', PAST, 'History']);
+    pages += pageHtml('history', guest() ? '' : '<section class="part log"><ol><li class="none">Looking it up…</li></ol></section>', 'long');
+    var panel = $('panel');
+    plainPanel(panel);
+    if (area) { panel.setAttribute('data-room', area); }
+    panel.innerHTML =
+      '<div class="grab" aria-hidden="true"></div>' +
+      '<div class="head lights-head"><div class="names"><h2 id="panel-title"><i aria-hidden="true">' + (t.kind === 'all' ? HOUSE : room ? ROOM_ICONS[area] || SUN : BULB) + '</i>' + esc(t.name) + '</h2><p class="sub"></p></div>' +
+        '<button class="power" type="button" aria-label="' + esc(t.name) + ' on or off">' + POWER + '</button>' +
+        '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
+      '<div class="pinned" data-col="left">' + sliderHtml('bri', 'Brightness', SUN, t.name + ' brightness') + whyNowHtml() + '</div>' +
+      segmentsHtml(segs, t.name + ' settings') +
+      '<div class="panel-body lights-body">' + pages + '</div>';
     wire(panel, t);
+    if (guest()) { panel.querySelector('[data-seg="history"]').classList.add('locked'); }
     lock(panel);
+    var shell = dressSheet(panel, 'lights');
     panel.querySelector('[data-close]').addEventListener('click', closeSheet);
+    // One listener for the Auto page, whose room lines are drawn once the rule has said which rooms it knows.
+    var auto = panel.querySelector('.auto');
+    if (auto) {
+      auto.addEventListener('click', function (e) {
+        var b = e.target.closest('.sw');
+        if (b && !b.disabled) { if (b.hasAttribute('data-ahead')) { switchAhead(); } else { switchAuto(b.getAttribute('data-auto')); } }
+      });
+    }
     swipeToClose(panel);
     sheet = { el: panel, target: t };
-    wireLog(panel);
-    var waitSet = panel.querySelector('.reflex.all [data-set="off"]');
-    if (waitSet && !guest()) { wireSetter(waitSet, function (v) { return post('/api/reflex', { offAfter: v }); }); }
-    var leftOnSet = panel.querySelector('[data-set="lefton"]');
-    if (leftOnSet && !guest()) {
-      wireSetter(leftOnSet, function (v) { return post('/api/left-on', { afterMinutes: v }); });
-      paintLeftOn();
+    if (!guest()) {
+      panel.querySelector('.why-now').addEventListener('click', function () { shell.show('history'); });
+      if (auto) { wireSetter(auto.querySelector('[data-set="off"]'), function (v) { return post('/api/reflex', { offAfter: v }); }); }
+      if (t.kind === 'all') {
+        wireSetter(panel.querySelector('[data-set="lefton"]'), function (v) { return post('/api/left-on', { afterMinutes: v }); });
+        paintLeftOn();
+        wireBackup(panel.querySelector('.backup'));
+      }
+      paintLog();
+      loadLog();
     }
-    if (t.kind === 'all' && !guest()) { wireBackup(panel.querySelector('.backup')); }
     showSheet();
     // The next frame, so it slides up rather than appearing.
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
-    panel.querySelector('.panel-body').scrollTop = 0;
     render();
     startLow(panel);
   }
@@ -5000,17 +5006,15 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     };
   }
 
-  function setSlider(el, v, text, off) {
+  function setSlider(el, v, text, off, spoken) {
     if (!el) { return; }
     if (!(el.dragging && el.dragging())) { el.style.setProperty('--v', Math.max(0, Math.min(1, v))); }
-    el.querySelector('.val').textContent = text;
-    el.setAttribute('aria-valuetext', text);
+    el.querySelectorAll('.val').forEach(function (x) { if (x.textContent !== text) { x.textContent = text; } });
+    el.setAttribute('aria-valuetext', spoken || text);
     el.classList.toggle('off', !!off);
   }
 
   function pct(b) { return Math.max(1, Math.round(b / 254 * 100)) + '%'; }
-
-  function kelvin(m) { return Math.round(1000000 / m / 100) * 100 + ' K'; }
 
   // Puts one room's state into a card or the panel.
   function paint(el, t, up) {
@@ -5029,6 +5033,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (el.themeKey !== theme) { el.themeKey = theme; el.style.setProperty('--theme', theme); }
     el.classList.toggle('lit', lit);
     el.classList.toggle('away', !up || cut);
+    if (lit) { el.style.setProperty('--say', sayOn(c[0])); el.style.setProperty('--say-end', sayOn(c[c.length - 1])); }
     var now = showing(t);
     var named = now && scene(now) && s.on === s.total ? scene(now).name : '';
     // The state leads the row as a chip of its own, so every fact on the line is the same kind of thing. Lit, it is the
@@ -5036,12 +5041,17 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var sub = !up ? tag('Can’t be reached right now', true)
       : cut ? (s.cut ? state('Switched off') : state('Out of reach') + tag('May still be on'))
       : s.on === 0 ? state('Off')
+      // The whole home is told by how much of it is lit; its rooms seldom share a look.
+      : t.kind === 'all' ? state(s.on + ' of ' + s.total + ' on', true) + (named ? colourChip(s, named) : '')
       : colourChip(s, named) + (s.on < s.total ? tag(s.on + ' of ' + s.total + ' on') : '');
     // A bulb the hub can't hear that was off is dark: say so plainly, not as an alarm. One that was lit
     // may still be shining, so it is only out of reach.
     if (up && !cut && s.silent > s.lost) { sub += tag((s.silent - s.lost) + ' switched off'); }
     if (up && !cut && s.lost) { sub += tag(s.lost + ' out of reach'); }
-    if (up && !cut && t.kind === 'room' && following(t.name) && !sensorAway()) { sub += AUTO + (lit ? offIn(t.name) : ''); }
+    if (up && !cut && t.kind === 'room' && following(t.name)) {
+      // A silent sensor switches nothing, whatever the switch says.
+      sub += !guest() && !autoSensor(t.name).up ? tag('Sensor silent', true) : (lit && offIn(t.name, true)) || AUTO;
+    }
     setHtml(el.querySelector('.sub'), sub);
     var power = el.querySelector('.power');
     if (power) {
@@ -5054,7 +5064,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       slot.classList.toggle('open', lit);
       slot.inert = !lit;
     }
-    setSlider(el.querySelector('.slider.warmth'), (s.warmth - s.warmMin) / Math.max(1, s.warmMax - s.warmMin), kelvin(s.warmth));
+    setSlider(el.querySelector('.slider.warmth'), (s.warmth - s.warmMin) / Math.max(1, s.warmMax - s.warmMin), 'Warm', false, whiteName(s.warmth));
     el.querySelectorAll('[data-scene]').forEach(function (b) {
       var on = lit && b.getAttribute('data-scene') === now;
       b.classList.toggle('picked', on);
@@ -5066,6 +5076,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       var sw = row.querySelector('.sw');
       var own = l.shade || miredHex(l.warmth || 370);
       ['--c', '--c2', '--c3'].forEach(function (v) { row.style.setProperty(v, own); });
+      ['--say', '--say-end'].forEach(function (v) { row.style.setProperty(v, sayOn(own)); });
       var lon = !!l.on && l.online !== false;
       row.classList.toggle('on', lon);
       sw.classList.toggle('on', lon);
@@ -5084,7 +5095,12 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       }
       setSlider(row.querySelector('.slider'), (l.brightness || 1) / 254, lon ? pct(l.brightness || 254) : 'Off', !lon);
     });
-    paintFollow(el);
+    if (sheet && el === sheet.el) { paintAuto(el, t); }
+  }
+
+  // An open room's sheet says at once what its sensor says: who it sees, and whether it still answers.
+  function paintLights() {
+    if (sheet && sheet.el.querySelector('.auto')) { paint(sheet.el, sheet.target, house.link === 'CONNECTED'); }
   }
 
   function render() {
@@ -5108,7 +5124,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     });
     paintSpeaker();
     paintLaundry();
-    paintFollowAll();
     paintPlan();
     paintMenu();
     var k = sheet && sheet.target.kind;

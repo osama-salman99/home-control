@@ -8,11 +8,11 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
 - **Lights.** Every bulb and room your Zigbee2MQTT knows, with power, brightness, warmth, colour and scenes (seven
   whites, a night light and fifteen colour scenes spread over a room's bulbs). A press-and-hold ring offers the
   house's five most used scenes, the same in every room, kept up to date live. Changes show at once and are confirmed by the bulbs' own reports, streamed to the page.
-- **The lights follow the sensors.** With ESPHome radar sensors (an LD2450 tracker, optionally an LD2412 range radar)
+- **Auto lights.** With ESPHome radar sensors (an LD2450 tracker, optionally an LD2412 range radar)
   and a floor plan, the living room and the kitchen switch on when someone walks in and off a few seconds after the
   last person leaves. Each room goes by the sensor that hangs in it, on the very message that has someone walk over its
   line; the other rooms' sensors confirm it or say the person is really next door, and stand in while it does not
-  answer. A room without a sensor goes by what the others see of it. Each room has its own "follow the sensor" switch.
+  answer. A room without a sensor goes by what the others see of it. Each room has its own "Auto lights" switch.
   Someone sitting still is held by their own room's range radar, and an echo that never moves is not taken for an arrival.
 - **Time of day.** A room the sensor switches on comes on at the level for the part of the day: full by day, less
   in the evening, just enough to find your way at night. Day follows the sun when the home's location is known,
