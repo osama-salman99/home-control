@@ -363,6 +363,18 @@ class ReflexTest {
         assertThat(room(r, "Kitchen").present()).isFalse();
     }
 
+    /** The page shows who is in a room as the lights go by it, with no sensor named. */
+    @Test
+    void thePageIsToldWhoIsInEachRoom() {
+        Reflex r = reflex("");
+        radar.sees(false);
+        at(SEAT);
+        assertThat(room(r, "Living room").is()).isEqualTo("SOMEONE");
+        assertThat(room(r, "Living room").people()).isEqualTo(1);
+        assertThat(room(r, "Kitchen").is()).isNotEqualTo("SOMEONE");
+        assertThat(room(r, "Kitchen").people()).isZero();
+    }
+
     /** A tracker leaves such a position behind where someone walked away. */
     @Test
     void aPositionThatNeverChangesIsNoArrival() {

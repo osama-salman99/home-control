@@ -4125,15 +4125,15 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function switchAuto(room) { askSwitch(room, function (on) { return { room: room, follow: on }; }); }
   function switchAhead() { askSwitch('ahead', function (on) { return { ahead: on }; }); }
 
-  // The sensor a room goes by, whether it answers, and what it sees there.
-  function autoSensor(room) {
-    var mine = (reflex.rooms || {})[room] || {}, area = areaOf(room);
-    var x = sensorsNow.filter(function (s) { return mine.sensor != null ? s.number === mine.sensor : s.room === area; })[0];
-    if (!x && !('sensor' in mine)) { x = sensorsNow[0]; }
-    var up = mine.sensorOnline != null ? mine.sensorOnline : x ? x.online : reflex.sensorOnline !== false;
-    var n = counts()[area] || 0;
-    return { icon: (x && ROOM_ICONS[x.room]) || RADAR, name: x ? (roomName(x.room) ? roomName(x.room) + ' sensor' : 'Sensor ' + x.number) : 'Sensor',
-      up: up, some: n > 0 || !!mine.present, sees: n ? 'Seeing ' + n : mine.present ? 'Seeing someone' : 'Seeing nobody' };
+  // Who is in a room, as the lights go by it: worked out by the server from every sensor at once, so no sensor is
+  // named here. `up` is false while nothing that watches the room answers: only that is shown as a problem. A room
+  // nothing can vouch for at the moment says so calmly.
+  function autoHere(room) {
+    var mine = (reflex.rooms || {})[room] || {};
+    var up = mine.sensorOnline != null ? mine.sensorOnline : reflex.sensorOnline !== false;
+    var is = !up ? 'UNKNOWN' : mine.is || (mine.present ? 'SOMEONE' : 'NOBODY');
+    var n = mine.people || 0;
+    return { up: up, some: is === 'SOMEONE', says: is === 'UNKNOWN' ? 'Can\'t tell' : is === 'SOMEONE' ? (n > 1 ? n + ' people' : 'Someone') : 'Nobody' };
   }
 
   // Why the lights stay on with nobody seen.
@@ -4160,7 +4160,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function autoHtml(t) {
     if (t.kind === 'room') {
       return '<section class="part auto one">' + rowHtml('Auto lights', null, switchHtml('data-auto="' + esc(t.name) + '"', 'Auto lights in the ' + t.name.toLowerCase())) +
-        '<div class="while-on">' + (guest() ? '' : rowHtml('', null, '<span class="tag state"></span>', 'sense', ' ') + rowHtml('Kept on', null, '<span class="tag"></span>', 'kept')) + waitHtml() + '</div></section>';
+        '<div class="while-on">' + (guest() ? '' : rowHtml('Here now', null, '<span class="tag state"></span>', 'sense', PERSON) + rowHtml('Kept on', null, '<span class="tag"></span>', 'kept')) + waitHtml() + '</div></section>';
     }
     return '<div class="auto every"><section class="part"><h3>Auto lights</h3><div class="rooms"></div></section><section class="part while-on">' + waitHtml() + '</section></div>' + leftOnHtml() + backupHtml();
   }
@@ -4184,12 +4184,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (one) {
       paintSwitch(box.querySelector('[data-auto]'), on);
       if (!guest()) {
-        var s = autoSensor(t.name), sense = box.querySelector('.sense'), kept = keptWhy(t.name);
-        setHtml(sense.querySelector('.lic'), s.icon);
-        setHtml(sense.querySelector('.bname'), esc(s.name));
+        var s = autoHere(t.name), sense = box.querySelector('.sense'), kept = keptWhy(t.name);
         var chip = sense.querySelector('.tag'), cls = 'tag ' + (s.up ? 'state' + (s.some ? ' on' : '') : 'warn');
         if (chip.className !== cls) { chip.className = cls; }
-        setHtml(chip, s.up ? s.sees : 'Not answering');
+        setHtml(chip, s.says);
         box.querySelector('.kept').hidden = !kept;
         setHtml(box.querySelector('.kept .tag'), kept);
       }
@@ -4201,11 +4199,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         list.querySelectorAll('.aroom').forEach(function (l, i) { l.setAttribute('data-room', areaOf(rooms[i]) || ''); });
       }
       list.querySelectorAll('.aroom').forEach(function (l, i) {
-        var n = rooms[i], is = following(n), s = guest() ? null : autoSensor(n);
+        var n = rooms[i], is = following(n), s = guest() ? null : autoHere(n);
         paintSwitch(l.querySelector('.sw'), is);
         var small = l.querySelector('small');
         small.classList.toggle('bad', !!s && !s.up);
-        setHtml(small, !s ? '' : !s.up ? 'Sensor not answering' : is && keptWhy(n) ? 'Kept on: ' + keptWhy(n).toLowerCase() : s.sees);
+        setHtml(small, !s ? '' : !s.up ? 'Can\'t tell' : is && keptWhy(n) ? 'Kept on: ' + keptWhy(n).toLowerCase() : s.says);
       });
     }
     box.querySelector('.while-on').hidden = !on;
@@ -5563,7 +5561,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (up && !cut && s.lost) { sub += tag(s.lost + ' out of reach'); }
     if (up && !cut && t.kind === 'room' && following(t.name)) {
       // A silent sensor switches nothing, whatever the switch says.
-      sub += !guest() && !autoSensor(t.name).up ? tag('Sensor silent', true) : (lit && offIn(t.name, true)) || AUTO;
+      sub += !guest() && !autoHere(t.name).up ? tag('Can\'t tell', true) : (lit && offIn(t.name, true)) || AUTO;
     }
     setHtml(el.querySelector('.sub'), sub);
     var power = el.querySelector('.power');

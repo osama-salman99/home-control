@@ -77,10 +77,12 @@ public class Reflex implements Handover {
     /**
      * What one room is taken to be: whether someone is seen in it and since when, whether its off wait is running, its
      * last switch, and why it is being kept on with nobody seen. {@code offAt} is when the running wait ends, so the
-     * page can count it down; it only reports the timer, it never decides anything. {@code watch} is for the page alone.
+     * page can count it down; it only reports the timer, it never decides anything. {@code is} is what the room is taken
+     * to be ("SOMEONE", "NOBODY", or "UNKNOWN" while nothing can tell) and {@code people} how many are in it, as the
+     * lights go by them. {@code watch} is for the page alone.
      */
     public record Where(boolean present, Instant since, boolean waiting, Action lastAction, String keptOn, Instant offAt,
-                        @JsonUnwrapped Presence.Watch watch) {
+                        String is, int people, @JsonUnwrapped Presence.Watch watch) {
     }
 
     /**
@@ -338,7 +340,11 @@ public class Reflex implements Handover {
 
         Where where() {
             Instant offAt = off == null ? null : clock.instant().plusMillis(Math.max(0, off.getDelay(TimeUnit.MILLISECONDS)));
-            return new Where(present(), room == null ? null : room.since(), off != null, lastAction, keptOn, offAt, presence.watch(area));
+            Presence.Snapshot all = presence.now();
+            int people = all == null ? 0 : (int) all.people().stream().filter(p -> p.room() == area).count();
+            Presence.Is is = room == null ? Presence.Is.UNKNOWN : room.is();
+            return new Where(present(), room == null ? null : room.since(), off != null, lastAction, keptOn, offAt,
+                    is.name(), people, presence.watch(area));
         }
 
         /**
