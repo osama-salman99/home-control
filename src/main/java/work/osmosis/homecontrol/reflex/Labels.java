@@ -241,7 +241,9 @@ public class Labels {
     }
 
     /**
-     * What the rule took {@code room} to be when an answer was given, as kept with it: each room's own view since
+     * What the sensors took {@code room} to be when an answer was given, as kept with it: someone or nobody as the
+     * one view of where people are had it (kept since 27 December 2026); where that could not tell, or was not kept
+     * yet, what the rule held the room at: each room's own view since
      * the kitchen joined, before that one view, of the living room; null for a room the rule did not follow then. Someone is there as far as the rule goes while it
      * holds the room lit: someone seen in it, the wait after they left still running, or the room kept on for someone
      * sitting still. Read as only the first, some misses scored against it would be the rule holding the light on
@@ -250,7 +252,18 @@ public class Labels {
     static Boolean ruleThen(JsonNode line, String room) {
         JsonNode r = line.path("reflex");
         JsonNode own = r.path("rooms").path(room);
+        // Since the lights go by one view of where people are, that view is kept with the answer: it is what is
+        // scored, whether the room's lights follow it or not.
+        String is = own.path("is").asString("");
+        if (is.equals("SOMEONE") || is.equals("NOBODY")) {
+            return is.equals("SOMEONE");
+        }
         if (own.path("present").isBoolean()) {
+            JsonNode follows = r.path("auto").path(room);
+            if (is.isEmpty() && follows.isBoolean() && !follows.asBoolean()) {
+                // Kept before that view was: a room the rule did not follow says nothing.
+                return null;
+            }
             return own.path("present").asBoolean() || own.path("waiting").asBoolean(false) || own.path("keptOn").isString();
         }
         return room.equals(Reflex.ROOM) && !r.path("rooms").isObject() && r.path("present").isBoolean()

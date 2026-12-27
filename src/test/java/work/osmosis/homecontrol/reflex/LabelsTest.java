@@ -125,6 +125,22 @@ class LabelsTest {
                 .containsExactly(true, true, true, null, false, null, null);
     }
 
+    /** The bedroom's lights follow nothing, yet the sensors know someone lies in it: that is what an answer is scored on. */
+    @Test
+    void anAnswerIsScoredOnWhatTheSensorsSaidNotOnTheLights() {
+        List<Label> l = Labels.answers(lines(
+                "{\"at\":\"2026-12-27T10:52:22Z\",\"said\":\"bedroom\",\"reflex\":{\"auto\":{\"Living room\":true,\"Kitchen\":true,\"Bedroom\":false},\"rooms\":{"
+                        + "\"Living room\":{\"present\":false,\"waiting\":true,\"keptOn\":\"still\",\"is\":\"UNKNOWN\"},"
+                        + "\"Kitchen\":{\"present\":false,\"waiting\":true,\"keptOn\":null,\"is\":\"NOBODY\"},"
+                        + "\"Bedroom\":{\"present\":false,\"waiting\":false,\"keptOn\":null,\"is\":\"SOMEONE\"}}}}",
+                // Kept a day earlier, before the sensors' view was: the bedroom, which followed nothing, is not scored.
+                "{\"at\":\"2026-12-27T10:25:49Z\",\"said\":\"bedroom\",\"reflex\":{\"auto\":{\"Living room\":true,\"Kitchen\":true,\"Bedroom\":false},\"rooms\":{"
+                        + "\"Living room\":{\"present\":false},\"Kitchen\":{\"present\":false},\"Bedroom\":{\"present\":false}}}}"), JSON);
+        assertThat(l).extracting(Label::room, Label::rule).containsExactly(
+                org.assertj.core.groups.Tuple.tuple("Living room", true), org.assertj.core.groups.Tuple.tuple("Kitchen", false), org.assertj.core.groups.Tuple.tuple("Bedroom", true),
+                org.assertj.core.groups.Tuple.tuple("Living room", false), org.assertj.core.groups.Tuple.tuple("Kitchen", false), org.assertj.core.groups.Tuple.tuple("Bedroom", null));
+    }
+
     /** A spot marked for three days ago: the rule as it is when it is marked says nothing of then. */
     @Test
     void aSpotMarkedForThePastIsNotScoredAgainstTheRuleOfNow() {
