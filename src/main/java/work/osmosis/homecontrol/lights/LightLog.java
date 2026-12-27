@@ -68,6 +68,11 @@ public class LightLog implements Handover {
             return new Source("sensor", why + ", " + Lights.BACK);
         }
 
+        /** The rule lighting a room in the look picked on the page while it was dark. */
+        public static Source sensorRulePicked(String why) {
+            return new Source("sensor", why + ", " + Lights.PICKED);
+        }
+
         public static Source daylight(String why) {
             return new Source("daylight", why);
         }

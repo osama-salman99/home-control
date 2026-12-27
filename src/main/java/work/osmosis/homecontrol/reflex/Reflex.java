@@ -191,8 +191,8 @@ public class Reflex implements Handover {
         final FloorPlan.Room area;
         /** What an arrival is logged as. */
         final String seen;
-        /** Whether it follows. */
-        boolean follows;
+        /** Whether it follows. Read by the lights as well, without the lock. */
+        volatile boolean follows;
         /** What it was last taken to be; null until anything was. */
         Presence.InRoom room;
         Action lastAction;
@@ -509,14 +509,18 @@ public class Reflex implements Handover {
                 pickedEmpty = picked == null ? null : !present() && room != null && room.since() != null ? room.since() : clock.instant();
             }
             try {
-                boolean back = on && picked != null && pickedEmpty != null
+                // A look picked on the page while the room was dark comes first: it is the newest thing asked of it.
+                boolean asked = on && lights.holds(name);
+                boolean back = on && !asked && picked != null && pickedEmpty != null
                         && Duration.between(pickedEmpty, clock.instant()).toSeconds() < KEEP_PICK;
                 if (back) {
                     lights.restore(name, picked, LightLog.Source.sensorRuleBack(why));
                 } else {
+                    // The bulbs that kept a look come on in it; the level for now is for any that kept none.
                     Level at = on ? level.apply(name) : null;
                     lights.apply(new Lights.Request(name, "room", on, at == null ? null : at.brightness(),
-                            at == null ? null : at.warmth(), null, null), LightLog.Source.sensorRule(at == null ? why : why + ", " + at.why()));
+                            at == null ? null : at.warmth(), null, null), asked ? LightLog.Source.sensorRulePicked(why)
+                            : LightLog.Source.sensorRule(at == null ? why : why + ", " + at.why()));
                 }
                 if (on) {
                     picked = null;
@@ -524,7 +528,7 @@ public class Reflex implements Handover {
                 }
                 lastAction = Reflex.this.lastAction = new Action(on ? "on" : "off", clock.instant());
                 save();
-                log.info("{} {}: {}{}", name, on ? "on" : "off", why, back ? ", " + Lights.BACK : "");
+                log.info("{} {}: {}{}", name, on ? "on" : "off", why, back ? ", " + Lights.BACK : asked ? ", " + Lights.PICKED : "");
                 return true;
             } catch (RuntimeException e) {
                 log.warn("Could not switch the {} {}: {}", name.toLowerCase(), on ? "on" : "off", e.getMessage());
@@ -604,8 +608,9 @@ public class Reflex implements Handover {
         Action readiedAfter;
 
         /**
-         * Leaves the room's dark bulbs holding what it will come on in: the look picked by hand that coming back
-         * brings back, while that is kept and is one white scene, else the level for now.
+         * Leaves the room's dark bulbs holding what it will come on in: the look picked on the page while it was dark,
+         * or the one picked by hand that coming back brings back, while that is kept and is one white look; else the
+         * level for now.
          */
         void ready(Instant now) {
             if (!follows || !knownOff()
@@ -614,7 +619,10 @@ public class Reflex implements Handover {
                 return;
             }
             int[] look;
-            if (picked != null && pickedEmpty != null && Duration.between(pickedEmpty, now).toSeconds() < KEEP_PICK) {
+            if (lights.holds(name)) {
+                // Picked on the page while it was dark: that is what it comes on in, colours and all.
+                look = lights.heldWhite(name);
+            } else if (picked != null && pickedEmpty != null && Duration.between(pickedEmpty, now).toSeconds() < KEEP_PICK) {
                 look = Lights.white(picked);
             } else {
                 Level at = readyLevel.apply(name);
@@ -667,6 +675,8 @@ public class Reflex implements Handover {
                 new Zone(KITCHEN, FloorPlan.Room.KITCHEN, true, "someone is in the kitchen"),
                 new Zone(BEDROOM, FloorPlan.Room.BEDROOM, false, "someone is in the bedroom"));
         load();
+        // In a room that follows, a scene or a colour picked on the page lights nothing: only its lit bulbs change.
+        lights.followedBy(room -> zones.stream().anyMatch(z -> z.follows && z.name.equals(room)));
         presence.listen(this::look);
     }
 

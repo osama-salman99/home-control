@@ -534,6 +534,41 @@ class ReflexTest {
         return r;
     }
 
+    /**
+     * Only the sensors switch a room that follows them: a scene picked for it on the page while it is dark lights
+     * nothing, and is what the room comes on in when someone walks in. It then counts as set by hand.
+     */
+    @Test
+    void aScenePickedForADarkRoomWaitsForSomeoneToWalkIn(@TempDir Path dir) {
+        LightLog history = new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant);
+        Lights kept = new Lights(bulbs, history, 30, 10);
+        Reflex r = new Reflex(presence(() -> where), kept, new ObjectMapper(), "", timer, clock);
+        r.levelBy(room -> new Reflex.Level(203, 447, "80% for the evening"));
+        radar.sees(false);
+        kept.scene(new Lights.SceneRequest("Living room", "room", "concentrate"), LightLog.Source.page("iPhone"));
+        assertThat(bulbs.sent).as("nobody is there: the room stays dark").isEmpty();
+        assertThat(bulbs.readied).as("left ready to come on in it").containsExactly("Living room 254 233");
+
+        at(SEAT);
+        assertThat(ons()).containsExactly("Living room");
+        assertThat(bulbs.changes.get(0).brightness()).as("the scene, not the level for the evening").isEqualTo(254);
+        assertThat(bulbs.changes.get(0).warmth()).isEqualTo(233);
+        assertThat(history.all().get(0).detail()).endsWith("as you picked it");
+
+        bulbs.on = true;
+        bulbs.sent.clear();
+        r.relevel(new Reflex.Level(25, 454, "10% for the night"));
+        assertThat(bulbs.sent).as("picked by hand: bedtime leaves it").isEmpty();
+    }
+
+    @Test
+    void aRoomThatNoLongerFollowsLightsUpWhenASceneIsPicked() {
+        Reflex r = reflex("");
+        r.apply(new Reflex.Request("Living room", false, null, null));
+        lights.scene(new Lights.SceneRequest("Living room", "room", "concentrate"), LightLog.Source.page("iPhone"));
+        assertThat(ons()).containsExactly("Living room");
+    }
+
     /** The rule switches the living room off as empty; the bulbs go dark. */
     void emptied() {
         at(KITCHEN);

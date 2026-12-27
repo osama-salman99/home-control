@@ -137,6 +137,8 @@ public class Events {
         this.air = air;
         this.leftOn = leftOn;
         gateway.listen(this::changed);
+        // A look kept for a dark bulb changes nothing at the house, and the page shows it all the same.
+        lights.listen(this::changed);
         if (speaker != gateway) {
             speaker.listen(this::changed);
         }

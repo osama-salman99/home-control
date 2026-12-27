@@ -82,6 +82,9 @@ home:
     # Every change to the lights with what made it (the page, the sensor rule, the daylight rule, or the light
     # itself), one line each, kept next to the jar for 400 days. Empty to keep none.
     history-file: data/lights-history.jsonl
+    # The look each dark bulb keeps for when it next comes on: picked on the page in a room that follows the sensors,
+    # which alone switch its lights. Kept next to the jar so a release does not lose it. Empty to keep it in memory.
+    held-file: data/lights-held.json
     # How long each order to the lights took (first steps, sent, heard back from the hub) and every resend, one line
     # each, kept next to the jar for studying response times; written by a thread of its own so no order waits on it.
     # Renamed to .old past 20 MB. Empty to keep none.

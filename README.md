@@ -25,6 +25,9 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
     it, never someone already in it or in bed. While it is dark with someone in it nobody lights it, until the only
     one in it is seen to leave, it has been empty for a minute, or it is lit by hand.
     Lit, it stays on while anyone rests in it: nobody last seen away from its door is taken to have left.
+  - **Only the sensors switch a room on Auto** (and the page's own power button). A scene, a colour or a warmth picked
+    for such a room changes the bulbs that are lit; a dark bulb keeps it for up to four hours and comes on in it the next
+    time anything switches it on. The room says so beside "Off" ("Tokyo next"), and the scene stays ringed.
 - **Time of day.** A room the sensor switches on comes on at the level for the part of the day: full by day, less
   in the evening, just enough to find your way at night. Day follows the sun when the home's location is known,
   otherwise the clock.

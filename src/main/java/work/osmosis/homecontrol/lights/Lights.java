@@ -2,6 +2,7 @@ package work.osmosis.homecontrol.lights;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,9 +10,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -26,6 +29,10 @@ import org.springframework.stereotype.Service;
  * reported, each value must be in range, and there is a cap on how many changes go out a second. The owner, the
  * rules and the page share one cap; each guest has one of their own, so no guest can use up the owner's. Each change
  * that goes out is kept in the lights' history ({@link LightLog}) with what made it.
+ *
+ * <p>In a room that follows the sensors, only they and the page's own switch turn a light on or off. A scene, a
+ * colour or a warmth picked there on the page changes the bulbs that are lit; a dark bulb keeps it ({@link Held})
+ * and comes on in it the next time anything switches it on.
  */
 @Service
 public class Lights {
@@ -178,6 +185,133 @@ public class Lights {
         this(gateway, null, burst, perSecond);
     }
 
+    /** What the dark bulbs keep for when they come on; in memory only unless given. */
+    private volatile Held held = new Held();
+    /** Whether a room's lights follow the sensors; none does until the rule says. */
+    private volatile Predicate<String> followed = room -> false;
+    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+
+    @Autowired(required = false)
+    void setHeld(Held held) {
+        this.held = held;
+    }
+
+    /** The rule says which rooms it switches by the sensors. */
+    public void followedBy(Predicate<String> followed) {
+        this.followed = followed;
+    }
+
+    /** Called after a dark bulb starts or stops keeping a look: nothing at the house changed, and the page should still hear. */
+    public void listen(Runnable onChange) {
+        listeners.add(onChange);
+    }
+
+    /**
+     * Whether {@code target} (a room or a bulb) is in a room the sensors switch and {@code source} is someone at the
+     * page: a look they pick there lights nothing.
+     */
+    private boolean looksOnly(LightLog.Source source, House house, String target) {
+        if (source == null || !"page".equals(source.kind())) {
+            return false;
+        }
+        String room = house.room(target) != null ? target
+                : house.rooms().stream().filter(x -> x.lights().contains(target)).map(Room::name).findFirst().orElse(null);
+        return room != null && followed.test(room);
+    }
+
+    /**
+     * Whether {@code bulb} is lit: as it was last told within the last seconds (what it reports lags behind an order by
+     * a moment), else as it says.
+     */
+    private boolean lit(House house, String bulb, long now) {
+        Want w = wants.get(bulb);
+        if (w != null && w.on() != null && now - w.at() <= SETTLE_UNTIL) {
+            return w.on();
+        }
+        Light l = house.light(bulb);
+        return l != null && Boolean.TRUE.equals(l.on());
+    }
+
+    /** What each dark bulb keeps now. A bulb lit since by anything else (a remote, the maker's app) keeps nothing more. */
+    private Map<String, Held.Look> heldNow(House house, long now) {
+        if (held.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Held.Look> all = held.all(now);
+        List<String> lit = all.keySet().stream().filter(n -> lit(house, n, now)).toList();
+        if (!lit.isEmpty()) {
+            held.drop(lit);
+            lit.forEach(all::remove);
+        }
+        return all;
+    }
+
+    /** Whether any bulb of {@code room}, dark, keeps a look picked for when it comes on. */
+    public boolean holds(String room) {
+        House house = gateway.house();
+        Room r = house.room(room);
+        return r != null && !held.isEmpty() && heldNow(house, System.currentTimeMillis()).keySet().stream().anyMatch(r.lights()::contains);
+    }
+
+    /**
+     * The level and warmth {@code room}'s bulbs all keep, when that is one white look: what it can be left ready in.
+     * Null when they keep nothing, colours, or different looks.
+     */
+    public int[] heldWhite(String room) {
+        House house = gateway.house();
+        Room r = house.room(room);
+        if (r == null || held.isEmpty()) {
+            return null;
+        }
+        Map<String, Held.Look> all = heldNow(house, System.currentTimeMillis());
+        Held.Look first = null;
+        for (String n : Scenes.present(house, r.lights())) {
+            Held.Look l = all.get(n);
+            if (l == null || l.colour() != null || l.brightness() == null || l.warmth() == null
+                    || first != null && !(first.brightness().equals(l.brightness()) && first.warmth().equals(l.warmth()))) {
+                return null;
+            }
+            first = l;
+        }
+        return first == null ? null : new int[] {first.brightness(), first.warmth()};
+    }
+
+    private void keep(Map<String, Held.Look> looks, House house) {
+        if (looks.isEmpty()) {
+            return;
+        }
+        held.keep(looks);
+        // A room whose bulbs all keep one white look is left holding it, so its switch-on is one message.
+        for (Room room : house.rooms()) {
+            if (room.lights().stream().anyMatch(looks::containsKey)) {
+                int[] white = heldWhite(room.name());
+                if (white != null) {
+                    try {
+                        ready(room.name(), white[0], white[1]);
+                    } catch (RuntimeException e) {
+                        log.debug("Could not leave the {} ready: {}", room.name().toLowerCase(Locale.ROOT), e.getMessage());
+                    }
+                }
+            }
+        }
+        listeners.forEach(Runnable::run);
+    }
+
+    /** {@code targets} (rooms, bulbs) were switched on or given a look of their own: what their bulbs kept is used up. */
+    private void used(Collection<String> targets, House house) {
+        if (held.isEmpty()) {
+            return;
+        }
+        List<String> bulbs = new ArrayList<>();
+        for (String t : targets) {
+            Room room = house.room(t);
+            bulbs.addAll(room != null ? room.lights() : List.of(t));
+        }
+        if (held.drop(bulbs)) {
+            listeners.forEach(Runnable::run);
+        }
+    }
+
     public House house() {
         return gateway.house();
     }
@@ -260,8 +394,17 @@ public class Lights {
         return again;
     }
 
-    /** What the page shows: the house, and the scene each room is showing (rooms showing none are left out). */
-    public record View(Link link, Instant linkSince, List<Room> rooms, List<Light> lights, Map<String, String> showing) {
+    /**
+     * What the page shows: the house, the scene each room is showing (rooms showing none are left out), and the look
+     * each dark bulb keeps for when it comes on (most keep none).
+     */
+    public record View(Link link, Instant linkSince, List<Room> rooms, List<Light> lights, Map<String, String> showing,
+            Map<String, Held.Look> held) {
+
+        /** With no bulb keeping a look. */
+        public View(Link link, Instant linkSince, List<Room> rooms, List<Light> lights, Map<String, String> showing) {
+            this(link, linkSince, rooms, lights, showing, Map.of());
+        }
     }
 
     /** A scene for a room, a bulb or everything. */
@@ -277,7 +420,8 @@ public class Lights {
                 showing.put(room.name(), id);
             }
         }
-        return new View(house.link(), house.linkSince(), house.rooms(), house.lights(), showing);
+        return new View(house.link(), house.linkSince(), house.rooms(), house.lights(), showing,
+                heldNow(house, System.currentTimeMillis()));
     }
 
     /**
@@ -297,13 +441,15 @@ public class Lights {
                 continue;
             }
             return "page".equals(e.source()) || "outside".equals(e.source())
-                    || ("sensor".equals(e.source()) && e.detail() != null && e.detail().endsWith(BACK));
+                    || ("sensor".equals(e.source()) && e.detail() != null && (e.detail().endsWith(BACK) || e.detail().endsWith(PICKED)));
         }
         return false;
     }
 
     /** How the history says the rule put back a look picked by hand: that still counts as set by hand. */
     public static final String BACK = "back to how you had it";
+    /** How the history says the rule lit a room in a look picked on the page while it was dark: set by hand as well. */
+    public static final String PICKED = "as you picked it";
 
     /** What a room looked like: a scene, or each lit bulb's own setting. */
     public record Look(String scene, List<Bulb> bulbs) {
@@ -397,20 +543,87 @@ public class Lights {
         };
     }
 
-    /** Checks the request and sends it, kept in the history as made by {@code source}; returns the names it went to. */
+    /**
+     * Checks the request and sends it, kept in the history as made by {@code source}; returns the names it went to.
+     * A warmth or a colour picked on the page for a room the sensors switch goes to its lit bulbs only: the dark ones
+     * keep it. A bulb switched on while it keeps a look comes on in that look.
+     */
     public List<String> apply(Request r, LightLog.Source source) {
         House house = connected();
         Change change = check(r);
         List<String> targets = targets(house, r.target(), r.kind());
-        take(targets.size(), source);
         long now = System.currentTimeMillis();
+        boolean page = source != null && "page".equals(source.kind());
+        boolean look = (change.warmth() != null || change.colour() != null) && !Boolean.FALSE.equals(change.on());
+        // The page's dimmer lights a dark bulb as well: that is how the bulbs take a level. A rule's new level for a
+        // lit room switches nothing on here.
+        boolean lights = Boolean.TRUE.equals(change.on()) || page && change.on() == null && change.brightness() != null;
+        Map<String, Held.Look> kept = lights || look ? heldNow(house, now) : Map.of();
+        Map<String, Change> out = new LinkedHashMap<>();
+        Map<String, Held.Look> wait = new LinkedHashMap<>();
+        // What the bulbs that kept a look come on in, for the history: one look for them all is worth naming.
+        Set<String> scenes = new HashSet<>();
+        Set<Change> looks = new HashSet<>();
+        boolean allKept = !kept.isEmpty();
         for (String t : targets) {
-            Change fitted = fit(change, house, t);
-            gateway.send(t, fitted);
-            wanted(house, t, fitted, now);
+            Room room = house.room(t);
+            List<String> bulbs = Scenes.present(house, room != null ? room.lights() : List.of(t));
+            List<String> dark = look && looksOnly(source, house, t) ? bulbs.stream().filter(n -> !lit(house, n, now)).toList() : List.of();
+            if (!dark.isEmpty()) {
+                // Only the sensors switch this room: its lit bulbs change, its dark ones keep the look for later.
+                for (String n : bulbs) {
+                    if (dark.contains(n)) {
+                        wait.put(n, new Held.Look(change.brightness(), fit(change, house, n).warmth(), change.colour(), null, now));
+                    } else {
+                        out.put(n, fit(change, house, n));
+                    }
+                }
+                allKept = false;
+            } else if (lights && !(page && look) && bulbs.stream().anyMatch(kept::containsKey)) {
+                // Coming on: each bulb in the look it kept. The page's own dimmer still sets the level.
+                Map<String, Change> each = new LinkedHashMap<>();
+                for (String n : bulbs) {
+                    Held.Look h = kept.get(n);
+                    allKept &= h != null;
+                    if (h == null) {
+                        each.put(n, change);
+                        continue;
+                    }
+                    scenes.add(String.valueOf(h.scene()));
+                    boolean had = h.warmth() != null || h.colour() != null;
+                    Change c = new Change(true, page && change.brightness() != null || h.brightness() == null ? change.brightness() : h.brightness(),
+                            had ? h.warmth() : change.warmth(), had ? h.colour() : change.colour(), change.transition());
+                    each.put(n, c);
+                    looks.add(c);
+                }
+                // One message for the room when its bulbs all come on the same, so they light together.
+                if (room != null && each.values().stream().distinct().count() == 1) {
+                    out.put(t, fit(each.values().iterator().next(), house, t));
+                } else {
+                    each.forEach((n, c) -> out.put(n, fit(c, house, n)));
+                }
+            } else {
+                allKept = false;
+                out.put(t, fit(change, house, t));
+            }
         }
-        kept(source, r.target(), r.kind(), change, null, house, targets);
-        return targets;
+        take(Math.max(1, out.size()), source);
+        out.forEach((t, c) -> {
+            gateway.send(t, c);
+            wanted(house, t, c, now);
+        });
+        if (lights || page && look) {
+            used(out.keySet(), house);
+        }
+        keep(wait, house);
+        if (!out.isEmpty()) {
+            // Every bulb lit in what it kept: the history says that look, by its scene's name when it is one.
+            Scenes.Scene scene = allKept && scenes.size() == 1 ? Scenes.find(scenes.iterator().next()) : null;
+            Change shown = scene != null ? new Change(true, page && change.brightness() != null ? change.brightness() : scene.brightness(), null, null, change.transition())
+                    : allKept && looks.size() == 1 ? looks.iterator().next() : change;
+            kept(source, r.target(), r.kind(), shown, scene == null ? null : scene.id(), house, List.copyOf(out.keySet()));
+        }
+        return List.copyOf(out.keySet());
     }
 
     private void kept(LightLog.Source source, String target, String kind, Change change, String scene, House house,
@@ -428,7 +641,8 @@ public class Lights {
 
     /**
      * Sets a scene. A white one goes to each room as one message; a colour one goes bulb by bulb, since
-     * each bulb gets its own colour from the palette.
+     * each bulb gets its own colour from the palette. Picked on the page for a room the sensors switch, it goes to
+     * the lit bulbs only and the dark ones keep their part of it.
      */
     public List<String> scene(SceneRequest r, LightLog.Source source) {
         House house = connected();
@@ -436,26 +650,39 @@ public class Lights {
         if (scene == null) {
             throw new Refused("There is no scene called that", false);
         }
+        long now = System.currentTimeMillis();
         Map<String, Change> out = new LinkedHashMap<>();
+        Map<String, Held.Look> wait = new LinkedHashMap<>();
         for (String t : targets(house, r.target(), r.kind())) {
             Room room = house.room(t);
             List<String> members = Scenes.present(house, room != null ? room.lights() : List.of(t));
-            if (scene.colours().isEmpty()) {
+            List<String> dark = looksOnly(source, house, t) ? members.stream().filter(n -> !lit(house, n, now)).toList() : List.of();
+            if (scene.colours().isEmpty() && dark.isEmpty()) {
                 out.put(t, fit(new Change(true, scene.brightness(), scene.warmth(), null, FADE), house, t));
-            } else {
-                for (int i = 0; i < members.size(); i++) {
-                    out.put(members.get(i), new Change(true, scene.brightness(), null, scene.colourFor(i, members.size()), FADE));
+                continue;
+            }
+            for (int i = 0; i < members.size(); i++) {
+                String n = members.get(i);
+                String colour = scene.colours().isEmpty() ? null : scene.colourFor(i, members.size());
+                Change c = fit(new Change(true, scene.brightness(), colour == null ? scene.warmth() : null, colour, FADE), house, n);
+                if (dark.contains(n)) {
+                    wait.put(n, new Held.Look(c.brightness(), c.warmth(), c.colour(), scene.id(), now));
+                } else {
+                    out.put(n, c);
                 }
             }
         }
-        take(out.size(), source);
-        long now = System.currentTimeMillis();
+        take(Math.max(1, out.size()), source);
         out.forEach((t, c) -> {
             gateway.send(t, c);
             wanted(house, t, c, now);
         });
-        kept(source, r.target(), r.kind(), new Change(true, scene.brightness(), null, null, FADE), scene.id(), house,
-                List.copyOf(out.keySet()));
+        used(out.keySet(), house);
+        keep(wait, house);
+        if (!out.isEmpty()) {
+            kept(source, r.target(), r.kind(), new Change(true, scene.brightness(), null, null, FADE), scene.id(), house,
+                    List.copyOf(out.keySet()));
+        }
         return List.copyOf(out.keySet());
     }
 

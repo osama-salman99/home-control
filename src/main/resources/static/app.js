@@ -201,6 +201,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var asked = [];
   // The scene just tapped in each room, shown as picked until the bulbs say which one they are showing.
   var picked = {};
+  // In a room that follows the sensors only they switch the lights: a scene, a colour or a warmth picked there changes
+  // the lit bulbs, and a dark bulb keeps it for when it comes on. What was just picked for each dark bulb, shown at
+  // once until the app says what it keeps (house.held).
+  var keptAsked = {};
   var HOLD_MS = 1500;
   var SEND_EVERY_MS = 150;
 
@@ -374,6 +378,17 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var text = sceneName || (names.length === 1 ? names[0] : names.length === 2 ? names[0] + ' and ' + names[1].toLowerCase() : 'Mixed colours');
     var dots = lit.slice(0, 4).map(function (l) { return '<i style="--d:' + bulbShade(l) + '"></i>'; }).join('');
     return '<span class="tag hue"><span class="dots" aria-hidden="true">' + dots + '</span>' + esc(text) + '</span>';
+  }
+
+  // A dark room that keeps a look for when it comes on says which, beside "Off": the same chip, ending in "next".
+  function keptChip(t) {
+    var ls = t.members.map(lightNamed).filter(Boolean).map(effective).filter(function (l) { return l.kept && !l.on && l.online !== false; });
+    if (!ls.length) { return ''; }
+    var id = keptScene(t), names = [];
+    ls.forEach(function (l) { var n = colourName(l); if (names.indexOf(n) < 0) { names.push(n); } });
+    var text = id && scene(id) ? scene(id).name : names.length === 1 ? names[0] : names.length === 2 ? names[0] + ' and ' + names[1].toLowerCase() : 'Mixed colours';
+    var dots = ls.slice(0, 4).map(function (l) { return '<i style="--d:' + bulbShade(l) + '"></i>'; }).join('');
+    return '<span class="tag hue" title="What it comes on in"><span class="dots" aria-hidden="true">' + dots + '</span>' + esc(text) + ' next</span>';
   }
 
   // ── Scenes ──
@@ -557,10 +572,38 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var p = picked[t.name];
     if (p && p.until > Date.now()) { return p.id; }
     if (t.kind === 'all') {
-      var ids = house.rooms.map(function (r) { return showing({ kind: 'room', name: r.name }); });
+      var ids = house.rooms.map(function (r) { return showing({ kind: 'room', name: r.name, members: r.lights }); });
       return ids.length && ids.every(function (id) { return id && id === ids[0]; }) ? ids[0] : null;
     }
-    return (house.showing || {})[t.name] || null;
+    return (house.showing || {})[t.name] || keptScene(t) || null;
+  }
+
+  function lightNamed(n) { return house.lights.filter(function (l) { return l.name === n; })[0]; }
+
+  // The look a dark bulb keeps for when it comes on: what was just picked for it here, else what the app says.
+  function keptBy(name) {
+    var a = keptAsked[name];
+    if (a && a.until > Date.now()) { return a.look; }
+    return (house.held || {})[name] || null;
+  }
+
+  // The scene a dark room keeps: every bulb of it that answers is dark and keeps its part of the same one.
+  function keptScene(t) {
+    if (t.kind === 'all') {
+      var ids = house.rooms.map(function (r) { return keptScene({ kind: 'room', name: r.name, members: r.lights }); });
+      return ids.length && ids.every(function (id) { return id && id === ids[0]; }) ? ids[0] : null;
+    }
+    var ls = (t.members || []).map(lightNamed).filter(function (l) { return l && l.online !== false; });
+    var looks = ls.map(function (l) { return !effective(l).on && keptBy(l.name); });
+    return ls.length && looks.every(function (k) { return k && k.scene && k.scene === looks[0].scene; }) ? looks[0].scene : null;
+  }
+
+  // Whether a look picked now for this bulb would only be kept: it is dark, and its room follows the sensors.
+  function keeps(name) {
+    var l = lightNamed(name);
+    if (!l || l.online === false || effective(l).on) { return false; }
+    var room = house.rooms.filter(function (r) { return r.lights.indexOf(name) >= 0; })[0];
+    return !!room && !!following(room.name);
   }
 
   // The rooms a change goes to: the whole home is every room, each picked in its own right.
@@ -591,6 +634,17 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function effective(light) {
     var l = Object.assign({}, light);
     var now = Date.now();
+    // A dark bulb carries the look it keeps, so the sheet shows what was picked and a switch-on shows it at once.
+    var k = !light.on && keptBy(light.name);
+    if (k) {
+      l.kept = k;
+      if (k.brightness != null) { l.brightness = k.brightness; }
+      if (k.warmth != null) {
+        var kw = Math.max(l.warmthMin, Math.min(l.warmthMax, k.warmth));
+        l.warmth = kw; l.shade = miredHex(kw); l.mode = 'color_temp';
+      }
+      if (k.colour != null && l.canColour) { l.shade = k.colour; l.mode = 'xy'; }
+    }
     asked.forEach(function (a) {
       if (a.until < now || a.names.indexOf(l.name) < 0) { return; }
       var c = a.change;
@@ -807,6 +861,20 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function change(target, change, hold) {
     var entry = { names: target.members, change: change, until: hold ? Infinity : Date.now() + HOLD_MS };
     asked = asked.filter(function (a) { return a.until >= Date.now(); });
+    if ((change.warmth != null || change.colour != null) && change.on !== false) {
+      // The dark bulbs of a room that follows the sensors keep the look; nothing lights.
+      var wait = target.members.filter(keeps);
+      if (wait.length) {
+        var keepUntil = Date.now() + HOLD_MS * 2;
+        wait.forEach(function (n) {
+          var was = keptBy(n);
+          keptAsked[n] = { until: keepUntil, look: { brightness: change.brightness != null ? change.brightness : was ? was.brightness : null,
+            warmth: change.warmth != null ? change.warmth : null, colour: change.colour || null, scene: null } };
+        });
+        entry.names = target.members.filter(function (n) { return wait.indexOf(n) < 0; });
+        setTimeout(render, HOLD_MS * 2 + 50);
+      }
+    }
     asked.push(entry);
     if (change.warmth != null || change.colour != null) {
       [target.name].concat(roomsOf(target)).forEach(function (n) { delete picked[n]; });
@@ -840,6 +908,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     sets.forEach(function (names) {
       names.forEach(function (n, i) {
         var c = s.colours.length ? { colour: colourFor(s.colours, i, names.length) } : { warmth: s.warmth };
+        // A dark bulb of a room that follows the sensors keeps its part of the scene; nothing lights.
+        if (keeps(n)) { keptAsked[n] = { until: until, look: Object.assign({ brightness: s.brightness, scene: id }, c) }; return; }
         entries.push({ names: [n], change: Object.assign({ on: true, brightness: s.brightness }, c), until: until });
       });
     });
@@ -6012,7 +6082,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // colour the room is showing, named; only a room partly on says how many bulbs are.
     var sub = !up ? tag('Can’t be reached right now', true)
       : cut ? (s.cut ? state('Switched off') : state('Out of reach') + tag('May still be on'))
-      : s.on === 0 ? state('Off')
+      : s.on === 0 ? state('Off') + keptChip(t)
       // The whole home is told by how much of it is lit; its rooms seldom share a look.
       : t.kind === 'all' ? state(s.on + ' of ' + s.total + ' on', true) + (named ? colourChip(s, named) : '')
       : colourChip(s, named) + (s.on < s.total ? tag(s.on + ' of ' + s.total + ' on') : '');
@@ -6037,8 +6107,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       slot.inert = !lit;
     }
     setSlider(el.querySelector('.slider.warmth'), (s.warmth - s.warmMin) / Math.max(1, s.warmMax - s.warmMin), 'Warm', false, whiteName(s.warmth));
+    // A dark room that keeps a scene for when it comes on shows it picked too: the tap took.
+    var keptNow = up && !cut && s.on === 0 && !!now && keptScene(t) === now;
     el.querySelectorAll('[data-scene]').forEach(function (b) {
-      var on = lit && b.getAttribute('data-scene') === now;
+      var on = (lit || keptNow) && b.getAttribute('data-scene') === now;
       b.classList.toggle('picked', on);
       b.setAttribute('aria-pressed', String(on));
     });

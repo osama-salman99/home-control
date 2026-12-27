@@ -276,7 +276,7 @@ class GuestEventsTest {
     void theHouseHoldsOnlyTheLights() throws Exception {
         MvcResult guest = open(GUEST);
         JsonNode house = JSON.readTree(events(guest).getFirst()[1]);
-        assertThat(house.propertyNames()).containsExactlyInAnyOrder("link", "linkSince", "rooms", "lights", "showing");
+        assertThat(house.propertyNames()).containsExactlyInAnyOrder("link", "linkSince", "rooms", "lights", "showing", "held");
         assertThat(house.get("lights").get(0).propertyNames()).containsExactlyInAnyOrder("name", "vendor", "model",
                 "canDim", "canWarmth", "canColour", "warmthMin", "warmthMax", "on", "brightness", "warmth", "mode",
                 "shade", "x", "y", "online", "signal", "via");
