@@ -25,8 +25,8 @@ import work.osmosis.homecontrol.lights.Room;
 import work.osmosis.homecontrol.sensor.Reading;
 
 /**
- * Moments when it is known whether someone was in the living room or the kitchen: what a model of the sensor learns
- * from, and what the lights rule is scored against. Nothing is stored here; each look works them
+ * Moments when it is known whether someone was in the living room, the kitchen or the bedroom: what a model of the sensors
+ * learns from, and what the lights rule is scored against. Nothing is stored here; each look works them
  * out again from two files that are kept anyway, so the past counts too.
  *
  * <ul>
@@ -51,7 +51,7 @@ public class Labels {
     /**
      * At {@code at} (ms since 1970), whether someone was in {@code room}, how sure that is, and why it is known;
      * {@code rule} is what the lights rule took the room to be then (the way it last switched it), null if it never had;
-     * {@code asked} is an answer to the phone's question at a random moment, a fair sample of the day.
+     * {@code asked} is an answer to the phone's question at a random moment, a fair sample of the day; {@code reading} is the followed sensor's, kept with an answer.
      */
     public record Label(long at, String room, boolean present, Strength strength, String why, Boolean rule,
                         boolean asked, @JsonIgnore Reading reading) {
@@ -76,6 +76,9 @@ public class Labels {
     public record Summary(int said, int strong, int weak, List<Label> latest) {
     }
 
+    static final String BEDROOM = "Bedroom";
+    /** The rooms something is known of: every one with a sensor, whether or not its lights follow the rule. */
+    static final List<String> ROOMS = List.of(Reflex.ROOM, Reflex.KITCHEN, BEDROOM);
     static final long BACK_ON = 120_000, OFF_SOON = 60_000;
     /** How far from the moment it is about an answer may be noted and still say what the rule had then. */
     static final long LIVE = 10_000;
@@ -192,7 +195,7 @@ public class Labels {
             String in;
             boolean others;
             switch (said) {
-                // Older answers came from two buttons, "I'm in the living room" and "I'm not": they say nothing of the kitchen.
+                // Older answers came from two buttons, "I'm in the living room" and "I'm not": they say nothing of the other rooms.
                 case "here" -> { in = Reflex.ROOM; others = false; }
                 case "away" -> {
                     out.add(new Label(at, Reflex.ROOM, false, Strength.SAID, "you said you were not in it", then ? ruleThen(n, Reflex.ROOM) : null, asked, reading));
@@ -200,7 +203,8 @@ public class Labels {
                 }
                 case "living room" -> { in = Reflex.ROOM; others = true; }
                 case "kitchen" -> { in = Reflex.KITCHEN; others = true; }
-                case "bedroom", "not in any" -> { in = null; others = true; }
+                case "bedroom" -> { in = BEDROOM; others = true; }
+                case "not in any" -> { in = null; others = true; }
                 case "spot" -> {
                     JsonNode s = n.path("spot");
                     if (!s.has("x") || !s.has("z")) {
@@ -210,14 +214,14 @@ public class Labels {
                     if (r == FloorPlan.Room.NONE) {
                         continue;
                     }
-                    in = r == FloorPlan.Room.LIVING_ROOM ? Reflex.ROOM : r == FloorPlan.Room.KITCHEN ? Reflex.KITCHEN : null;
+                    in = r == FloorPlan.Room.LIVING_ROOM ? Reflex.ROOM : r == FloorPlan.Room.KITCHEN ? Reflex.KITCHEN : BEDROOM;
                     others = true;
                 }
                 default -> {
                     continue;
                 }
             }
-            for (String room : Reflex.ROOMS) {
+            for (String room : ROOMS) {
                 if (room.equals(in)) {
                     out.add(new Label(at, room, true, Strength.SAID, said.equals("spot") ? "you marked a spot in it" : "you said you were in it", then ? ruleThen(n, room) : null, asked, reading));
                 } else if (others) {
@@ -238,7 +242,7 @@ public class Labels {
 
     /**
      * What the rule took {@code room} to be when an answer was given, as kept with it: each room's own view since
-     * the kitchen joined, before that one view, of the living room. Someone is there as far as the rule goes while it
+     * the kitchen joined, before that one view, of the living room; null for a room the rule did not follow then. Someone is there as far as the rule goes while it
      * holds the room lit: someone seen in it, the wait after they left still running, or the room kept on for someone
      * sitting still. Read as only the first, some misses scored against it would be the rule holding the light on
      * for someone who was there.
@@ -293,10 +297,10 @@ public class Labels {
         return out;
     }
 
-    /** The rooms that follow the sensor a change was for: a room, the whole home, or bulbs. */
+    /** The rooms a change was for: a room, the whole home, or bulbs. */
     private static List<String> rooms(LightLog.Event e, Map<String, List<String>> rooms) {
         List<String> out = new ArrayList<>();
-        for (String room : Reflex.ROOMS) {
+        for (String room : ROOMS) {
             List<String> bulbs = rooms.getOrDefault(room, List.of());
             boolean hit = "all".equals(e.kind())
                     || ("room".equals(e.kind()) && room.equals(e.target()))

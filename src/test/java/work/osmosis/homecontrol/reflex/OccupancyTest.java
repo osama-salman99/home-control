@@ -40,7 +40,7 @@ class OccupancyTest {
                         Collections.nCopies(14, 0), still), new Reading.Air(600.0, 20.0, 40.0, 1.0));
     }
 
-    static final double[] SEAT = {2.5, 3.0}, IN_KITCHEN = {2.5, 7.5};
+    static final double[] SEAT = {2.5, 3.0}, IN_KITCHEN = {2.5, 7.5}, IN_BEDROOM = {7.5, 4.0};
 
     @Test
     void aTargetCountsForTheRoomItIsInAndAsElsewhereForTheOther() {
@@ -165,6 +165,98 @@ class OccupancyTest {
         o.train();
         assertThat(o.state().rooms().get(Reflex.ROOM).learnedFrom()).as("it still learns from them all").isEqualTo(20);
         assertThat(o.state().rooms().get(Reflex.ROOM).scored()).as("all from the same few minutes").isZero();
+    }
+
+    /** A sensor with a recording of its own: what it said at each moment, and where it hangs (null: not placed). */
+    static Occupancy.Eye eye(java.util.Map<Long, Reading> past, AtomicReference<Reading> now, Placement place) {
+        return new Occupancy.Eye() {
+            @Override
+            public Reading now() {
+                return now.get();
+            }
+
+            @Override
+            public Reading then(long at) {
+                return past.get(at);
+            }
+
+            @Override
+            public Placement place(long at) {
+                return place;
+            }
+        };
+    }
+
+    /** The followed sensor sees nothing of the kitchen or the bedroom: only their own can tell them empty from not. */
+    @Test
+    void eachRoomIsLearnedAndGuessedFromItsOwnSensor() {
+        Labels labels = mock(Labels.class);
+        List<Label> all = new ArrayList<>();
+        java.util.Map<Long, Reading> kitchen = new java.util.HashMap<>(), bedroom = new java.util.HashMap<>();
+        for (long i = 0; i < 8; i++) {
+            boolean cooking = i % 2 == 0;
+            all.add(new Label(i, Reflex.KITCHEN, cooking, Strength.SAID, "said", seeing(0)));
+            all.add(new Label(i, Labels.BEDROOM, !cooking, Strength.SAID, "said", seeing(0)));
+            kitchen.put(i, cooking ? seeing(0, IN_KITCHEN) : seeing(0));
+            bedroom.put(i, cooking ? seeing(0) : seeing(0, IN_BEDROOM));
+        }
+        when(labels.all()).thenReturn(all);
+        AtomicReference<Reading> living = new AtomicReference<>(seeing(0)), inKitchen = new AtomicReference<>(seeing(0, IN_KITCHEN)),
+                inBedroom = new AtomicReference<>(seeing(0));
+        Occupancy o = new Occupancy(labels, eye(java.util.Map.of(), living, INTO_ROOM),
+                java.util.Map.of(Reflex.KITCHEN, eye(kitchen, inKitchen, INTO_ROOM), Labels.BEDROOM, eye(bedroom, inBedroom, INTO_ROOM)),
+                null, () -> NOW);
+        o.train();
+        assertThat(o.state().rooms()).containsOnlyKeys(Reflex.KITCHEN, Labels.BEDROOM);
+        assertThat(o.state().rooms().get(Reflex.KITCHEN).right()).isEqualTo(8);
+        assertThat(o.state().rooms().get(Labels.BEDROOM).right()).isEqualTo(8);
+        assertThat(o.state().rooms().get(Reflex.KITCHEN).present()).isTrue();
+        assertThat(o.state().rooms().get(Labels.BEDROOM).present()).isFalse();
+        inKitchen.set(seeing(0));
+        inBedroom.set(seeing(0, IN_BEDROOM));
+        o.onReading();
+        assertThat(o.state().rooms().get(Reflex.KITCHEN).present()).isFalse();
+        assertThat(o.state().rooms().get(Labels.BEDROOM).present()).isTrue();
+    }
+
+    @Test
+    void aRoomWhoseSensorHasSeenTooLittleOrHasNoPlaceGoesByTheFollowedOne() {
+        Labels labels = mock(Labels.class);
+        List<Label> all = new ArrayList<>();
+        java.util.Map<Long, Reading> past = new java.util.HashMap<>();
+        for (long i = 0; i < 8; i++) {
+            all.add(new Label(i, Reflex.KITCHEN, i % 2 == 0, Strength.SAID, "said", i % 2 == 0 ? seeing(0, IN_KITCHEN) : seeing(0)));
+            past.put(i, seeing(0));
+        }
+        when(labels.all()).thenReturn(all);
+        AtomicReference<Reading> now = new AtomicReference<>(seeing(0, IN_KITCHEN)), empty = new AtomicReference<>(seeing(0));
+        for (Occupancy.Eye own : List.of(eye(java.util.Map.of(0L, seeing(0), 1L, seeing(0)), empty, INTO_ROOM), eye(past, empty, null))) {
+            Occupancy o = new Occupancy(labels, eye(java.util.Map.of(), now, INTO_ROOM), java.util.Map.of(Reflex.KITCHEN, own), null, () -> NOW);
+            o.train();
+            assertThat(o.state().rooms().get(Reflex.KITCHEN).learnedFrom()).isEqualTo(8);
+            assertThat(o.state().rooms().get(Reflex.KITCHEN).right()).isEqualTo(8);
+            assertThat(o.state().rooms().get(Reflex.KITCHEN).present()).isTrue();
+        }
+    }
+
+    /** Which sensor is which room's: by the rooms file, and never a second one for the followed sensor's own room. */
+    @Test
+    void theRoomsFileSaysWhichSensorIsWhichRooms() {
+        work.osmosis.homecontrol.sensor.MoreSensors sensors = mock(work.osmosis.homecontrol.sensor.MoreSensors.class);
+        when(sensors.all()).thenReturn(List.of(entry(1, false, FloorPlan.Room.BEDROOM), entry(2, false, FloorPlan.Room.KITCHEN),
+                entry(3, true, FloorPlan.Room.LIVING_ROOM), entry(4, false, FloorPlan.Room.LIVING_ROOM), entry(5, false, null)));
+        when(sensors.reading(2)).thenReturn(seeing(7));
+        work.osmosis.homecontrol.sensor.Recordings recordings = mock(work.osmosis.homecontrol.sensor.Recordings.class);
+        when(recordings.at(1, 5L)).thenReturn(seeing(9));
+        java.util.Map<String, Occupancy.Eye> own = Occupancy.own(sensors, recordings,
+                mock(work.osmosis.homecontrol.placement.Placements.class));
+        assertThat(own).containsOnlyKeys(Reflex.KITCHEN, Labels.BEDROOM);
+        assertThat(own.get(Reflex.KITCHEN).now().range().stillEnergy()).isEqualTo(7);
+        assertThat(own.get(Labels.BEDROOM).then(5).range().stillEnergy()).isEqualTo(9);
+    }
+
+    static work.osmosis.homecontrol.sensor.MoreSensors.Entry entry(int number, boolean followed, FloorPlan.Room room) {
+        return new work.osmosis.homecontrol.sensor.MoreSensors.Entry(number, followed, room, null, null);
     }
 
     @Test

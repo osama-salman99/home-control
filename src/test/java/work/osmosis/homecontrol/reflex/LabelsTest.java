@@ -106,10 +106,10 @@ class LabelsTest {
                 "{\"at\":\"2026-11-04T21:00:00Z\",\"said\":\"bedroom\",\"reflex\":{\"present\":true,"
                         + "\"rooms\":{\"Living room\":{\"present\":false},\"Kitchen\":{\"present\":true}}}}"), JSON);
         assertThat(l).extracting(Label::room, Label::rule).containsExactly(
-                org.assertj.core.groups.Tuple.tuple("Living room", true), org.assertj.core.groups.Tuple.tuple("Kitchen", null),
-                org.assertj.core.groups.Tuple.tuple("Living room", false), org.assertj.core.groups.Tuple.tuple("Kitchen", true));
+                org.assertj.core.groups.Tuple.tuple("Living room", true), org.assertj.core.groups.Tuple.tuple("Kitchen", null), org.assertj.core.groups.Tuple.tuple("Bedroom", null),
+                org.assertj.core.groups.Tuple.tuple("Living room", false), org.assertj.core.groups.Tuple.tuple("Kitchen", true), org.assertj.core.groups.Tuple.tuple("Bedroom", null));
         assertThat(Labels.withRule(l, List.of(rule(0, "Kitchen", false)), ROOMS)).extracting(Label::rule)
-                .as("what was kept wins over the lights").containsExactly(true, false, false, true);
+                .as("what was kept wins over the lights").containsExactly(true, false, null, false, true, null);
     }
 
     @Test
@@ -121,8 +121,8 @@ class LabelsTest {
                         + "\"Kitchen\":{\"present\":false,\"waiting\":false,\"keptOn\":\"still\"}}}}",
                 "{\"at\":\"2026-11-04T22:00:00Z\",\"said\":\"bedroom\",\"reflex\":{\"rooms\":{"
                         + "\"Living room\":{\"present\":false,\"waiting\":false,\"keptOn\":null}}}}"), JSON);
-        assertThat(l).extracting(Label::rule).as("kept on, counting down, kept on, then dark")
-                .containsExactly(true, true, true, false, null);
+        assertThat(l).extracting(Label::rule).as("kept on, counting down, kept on, then dark; the bedroom follows nothing yet")
+                .containsExactly(true, true, true, null, false, null, null);
     }
 
     /** A spot marked for three days ago: the rule as it is when it is marked says nothing of then. */
@@ -132,7 +132,7 @@ class LabelsTest {
         List<Label> l = Labels.answers(lines(
                 "{\"at\":\"2026-11-02T21:00:00Z\",\"noted\":\"2026-11-05T21:00:00Z\",\"said\":\"spot\",\"spot\":{\"x\":2.0,\"z\":3.0}" + reflex,
                 "{\"at\":\"2026-11-05T21:00:00Z\",\"noted\":\"2026-11-05T21:00:00.400Z\",\"said\":\"spot\",\"spot\":{\"x\":2.0,\"z\":3.0}" + reflex), JSON);
-        assertThat(l).extracting(Label::rule).containsExactly(null, null, true, false);
+        assertThat(l).extracting(Label::rule).containsExactly(null, null, null, true, false, null);
     }
 
     /** Tapping "Kitchen" switches the living room off under the rule's name; switching it back on is no rule miss. */
@@ -149,7 +149,7 @@ class LabelsTest {
         List<Label> l = Labels.answers(lines(
                 "{\"at\":\"2026-11-05T09:03:00Z\",\"said\":\"kitchen\",\"asked\":\"2026-11-05T09:00:00Z\"}",
                 "{\"at\":\"2026-11-05T10:00:00Z\",\"said\":\"kitchen\"}"), JSON);
-        assertThat(l).extracting(Label::asked).containsExactly(true, true, false, false);
+        assertThat(l).extracting(Label::asked).containsExactly(true, true, true, false, false, false);
         assertThat(l.get(0).withRule(true).asked()).isTrue();
     }
 
@@ -167,9 +167,9 @@ class LabelsTest {
         assertThat(Labels.answers(lines("{\"at\":\"2026-11-01T21:00:00Z\",\"said\":\"kitchen\"}"), JSON))
                 .extracting(Label::room, Label::present)
                 .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("Kitchen", true),
-                        org.assertj.core.groups.Tuple.tuple("Living room", false));
-        assertThat(Labels.answers(lines("{\"at\":\"2026-11-01T21:00:00Z\",\"said\":\"bedroom\"}"), JSON))
-                .extracting(Label::present).containsExactly(false, false);
+                        org.assertj.core.groups.Tuple.tuple("Living room", false), org.assertj.core.groups.Tuple.tuple("Bedroom", false));
+        assertThat(Labels.answers(lines("{\"at\":\"2026-11-01T21:00:00Z\",\"said\":\"not in any\"}"), JSON))
+                .extracting(Label::present).containsExactly(false, false, false);
     }
 
     @Test
@@ -180,6 +180,18 @@ class LabelsTest {
         assertThat(l).as("the bathroom, a line with no time and an unknown answer say nothing")
                 .extracting(Label::room, Label::present)
                 .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("Kitchen", true),
-                        org.assertj.core.groups.Tuple.tuple("Living room", false));
+                        org.assertj.core.groups.Tuple.tuple("Living room", false), org.assertj.core.groups.Tuple.tuple("Bedroom", false));
+    }
+
+    @Test
+    void beingInTheBedroomIsKnownFromAnAnswerOrAMark() {
+        for (String said : List.of("\"said\":\"bedroom\"", "\"said\":\"spot\",\"spot\":{\"x\":7.0,\"z\":3.0}")) {
+            assertThat(Labels.answers(lines("{\"at\":\"2026-11-01T21:00:00Z\"," + said + "}"), JSON))
+                    .extracting(Label::room, Label::present).containsExactly(org.assertj.core.groups.Tuple.tuple("Living room", false),
+                            org.assertj.core.groups.Tuple.tuple("Kitchen", false), org.assertj.core.groups.Tuple.tuple("Bedroom", true));
+        }
+        // Once the rule has a view of the bedroom, it is read like the others'.
+        assertThat(Labels.answers(lines("{\"at\":\"2026-12-28T21:00:00Z\",\"said\":\"bedroom\",\"reflex\":{\"rooms\":"
+                + "{\"Bedroom\":{\"present\":true}}}}"), JSON)).last().extracting(Label::rule).isEqualTo(true);
     }
 }

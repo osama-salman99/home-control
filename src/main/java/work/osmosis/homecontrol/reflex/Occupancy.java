@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -27,14 +28,16 @@ import work.osmosis.homecontrol.placement.Placements;
 import work.osmosis.homecontrol.reflex.Labels.Label;
 import work.osmosis.homecontrol.reflex.Labels.Strength;
 import work.osmosis.homecontrol.sensor.History;
+import work.osmosis.homecontrol.sensor.MoreSensors;
 import work.osmosis.homecontrol.sensor.Reading;
-import work.osmosis.homecontrol.sensor.Sensors;
+import work.osmosis.homecontrol.sensor.Recordings;
 
 /**
- * A small model of the sensor that guesses, from each reading alone, whether someone is in the living room and in
- * the kitchen, running beside the lights rule and switching nothing. It learns from the
- * {@link Labels} once an hour: for each label, the reading of that moment (kept with an answer, else from the
- * recording) and the sensor's placement then. Each room has its own weights over the same few numbers: who the
+ * A small model of the sensors that guesses, from each reading alone, whether someone is in the living room, in the
+ * kitchen and in the bedroom, running beside the lights rule and switching nothing. Each room goes by the sensor that
+ * hangs in it; a room with none, or whose own has seen too few labelled moments yet, goes by the followed one. It learns
+ * from the {@link Labels} once an hour: for each label, that sensor's reading of the moment (the followed one's as kept
+ * with an answer, else from the recording) and its placement. Each room has its own weights over the same few numbers: who the
  * tracker puts in the room and elsewhere, the two radars' flags and energies, and the range radar's energy per
  * distance band. Every change of its mind is kept in a file, so it can be scored against the rule.
  */
@@ -77,100 +80,164 @@ public class Occupancy {
     static final long FOLD_GAP = 5 * 60_000;
     static final Map<Strength, Double> WEIGHT = Map.of(Strength.SAID, 1.0, Strength.STRONG, 1.0, Strength.WEAK, 0.3);
     static final Map<String, FloorPlan.Room> AREA = Map.of(Reflex.ROOM, FloorPlan.Room.LIVING_ROOM,
-            Reflex.KITCHEN, FloorPlan.Room.KITCHEN);
+            Reflex.KITCHEN, FloorPlan.Room.KITCHEN, Labels.BEDROOM, FloorPlan.Room.BEDROOM);
+
+    /** One sensor as the model reads it: now, at a past moment (null when nothing was recorded), and where it hung. */
+    interface Eye {
+        Reading now();
+
+        Reading then(long at);
+
+        /** Null while it has no place. */
+        Placement place(long at);
+    }
+
+    /** What a room is guessed with: its weights, and the sensor they were learned from. */
+    private record Model(double[] weights, Eye eye) {
+    }
+
+    /** The moments a room's model learns from, as one sensor saw them, oldest first. */
+    private static final class Lessons {
+        final List<double[]> x = new ArrayList<>();
+        final List<Boolean> y = new ArrayList<>(), rule = new ArrayList<>(), asked = new ArrayList<>();
+        final List<Double> w = new ArrayList<>();
+        final List<Long> at = new ArrayList<>();
+        int yes, no;
+
+        boolean enough() {
+            return yes >= MIN_EACH && no >= MIN_EACH;
+        }
+    }
 
     private final Labels labels;
-    private final History history;
-    private final Function<Long, Placement> placement;
-    private final Supplier<Reading> reading;
+    /** The sensor the living room goes by, and by room the ones that hang in the others. */
+    private final Eye followed;
+    private final Map<String, Eye> own;
     private final Path file;
     private final Supplier<Instant> clock;
     private final ObjectMapper json = new ObjectMapper();
     private Standby standby = Standby.alone();
 
-    private final Map<String, double[]> weights = new HashMap<>();
+    private final Map<String, Model> models = new HashMap<>();
     private final Map<String, int[]> fit = new HashMap<>();
     private final Map<String, Double> chance = new HashMap<>();
     private final Map<String, Boolean> present = new HashMap<>();
     private Long trainedAt;
 
     @Autowired
-    public Occupancy(Labels labels, History history, Placements placements, Sensors sensors, Standby standby,
+    public Occupancy(Labels labels, History history, Placements placements, MoreSensors sensors, Recordings recordings, Standby standby,
                      @Value("${home.occupancy.file:data/occupancy-guesses.jsonl}") String file) {
-        this(labels, history, placements::at, sensors::reading, file.isBlank() ? null : Path.of(file), Instant::now);
+        this(labels, eye(history, placements::at, () -> sensors.reading(sensors.followed())),
+                own(sensors, recordings, placements), file.isBlank() ? null : Path.of(file), Instant::now);
         this.standby = standby;
         sensors.watch(this::onReading);
     }
 
     Occupancy(Labels labels, History history, Function<Long, Placement> placement, Supplier<Reading> reading, Path file,
               Supplier<Instant> clock) {
+        this(labels, eye(history, placement, reading), Map.of(), file, clock);
+    }
+
+    Occupancy(Labels labels, Eye followed, Map<String, Eye> own, Path file, Supplier<Instant> clock) {
         this.labels = labels;
-        this.history = history;
-        this.placement = placement;
-        this.reading = reading;
+        this.followed = followed;
+        this.own = own;
         this.file = file;
         this.clock = clock;
+    }
+
+    /** The followed sensor. */
+    private static Eye eye(History history, Function<Long, Placement> placement, Supplier<Reading> reading) {
+        return new Eye() {
+            @Override
+            public Reading now() {
+                return reading.get();
+            }
+
+            @Override
+            public Reading then(long at) {
+                List<History.Frame> f = history.frames(at, 0);
+                return f.isEmpty() ? null : f.get(0).reading();
+            }
+
+            @Override
+            public Placement place(long at) {
+                return placement.apply(at);
+            }
+        };
+    }
+
+    /** By room, the sensor that hangs in it, for the rooms the followed one does not hang in. */
+    static Map<String, Eye> own(MoreSensors sensors, Recordings recordings, Placements placements) {
+        Map<String, Eye> own = new HashMap<>();
+        List<MoreSensors.Entry> all = sensors.all();
+        AREA.forEach((room, area) -> {
+            if (all.stream().noneMatch(e -> e.followed() && e.room() == area)) {
+                all.stream().filter(e -> !e.followed() && e.room() == area).findFirst()
+                        .ifPresent(e -> own.put(room, further(e.number(), sensors, recordings, placements)));
+            }
+        });
+        return own;
+    }
+
+    /** Another sensor. Its past is kept once read, as every label is looked up again each hour and the past stays as it was. */
+    private static Eye further(int number, MoreSensors sensors, Recordings recordings, Placements placements) {
+        Map<Long, Reading> read = new ConcurrentHashMap<>();
+        return new Eye() {
+            @Override
+            public Reading now() {
+                return sensors.reading(number);
+            }
+
+            @Override
+            public Reading then(long at) {
+                return read.computeIfAbsent(at, t -> recordings.at(number, t));
+            }
+
+            /** Only where it hangs now is known. */
+            @Override
+            public Placement place(long at) {
+                return placements.others().get(number);
+            }
+        };
     }
 
     /** Learns again from every label, a couple of minutes after start-up and then hourly. */
     @Scheduled(fixedDelay = 3_600_000, initialDelay = 120_000)
     public void train() {
         List<Label> all = labels.all();
-        Map<String, double[]> learned = new HashMap<>();
+        Map<String, Model> learned = new HashMap<>();
         Map<String, int[]> scored = new HashMap<>();
-        for (String room : Reflex.ROOMS) {
-            List<double[]> x = new ArrayList<>();
-            List<Boolean> y = new ArrayList<>();
-            List<Double> w = new ArrayList<>();
-            List<Boolean> rule = new ArrayList<>();
-            List<Boolean> asked = new ArrayList<>();
-            List<Long> at = new ArrayList<>();
-            int yes = 0, no = 0;
-            for (Label l : all) {
-                if (!l.room().equals(room)) {
-                    continue;
-                }
-                Reading r = l.reading() != null ? l.reading() : recorded(l.at());
-                if (r == null || !r.online()) {
-                    continue;
-                }
-                x.add(features(r, placement.apply(l.at()), AREA.get(room)));
-                y.add(l.present());
-                w.add(WEIGHT.get(l.strength()));
-                // Only what a person said is scored: a correction is found only where the rule was wrong, so it
-                // would count against the rule by how it is found. It still teaches the model.
-                rule.add(l.strength() == Strength.SAID ? l.rule() : null);
-                asked.add(l.asked());
-                at.add(l.at());
-                if (l.present()) {
-                    yes++;
-                } else {
-                    no++;
-                }
+        for (String room : Labels.ROOMS) {
+            Eye eye = own.get(room);
+            Lessons l = eye == null ? null : lessons(all, room, eye);
+            if (l == null || !l.enough()) {
+                eye = followed;
+                l = lessons(all, room, eye);
             }
-            if (yes < MIN_EACH || no < MIN_EACH) {
+            if (!l.enough()) {
                 continue;
             }
-            double[] wt = fit(x, y, w, PULL);
+            double[] wt = fit(l.x, l.y, l.w, PULL);
             int right = 0;
-            for (int i = 0; i < x.size(); i++) {
-                if (chance(wt, x.get(i)) >= 0.5 == y.get(i)) {
+            for (int i = 0; i < l.x.size(); i++) {
+                if (chance(wt, l.x.get(i)) >= 0.5 == l.y.get(i)) {
                     right++;
                 }
             }
-            learned.put(room, wt);
-            int[] vs = score(x, y, w, rule, asked, at);
-            scored.put(room, new int[] {x.size(), right, vs[0], vs[1], vs[2], yes, vs[3], vs[4], vs[5]});
+            learned.put(room, new Model(wt, eye));
+            int[] vs = score(l.x, l.y, l.w, l.rule, l.asked, l.at);
+            scored.put(room, new int[] {l.x.size(), right, vs[0], vs[1], vs[2], l.yes, vs[3], vs[4], vs[5]});
         }
         synchronized (this) {
-            weights.clear();
-            weights.putAll(learned);
+            models.clear();
+            models.putAll(learned);
             fit.clear();
             fit.putAll(scored);
             trainedAt = clock.get().toEpochMilli();
         }
         log.info("The shadow model learned again: {}", scored.entrySet().stream()
-                .map(e -> e.getKey() + ": model " + e.getValue()[3] + ", rule " + e.getValue()[4] + " of "
+                .map(e -> e.getKey() + (learned.get(e.getKey()).eye() == followed ? "" : " (its own sensor)") + ": model " + e.getValue()[3] + ", rule " + e.getValue()[4] + " of "
                         + e.getValue()[2] + " right on moments the model did not learn from").toList());
         onReading();
     }
@@ -233,29 +300,57 @@ public class Occupancy {
         return new int[] {scored, model, ruled, fair, fairModel, fairRule};
     }
 
-    /** The sensor at {@code at}, from the recording. */
-    private Reading recorded(long at) {
+    /** What is known of a room, with what this sensor said at each of those moments. */
+    private Lessons lessons(List<Label> all, String room, Eye eye) {
+        Lessons out = new Lessons();
+        for (Label l : all) {
+            if (!l.room().equals(room)) {
+                continue;
+            }
+            Reading r = eye == followed && l.reading() != null ? l.reading() : recorded(eye, l.at());
+            Placement p = r == null || !r.online() ? null : eye.place(l.at());
+            if (p == null) {
+                continue;
+            }
+            out.x.add(features(r, p, AREA.get(room)));
+            out.y.add(l.present());
+            out.w.add(WEIGHT.get(l.strength()));
+            // Only what a person said is scored: a correction is found only where the rule was wrong, so it
+            // would count against the rule by how it is found. It still teaches the model.
+            out.rule.add(l.strength() == Strength.SAID ? l.rule() : null);
+            out.asked.add(l.asked());
+            out.at.add(l.at());
+            if (l.present()) {
+                out.yes++;
+            } else {
+                out.no++;
+            }
+        }
+        return out;
+    }
+
+    private static Reading recorded(Eye eye, long at) {
         try {
-            List<History.Frame> f = history.frames(at, 0);
-            return f.isEmpty() ? null : f.get(0).reading();
+            return eye.then(at);
         } catch (RuntimeException e) {
             return null;
         }
     }
 
-    /** Guesses each room from the newest reading, and keeps every change of mind. */
+    /** Guesses each room from its sensor's newest reading, and keeps every change of mind. */
     void onReading() {
-        Reading r = reading.get();
-        if (r == null || !r.online()) {
-            return;
-        }
         long now = clock.get().toEpochMilli();
-        Placement p = placement.apply(now);
         List<Guess> changed = new ArrayList<>();
         synchronized (this) {
-            for (Map.Entry<String, double[]> e : weights.entrySet()) {
+            for (Map.Entry<String, Model> e : models.entrySet()) {
                 String room = e.getKey();
-                double c = chance(e.getValue(), features(r, p, AREA.get(room)));
+                Eye eye = e.getValue().eye();
+                Reading r = eye.now();
+                Placement p = r == null || !r.online() ? null : eye.place(now);
+                if (p == null) {
+                    continue;
+                }
+                double c = chance(e.getValue().weights(), features(r, p, AREA.get(room)));
                 chance.put(room, c);
                 Boolean was = present.get(room);
                 boolean is = was == null ? c >= 0.5 : was ? c > 1 - SURE : c >= SURE;
@@ -270,7 +365,7 @@ public class Occupancy {
 
     public synchronized State state() {
         Map<String, RoomState> rooms = new LinkedHashMap<>();
-        for (String room : Reflex.ROOMS) {
+        for (String room : Labels.ROOMS) {
             int[] f = fit.get(room);
             if (f != null) {
                 Double c = chance.get(room);
