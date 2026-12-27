@@ -7,8 +7,10 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import work.osmosis.homecontrol.placement.Placement;
@@ -31,6 +33,8 @@ import work.osmosis.homecontrol.sensor.Reading;
  * <li><b>Ghosts.</b> Someone the closest sensor should see and misses for {@link #MISSED} is a ghost of another's, unless it
  * has seen them beside someone else before ({@link #KNOWN}). A target that stands dead still where someone was, while
  * they are seen walking on, was left behind and stays theirs. One from beyond a tracker's reach never makes one person more.
+ * <li><b>Someone who goes still.</b> The trackers lose them, but they stay where they were while the range radar there
+ * still feels them ({@link Resting}).
  * </ul>
  *
  * A ghost still counts when it is all there is, so a lone person is never lost to these rules. A sensor that is not
@@ -49,6 +53,11 @@ public class People {
     static final double SPLIT = 3.0;
     /** How long (ms) someone more must be seen before they count, and two targets be apart before they are two people. */
     static final long LASTS = 1500;
+    /** The same (ms) for someone their closest sensor sees move this far (m) from everybody else: no two sensors are that far out. */
+    static final long LASTS_AFAR = 400;
+    static final double AFAR = 3.0;
+    /** Over how long (ms) a speed is measured. */
+    static final long PACED = 300;
     /** How long (ms) someone no sensor holds any more still counts. */
     static final long KEPT = 1500;
     /** A target that has not moved a millimetre for this long (ms) may be left behind: a tracked body never stands so still while it walks. */
@@ -64,6 +73,8 @@ public class People {
     /** Over how long (ms), and how far (m), someone has to have walked to be moving. */
     static final long WINDOW = 1500;
     static final double WALKED = 0.7;
+    /** How far (m) someone may shift, or be put by another sensor, and still be in one spot. */
+    static final double SPOT = 0.8;
     /** How long (ms) the closest sensor may miss someone before they are taken for a ghost of another's. */
     static final long MISSED = 3000;
     /** How long (ms) the closest sensor must have seen someone beside another before they are known, and never taken for a ghost. */
@@ -78,9 +89,14 @@ public class People {
      * One person: where on the floor (m), the area that is in, and the sensors that see them, lowest first.
      *
      * @param moving whether they walked in the last moment
-     * @param sure   whether the sensor closest to them sees them, or two do
+     * @param sure   whether the sensor closest to them sees or feels them, or two see them
+     * @param id     theirs for as long as they are followed, resting or not, and nobody else's
+     * @param vx     how fast (m/s) they go to the right, and {@code vz} away from the window wall; 0 while they stand still
+     * @param held   whether no tracker sees them any more: they went still, and {@code sensors} are those that feel them there, or did last
+     * @param stillFor for how long (seconds) they have been in this one spot
      */
-    public record Person(double x, double z, FloorPlan.Room room, List<Integer> sensors, boolean moving, boolean sure) {
+    public record Person(double x, double z, FloorPlan.Room room, List<Integer> sensors, boolean moving, boolean sure,
+                         boolean held, long stillFor, int id, double vx, double vz) {
     }
 
     private record At(long t, double x, double z) {
@@ -141,6 +157,18 @@ public class People {
             }
         }
 
+        /** How fast it goes (m/s), as {vx, vz}. */
+        double[] pace(long t) {
+            At from = null, last = trail.peekLast();
+            for (At a : trail) {
+                if (from == null || a.t() <= t - PACED) {
+                    from = a;
+                }
+            }
+            double s = (t - from.t()) / 1000.0;
+            return s <= 0 ? new double[2] : new double[] {(last.x() - from.x()) / s, (last.z() - from.z()) / s};
+        }
+
         /** Whether it went {@link #WALKED} over the last {@link #WINDOW}. */
         boolean walks(long t) {
             At from = trail.peekFirst();
@@ -155,6 +183,14 @@ public class People {
         boolean counted, ghost, known;
         double x, z;
         double[] spread;
+        /** Who they are to {@link Resting}, since when they are shown, and whether they were and walked when last seen. */
+        int id;
+        Set<Integer> by = Set.of();
+        long shown = -1;
+        boolean walked;
+        /** The spot they are in, and since when. */
+        double spotX = Double.NaN, spotZ;
+        long still;
 
         Body(long t) {
             since = t;
@@ -200,6 +236,13 @@ public class People {
                     spread[i] += s[i] / of.size();
                 }
             }
+            walked = walks;
+            by = tracks.stream().map(k -> k.sensor).collect(Collectors.toSet());
+            if (!(Math.hypot(x - spotX, z - spotZ) <= SPOT)) {
+                spotX = x;
+                spotZ = z;
+                still = t;
+            }
         }
     }
 
@@ -208,6 +251,7 @@ public class People {
     private final IntFunction<Placement> places;
     private final Map<Integer, Track> tracks = new HashMap<>();
     private final List<Body> bodies = new ArrayList<>();
+    private final Resting resting = new Resting();
     private long time = Long.MIN_VALUE;
     /** What the last look took in and gave, so asking again before anything new was heard changes nothing. */
     private List<Target> heard;
@@ -249,6 +293,7 @@ public class People {
     public List<Person> now() {
         List<Target> targets = new ArrayList<>();
         Map<Integer, Placement> on = new HashMap<>();
+        Map<Integer, Reading.Range> ranges = new HashMap<>();
         long t = Long.MIN_VALUE;
         for (int n : numbers.get()) {
             Reading r = readings.apply(n);
@@ -260,6 +305,9 @@ public class People {
                 continue;
             }
             on.put(n, p);
+            if (r.range() != null) {
+                ranges.put(n, r.range());
+            }
             r.tracker().targets().forEach(g -> targets.add(new Target(n, g.n(), g.x(), g.y(), p)));
         }
         synchronized (this) {
@@ -267,6 +315,7 @@ public class People {
                 // Nobody to hear, or the server's clock was set back: nothing known before still holds.
                 tracks.clear();
                 bodies.clear();
+                resting.clear();
                 heard = null;
                 time = t;
             }
@@ -277,12 +326,13 @@ public class People {
             time = t;
             heard = targets;
             hung = on;
+            resting.hear(ranges, t);
             follow(targets, t);
             reach(on);
             part(t);
             join(t);
             miss(on, t);
-            count(t);
+            count(on, t);
             known = List.copyOf(people(on, t));
             return known;
         }
@@ -490,7 +540,7 @@ public class People {
     }
 
     /** Lets go of who has gone, and counts who has lasted. */
-    private void count(long t) {
+    private void count(Map<Integer, Placement> on, long t) {
         for (Body b : bodies) {
             if (!b.tracks.isEmpty()) {
                 b.seen = t;
@@ -499,23 +549,58 @@ public class People {
                 b.since = t;
             }
         }
-        bodies.removeIf(b -> b.tracks.isEmpty() && (!b.counted || t - b.seen >= Math.min(KEPT, b.seen - b.since)));
+        // Nobody that counted is seen any more, and someone else is: them, further on. No need to wait.
+        List<Body> tracked = bodies.stream().filter(b -> !b.tracks.isEmpty() && !b.doubtful()).toList();
+        boolean moved = !tracked.isEmpty() && tracked.stream().noneMatch(b -> b.counted);
+        for (Body b : List.copyOf(bodies)) {
+            if (b.tracks.isEmpty() && (moved || !b.counted || t - b.seen >= Math.min(KEPT, b.seen - b.since))) {
+                bodies.remove(b);
+                if (b.shown >= 0 && !b.walked) {
+                    resting.lost(new Resting.Seen(b.id, b.x, b.z, b.shown), b.by, b.still, b.seen, bodies.stream().filter(o -> o.shown >= 0)
+                            .map(o -> new Resting.Seen(o.id, o.x, o.z, o.shown)).toList());
+                }
+            }
+        }
         // Whoever turns up as someone else is lost is them: the number only grows for someone who lasts.
-        boolean anyone = bodies.stream().anyMatch(b -> b.counted && !b.doubtful());
+        List<Body> some = bodies.stream().filter(b -> b.counted && !b.doubtful()).toList();
         for (Body b : bodies) {
-            if (!b.counted && !b.doubtful() && (!anyone || t - b.since >= LASTS)) {
+            if (!b.counted && !b.doubtful() && (some.isEmpty() || t - b.since >= (afar(b, some, on, t) ? LASTS_AFAR : LASTS))) {
                 b.counted = true;
             }
         }
     }
 
+    /** Whether someone new is nobody that was there: well away from all of them, and seen by the sensor closest to them. */
+    private static boolean afar(Body b, List<Body> some, Map<Integer, Placement> on, long t) {
+        Integer n = closest(on, b);
+        return n != null && b.tracks.stream().anyMatch(k -> k.sensor == n && k.live(t))
+                && some.stream().allMatch(o -> o.live(t) && Math.hypot(o.x - b.x, o.z - b.z) >= AFAR);
+    }
+
     private List<Person> people(Map<Integer, Placement> on, long t) {
         List<Body> some = bodies.stream().filter(b -> b.counted && !b.doubtful()).toList();
-        if (some.isEmpty()) {
-            // Only ghosts: something made them, so one of them stands for someone.
-            some = bodies.stream().max(Comparator.comparing((Body b) -> b.counted).thenComparingLong(b -> -b.since)).stream().toList();
+        // Only ghosts: something made them, so one of them stands for someone, unless that is someone who went to rest since.
+        Body ghost = !some.isEmpty() ? null
+                : bodies.stream().max(Comparator.comparing((Body b) -> b.counted).thenComparingLong(b -> -b.since)).orElse(null);
+        if (ghost != null && (ghost.live(t) || ghost.moved() >= resting.lost())) {
+            some = List.of(ghost);
+        }
+        List<Resting.Rest> rests = rests(on, some, t);
+        if (ghost != null && rests.isEmpty()) {
+            some = List.of(ghost);
         }
         List<Person> out = new ArrayList<>();
+        for (Resting.Rest r : rests) {
+            out.add(new Person(round(r.x), round(r.z), FloorPlan.room(new double[] {r.x, r.z}), r.by, false,
+                    r.now, true, (t - r.still) / 1000, r.id, 0, 0));
+        }
+        for (Body b : bodies) {
+            if (!some.contains(b)) {
+                b.shown = b.tracks.isEmpty() ? b.shown : -1;
+            } else if (b.shown < 0) {
+                b.shown = t;
+            }
+        }
         for (Body b : some) {
             List<Track> by = b.tracks.stream().filter(k -> k.live(t)).toList();
             if (by.isEmpty()) {
@@ -524,11 +609,31 @@ public class People {
             List<Integer> sensors = by.stream().map(k -> k.sensor).distinct().sorted().toList();
             double[] at = {b.x, b.z};
             Integer closest = closest(on, b);
+            double[] v = b.tracks.stream().max(Comparator.comparingLong(k -> k.changed)).map(k -> k.pace(t)).orElse(new double[2]);
             boolean moving = by.stream().anyMatch(k -> k.live(t) && k.walks(t));
-            out.add(new Person(round(b.x), round(b.z), FloorPlan.room(at), sensors, moving, sensors.size() > 1 || sensors.contains(closest)));
+            out.add(new Person(round(b.x), round(b.z), FloorPlan.room(at), sensors, moving, sensors.size() > 1 || sensors.contains(closest),
+                    false, (t - b.still) / 1000, b.id, round(v[0]), round(v[1])));
         }
         out.sort(Comparator.comparing((Person p) -> p.room().ordinal()).thenComparingDouble(Person::z).thenComparingDouble(Person::x));
         return out;
+    }
+
+    /** Who rests, beside those seen now. Someone seen again where they rested takes up being them. */
+    private List<Resting.Rest> rests(Map<Integer, Placement> on, List<Body> some, long t) {
+        Map<Integer, Body> by = new HashMap<>();
+        for (Body b : some) {
+            if (b.id == 0) {
+                b.id = resting.next();
+            }
+            by.put(b.id, b);
+        }
+        return resting.now(on, some.stream().map(b -> new Resting.Seen(b.id, b.x, b.z, b.shown)).toList(), t, (s, r) -> {
+            Body b = by.get(s.id());
+            b.id = r.id;
+            if (Math.hypot(b.x - r.x, b.z - r.z) <= SPOT) {
+                b.still = Math.min(b.still, r.still);
+            }
+        });
     }
 
     private static double round(double v) {

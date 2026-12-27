@@ -29,7 +29,7 @@ class PeopleTest {
     void pass(double seconds, Runnable each) {
         for (int i = 0; i < Math.round(seconds * 5); i++) {
             now += 200;
-            says.replaceAll((n, r) -> new Reading(r.online(), Instant.ofEpochMilli(now), r.tracker(), null, null));
+            says.replaceAll((n, r) -> new Reading(r.online(), Instant.ofEpochMilli(now), r.tracker(), r.range(), null));
             each.run();
             people.look();
         }
@@ -47,7 +47,30 @@ class PeopleTest {
             double[] t = hangs.get(sensor).sees(spots[i], spots[i + 1]);
             targets.add(new Reading.Target(i / 2 + 1, t[0], t[1], 0, 0.36));
         }
-        says.put(sensor, new Reading(true, Instant.ofEpochMilli(now), new Reading.Tracker(!targets.isEmpty(), false, false, targets), null, null));
+        Reading before = says.get(sensor);
+        says.put(sensor, new Reading(true, Instant.ofEpochMilli(now), new Reading.Tracker(!targets.isEmpty(), false, false, targets),
+                before == null ? null : before.range(), null));
+    }
+
+    /** What a sensor's range radar feels of someone still at a floor spot, and only a room's murmur everywhere else. */
+    void feels(int sensor, double x, double z, int strength) {
+        Placement p = hangs.get(sensor);
+        int at = (int) (Math.hypot(Math.hypot(x - p.x(), z - p.z()), p.drop()) / 0.75);
+        List<Integer> still = java.util.stream.IntStream.range(0, 14).mapToObj(g -> g == at ? strength : 4).toList();
+        Reading before = says.get(sensor);
+        says.put(sensor, new Reading(true, Instant.ofEpochMilli(now), before.tracker(),
+                new Reading.Range(false, false, false, null, null, null, null, 0.75, still, still), null));
+    }
+
+    /** Someone lies down in the bedroom, by its sensor, and goes still: the tracker drops them after a while, the range radar feels them. */
+    void goesToSleep() {
+        sees(1);
+        sees(2);
+        sees(3);
+        pass(2, () -> sees(2, 7.5 + sway(), 2.5));
+        pass(36, () -> feels(2, 7.5, 2.5, 60));
+        sees(2);
+        pass(5, () -> feels(2, 7.5, 2.5, 60));
     }
 
     @Test
@@ -289,5 +312,194 @@ class PeopleTest {
         assertThat(people.areas()).containsExactly("LIVING_ROOM");
         says.remove(1);
         assertThat(people.now()).isEmpty();
+    }
+
+    @Test
+    void someoneWhoGoesStillStaysWhereTheyWere() {
+        goesToSleep();
+        // Fast asleep they are only faintly felt, and now and then not at all.
+        pass(1200, () -> {
+            feels(2, 7.5, 2.5, now % 100_000 < 25_000 ? 4 : 14);
+            assertThat(people.now()).singleElement().satisfies(p -> {
+                assertThat(p.held()).isTrue();
+                assertThat(p.room()).isEqualTo(BEDROOM);
+                assertThat(p.sensors()).containsExactly(2);
+                assertThat(p.moving()).isFalse();
+                assertThat(p.x()).isCloseTo(7.5, org.assertj.core.data.Offset.offset(0.05));
+            });
+        });
+        assertThat(people.now().getFirst().stillFor()).isBetween(1235L, 1245L);
+        assertThat(people.areas()).containsExactly("BEDROOM");
+    }
+
+    @Test
+    void someoneFeltNoLongerIsLetGo() {
+        goesToSleep();
+        pass(60, () -> feels(2, 7.5, 2.5, 4));
+        assertThat(people.now()).isEmpty();
+    }
+
+    @Test
+    void someoneTheRadarNeverFeltAfterTheTrackersLostThemIsNotKept() {
+        // They left, and only a target left behind stood where they were last seen.
+        pass(2, () -> sees(2, 7.5 + sway(), 2.5));
+        pass(36, () -> feels(2, 7.5, 2.5, 4));
+        sees(2);
+        pass(4, () -> feels(2, 7.5, 2.5, 4));
+        assertThat(people.now()).isEmpty();
+    }
+
+    @Test
+    void someoneLostWhileWalkingIsNotKept() {
+        double[] x = {7.5};
+        pass(3, () -> {
+            x[0] -= 0.2;
+            sees(2, x[0], 2.5);
+            feels(2, x[0], 2.5, 60);
+        });
+        sees(2);
+        pass(3, () -> feels(2, x[0], 2.5, 60));
+        assertThat(people.now()).isEmpty();
+    }
+
+    @Test
+    void gettingUpIsNobodyNew() {
+        goesToSleep();
+        // First seen a little off, then walking to the kitchen, where another sensor takes over.
+        double[] at = {7.2, 3.0};
+        pass(20, () -> {
+            if (at[1] < 7.5) {
+                at[0] -= 0.08;
+                at[1] += 0.08;
+            }
+            sees(2, at[0] + sway(), at[1]);
+            if (at[1] > 4) {
+                sees(3, at[0] + sway(), at[1]);
+            }
+            feels(2, at[0], at[1], 60);
+            assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.held()).isFalse());
+        });
+        assertThat(people.now().getFirst().room()).isEqualTo(KITCHEN);
+    }
+
+    @Test
+    void someoneSeenAgainElsewhereIsNotTwo() {
+        goesToSleep();
+        // Nothing saw them walk: they are seen next in the kitchen, and the bed they left is felt for a while yet.
+        pass(100, () -> {
+            sees(3, 2.0 + sway(), 7.0);
+            feels(2, 7.5, 2.5, now % 100_000 < 80_000 ? 14 : 4);
+            assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.room()).isEqualTo(KITCHEN));
+        });
+    }
+
+    @Test
+    void aSleeperAndSomeoneAboutAreTwo() {
+        pass(50, () -> {
+            sees(2, 7.5 + sway(), 2.5);
+            sees(3, 2.0 + sway(), 7.0);
+        });
+        goesToSleep();
+        // The other one was out of sight meanwhile. Back again they are still two, at once.
+        pass(2, () -> sees(3, 2.0 + sway(), 7.0));
+        pass(300, () -> {
+            sees(3, 2.0 + sway(), 7.0);
+            feels(2, 7.5, 2.5, 14);
+            assertThat(people.areas()).containsExactly("BEDROOM", "KITCHEN");
+        });
+    }
+
+    @Test
+    void someoneNewBesideASleeperCountsOnceTheBedIsFeltForLongEnough() {
+        goesToSleep();
+        pass(130, () -> {
+            sees(3, 2.0 + sway(), 7.0);
+            feels(2, 7.5, 2.5, 14);
+        });
+        assertThat(people.areas()).containsExactly("BEDROOM", "KITCHEN");
+    }
+
+    @Test
+    void someoneFeltThroughAWallStaysToo() {
+        // Last seen a little closer to the other sensor, but it is the bedroom's that saw them and feels them.
+        for (int n = 1; n <= 3; n++) {
+            sees(n);
+            feels(n, 4.4, 1.0, 4);
+        }
+        pass(2, () -> sees(2, 4.4 + sway(), 1.0));
+        pass(36, () -> feels(2, 4.4, 1.0, 20));
+        sees(2);
+        pass(200, () -> feels(2, 4.4, 1.0, 20));
+        assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.sensors()).containsExactly(2));
+    }
+
+    @Test
+    void aChairSomebodyGotUpFromIsNoThird() {
+        pass(50, () -> {
+            sees(2, 7.5 + sway(), 2.5);
+            sees(3, 2.0 + sway(), 7.0);
+        });
+        goesToSleep();
+        // The other one sits down in the kitchen, and is next seen in the living room while the chair still seems taken.
+        pass(3, () -> sees(3, 2.0 + sway(), 7.0));
+        pass(40, () -> feels(3, 2.0, 7.0, 60));
+        sees(3);
+        pass(60, () -> {
+            sees(1, 2.0 + sway(), 2.0);
+            feels(3, 2.0, 7.0, 60);
+            feels(2, 7.5, 2.5, 14);
+            assertThat(people.areas()).hasSizeLessThanOrEqualTo(2).contains("LIVING_ROOM");
+        });
+        assertThat(people.areas()).containsExactly("BEDROOM", "LIVING_ROOM");
+    }
+
+    @Test
+    void someoneComingIntoAnotherRoomCountsAtOnce() {
+        pass(3, () -> sees(1, 2.0 + sway(), 2.0));
+        pass(0.6, () -> {
+            sees(1, 2.0 + sway(), 2.0);
+            sees(2, 8.0 + sway(), 2.5);
+        });
+        assertThat(people.areas()).containsExactly("BEDROOM", "LIVING_ROOM");
+    }
+
+    @Test
+    void aPersonKeepsTheirNumberAndHasASpeed() {
+        pass(1, () -> sees(2, 7.5 + sway(), 2.5));
+        int id = people.now().getFirst().id();
+        goesToSleep();
+        assertThat(people.now()).singleElement().satisfies(p -> {
+            assertThat(p.id()).isEqualTo(id);
+            assertThat(p.vx()).isZero();
+            assertThat(p.vz()).isZero();
+        });
+        double[] z = {2.5};
+        pass(2, () -> {
+            z[0] += 0.2;
+            sees(2, 7.5, z[0]);
+        });
+        assertThat(people.now()).singleElement().satisfies(p -> {
+            assertThat(p.id()).isEqualTo(id);
+            assertThat(p.vx()).isCloseTo(0, org.assertj.core.data.Offset.offset(0.1));
+            assertThat(p.vz()).isCloseTo(1, org.assertj.core.data.Offset.offset(0.1));
+        });
+    }
+
+    @Test
+    void whereSomeoneWasSeenLastBeatsTheChairTheyLeft() {
+        for (int n = 1; n <= 3; n++) {
+            sees(n);
+            feels(n, 2.0, 7.0, 4);
+        }
+        pass(2, () -> sees(3, 2.0 + sway(), 7.0));
+        pass(36, () -> feels(3, 2.0, 7.0, 60));
+        sees(3);
+        pass(5, () -> feels(3, 2.0, 7.0, 60));
+        // Only the further sensor sees them now, and they lie down: it stands dead still, and the chair is still felt.
+        pass(5, () -> sees(1, 5.0 + sway(), 1.5));
+        pass(20, () -> {
+            feels(3, 2.0, 7.0, 60);
+            assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.x()).isCloseTo(5.0, org.assertj.core.data.Offset.offset(0.05)));
+        });
     }
 }

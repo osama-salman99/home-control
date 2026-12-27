@@ -33,8 +33,10 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   told which sensor seems to have moved or turned, and offered a walk.
 - The floor plan shows who is where from every sensor at once: each sensor's sightings are put on the home's floor
   through its own place and followed from reading to reading, so one person held by several sensors counts once and a
-  ghost target counts as nobody. Someone more counts after a second and a half. A sensor that stops answering is named
-  on the plan by its room.
+  ghost target counts as nobody. Someone more counts after a second and a half, or half a second in another part of the
+  home. The trackers lose whoever goes still; they stay where they were for as long as a range radar there feels them
+  (`Resting`), so someone asleep or on the couch is still on the plan. A sensor that stops answering is named on the plan
+  by its room.
 - **For a 3D planner.** One other site (`HOME_SHARED_WITH`) may read the home with the visitor's own login
   (`home-control:view`), and change nothing. The bulbs are at `/api/planner/lights` and, as a stream,
   `/api/planner/lights/live`. Every sensor is at:
@@ -48,7 +50,8 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   A moment is `{"at", "people": [{"x", "z", "room", "sensors"}], "sensors": [{"number", "room", "online", "place":
   {"x", "z", "height", "facing", "lean", "offset", "bearing"}, "range": {"gate", "moveGates", "stillGates"}}]}`, in metres on the home's
   floor and degrees; `offset` (metres to add to a tracker's distance) and `bearing` (what to multiply its direction by)
-  put a raw reading right, and `people` has them in already. Someone two sensors see is one person with both numbers. `place` is null for a sensor that has
+  put a raw reading right, and `people` has them in already. Someone two sensors see is one person with both numbers; for someone
+  resting `sensors` are those whose range radar feels them. `place` is null for a sensor that has
   none, `range` while a sensor is off.
 - **Energy.** Each bulb's draw is estimated from how it is set and its model's figures, added up per day, and
   shown with a cost per kWh. Good to about a quarter either way: nothing measures it.
