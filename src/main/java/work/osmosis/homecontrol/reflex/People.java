@@ -206,6 +206,8 @@ public class People {
         Set<Integer> by = Set.of();
         long shown = -1;
         boolean walked;
+        /** The area they are in. */
+        FloorPlan.Room room;
         /** The spot they are in, and since when. */
         double spotX = Double.NaN, spotZ;
         long still;
@@ -681,7 +683,12 @@ public class People {
             Integer closest = closest(on, b);
             double[] v = b.tracks.stream().max(Comparator.comparingLong(k -> k.changed)).map(k -> k.pace(t)).orElse(new double[2]);
             boolean moving = by.stream().anyMatch(k -> k.live(t) && k.walks(t));
-            out.add(new Person(round(b.x), round(b.z), FloorPlan.room(at), sensors, moving, sensors.size() > 1 || sensors.contains(closest),
+            FloorPlan.Room room = FloorPlan.room(at);
+            if (moving || b.room == null || b.room == FloorPlan.Room.NONE || room == FloorPlan.Room.NONE || FloorPlan.clearlyIn(at) != FloorPlan.Room.NONE) {
+                b.room = room;
+            }
+            // Else someone standing at a line, whose position wanders over it: they are in the area they walked into.
+            out.add(new Person(round(b.x), round(b.z), b.room, sensors, moving, sensors.size() > 1 || sensors.contains(closest),
                     false, (t - b.still) / 1000, b.id, round(v[0]), round(v[1]), b.pose.at(t, b.x, b.z, moving)));
         }
         out.sort(Comparator.comparing((Person p) -> p.room().ordinal()).thenComparingDouble(Person::z).thenComparingDouble(Person::x));

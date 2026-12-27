@@ -46,7 +46,8 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   ghost target counts as nobody. Someone more counts after a second and a half, or half a second in another part of the
   home; one who turns up right beside somebody counts once they are 1.2 m from everybody, as a tracker often reads one
   person twice. A target that parted from someone and stands dead still while they move on was left behind and counts as
-  nobody. One a room's own tracker misses still counts while the range radar beside it feels them. The trackers lose whoever goes still; they stay where they were for as long as a range radar there feels them
+  nobody. One a room's own tracker misses still counts while the range radar beside it feels them. Someone standing at the
+  line between two rooms stays in the one they walked into. The trackers lose whoever goes still; they stay where they were for as long as a range radar there feels them
   (`Resting`), so someone asleep or on the couch is still on the plan, after a restart too: the last half hour of the
   recordings tells who was there (`StillThere`). A sensor that stops answering is named on the plan
   by its room.

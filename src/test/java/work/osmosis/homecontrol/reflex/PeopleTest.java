@@ -115,6 +115,22 @@ class PeopleTest {
         assertThat(people.now()).extracting(People.Person::x).containsExactly(3.0, 4.0);
     }
 
+    /** Standing at the line between two rooms, a position wanders over it by itself. */
+    @Test
+    void someoneStandingAtALineStaysInTheRoomTheyWalkedInto() {
+        sees(1);
+        sees(2);
+        double[] z = {7.6};
+        pass(3, () -> sees(3, 2.0, z[0] = Math.max(6.1, z[0] - 0.2)));
+        pass(10, () -> {
+            sees(3, 2.0, 6.0 + 4 * sway());
+            assertThat(people.areas()).containsExactly("KITCHEN");
+        });
+        // A step past it, they are in the other room.
+        pass(1, () -> sees(3, 2.0 + sway(), 5.5));
+        assertThat(people.areas()).containsExactly("LIVING_ROOM");
+    }
+
     @Test
     void onePersonTwoSensorsPutMoreThanAMetreApartIsOnePerson() {
         // Half way between them, where both are at their least sure, one puts them 1.2 m from where the other does.
