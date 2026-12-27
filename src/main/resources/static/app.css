@@ -550,7 +550,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     transition: opacity var(--t-panel) var(--ease);
 }
 #panel .grab { width: 40px; height: 5px; border-radius: 3px; background: rgba(var(--lift), .22); margin: 8px auto 0; flex: none; touch-action: none; }
-#panel > .head { position: relative; z-index: 1; padding: 10px 20px 4px; flex: none; touch-action: none; }
+:is(#panel, .peek) > .head { position: relative; z-index: 1; padding: 10px 20px 4px; flex: none; touch-action: none; }
 #panel .head h2 { font-size: var(--fs-4); }
 .close {
     flex: none;
@@ -685,27 +685,48 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .seg-page.shown { visibility: visible; opacity: 1; transition: opacity var(--t-state) var(--ease); }
 .seg-page > .part:first-child { margin-top: 0; }
 
+/* A sideways swipe turns the sheet's tabs (app.js, "A sideways swipe turns the sheet's tabs"): sideways the content is the
+   page's to move, up and down it scrolls. .beside are the two segments seen while one makes way for the other; .peek is
+   a copy of the sheet, laid out by the sheet's own rules, holding the room's tab beside the one shown; .tabglide is the
+   lit tab's highlight on its way from one tab to the next, --lit how far each tab's words are lit. */
+.panel-body, .left-col, .seg-page, .pinned { touch-action: pan-y pinch-zoom; }
+/* (Told to scroll up and down alone, they would scroll sideways as well wherever something reaches out: on the iPhone a
+   picker's longest choice, unseen, does.) */
+.panel-body, .left-col, .seg-page { overflow-x: hidden; }
+.seg-page.beside { visibility: visible; opacity: 1; }
+.peek { position: absolute; inset: 0; padding: inherit; display: flex; flex-direction: column; pointer-events: none; }
+#sheet #panel > .peek { width: auto; height: auto; max-height: none; }
+.peek > :is(.grab, .head, .stabs, .note-slot) { visibility: hidden !important; }
+.peek, .peek * { animation: none !important; transition: none !important; }
+.peek:not([data-room]) { --tone: initial; }
+.peek, .seg-page.beside, #panel.turning > :is(.left-col, .segs, .panel-body) { will-change: transform; }
+.tabglide { position: absolute; z-index: -1; left: 0; box-shadow: 0 1px 4px rgba(0, 0, 0, .14); pointer-events: none; }
+.turning > button { transition: none !important; }
+.turning > button[aria-selected="true"] { background: transparent !important; box-shadow: none !important; }
+.segs.turning > button { color: color-mix(in srgb, var(--text) var(--lit, 0%), color-mix(in srgb, var(--soft) 65%, var(--text))) !important; }
+.stabs.turning > button { color: color-mix(in srgb, var(--text) var(--lit, 0%), var(--soft)) !important; }
+
 .left-col { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 8px 10px 24px 20px; }
 .left-col::-webkit-scrollbar { display: none; }
 .left-col > .pinned { padding: 0; }
 .left-col > .seg-page { max-height: none; overflow: visible; padding: 14px 0 0; }
 .left-col > .seg-page.long { height: auto; min-height: 0; }
-#panel:has(> .left-col) {
+:is(#panel, .peek):has(> .left-col) {
     width: min(920px, calc(100% - 48px));
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto minmax(0, 1fr);
 }
-#panel:has(> .left-col) > :is(.grab, .head, .note-slot, .stabs) { grid-column: 1 / -1; }
-#panel:has(> .left-col) > .grab { grid-row: 1; }
-#panel:has(> .left-col) > :is(.head, .note-slot) { grid-row: 2; }
-#panel:has(> .left-col) > .note-slot { align-self: end; }
-#panel:has(> .left-col) > .stabs { grid-row: 3; }
-#panel:has(> .left-col) > .left-col { grid-column: 1; grid-row: 4 / 6; }
-#panel:has(> .left-col) > .segs { grid-column: 2; grid-row: 4; margin: 8px 20px 10px 10px; }
-#panel:has(> .left-col) > .panel-body { grid-column: 2; grid-row: 5; }
+:is(#panel, .peek):has(> .left-col) > :is(.grab, .head, .note-slot, .stabs) { grid-column: 1 / -1; }
+:is(#panel, .peek):has(> .left-col) > .grab { grid-row: 1; }
+:is(#panel, .peek):has(> .left-col) > :is(.head, .note-slot) { grid-row: 2; }
+:is(#panel, .peek):has(> .left-col) > .note-slot { align-self: end; }
+:is(#panel, .peek):has(> .left-col) > .stabs { grid-row: 3; }
+:is(#panel, .peek):has(> .left-col) > .left-col { grid-column: 1; grid-row: 4 / 6; }
+:is(#panel, .peek):has(> .left-col) > .segs { grid-column: 2; grid-row: 4; margin: 8px 20px 10px 10px; }
+:is(#panel, .peek):has(> .left-col) > .panel-body { grid-column: 2; grid-row: 5; }
 /* No segments: the two columns start on one line. */
-#panel:has(> .left-col) > .panel-body:not(:has(> .seg-page)) { margin-top: 0; padding-top: 8px; -webkit-mask-image: none; mask-image: none; }
-#panel:has(> .left-col) > .panel-body:not(:has(> .seg-page)), #panel:has(> .left-col) > .panel-body > .seg-page { padding-left: 10px; }
-#panel:has(> .left-col) > .segs[hidden] + .panel-body { grid-row: 4 / 6; margin-top: -8px; }
+:is(#panel, .peek):has(> .left-col) > .panel-body:not(:has(> .seg-page)) { margin-top: 0; padding-top: 8px; -webkit-mask-image: none; mask-image: none; }
+:is(#panel, .peek):has(> .left-col) > .panel-body:not(:has(> .seg-page)), :is(#panel, .peek):has(> .left-col) > .panel-body > .seg-page { padding-left: 10px; }
+:is(#panel, .peek):has(> .left-col) > .segs[hidden] + .panel-body { grid-row: 4 / 6; margin-top: -8px; }
 
 .note-slot { position: relative; z-index: 3; flex: none; height: 0; padding: 0 20px; visibility: hidden; transition: visibility 0s var(--t-state); }
 .note-slot.up { visibility: visible; transition-delay: 0s; }
@@ -1275,8 +1296,8 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
    .sn-cards  calibration, the questions, how often the sensors were right: the Setup page, or under the rest when wide */
 #panel:has(> .sensor-body) { height: 200vh; }
 @media (min-width: 720px) and (min-height: 600px) { #panel:has(> .sensor-body) { height: min(900px, 100%); } }
-#panel:has(> .sensor-body) > .segs { margin-top: 0; }
-#panel > .sensor-body { flex: 1 1 auto; }
+:is(#panel, .peek):has(> .sensor-body) > .segs { margin-top: 0; }
+:is(#panel, .peek) > .sensor-body { flex: 1 1 auto; }
 .sn-now.seg-page { align-self: stretch; display: flex; flex-direction: column; gap: 10px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
 .sn-see { position: relative; flex: 1 1 0; min-height: 230px; display: grid; border-radius: var(--r-l); background: var(--night); container: see / size; }
 .sn-home, .sn-one { grid-area: 1 / 1; position: relative; min-width: 0; min-height: 0; border-radius: inherit; overflow: hidden; }
@@ -1339,7 +1360,8 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 
 /* Live, or the moment looked at with the way back to live, and the strip under it. */
 .sn-time { flex: none; padding: 4px; border-radius: var(--r-l); background: var(--strip); }
-#panel:not([data-room]) .sn-time { --tone: color-mix(in srgb, var(--text) 78%, transparent); }
+#panel:not([data-room]) .sn-time, #panel .peek:not([data-room]) .sn-time { --tone: color-mix(in srgb, var(--text) 78%, transparent); }
+#panel .peek[data-room] .sn-time { --tone: inherit; }
 .sv-clock { display: flex; align-items: center; gap: 2px; min-height: 44px; }
 .sv-status { display: inline-flex; align-items: center; gap: 7px; padding-left: 10px; font-size: var(--fs-2); font-weight: 600; color: var(--text); }
 .sv-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--tone, var(--text)); }
@@ -1603,7 +1625,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 /* The Sensors sheet on a wide window: the picture on the left as tall as the sheet; the strip, the answers and Setup's
    cards on the right, no segments. */
 @media (min-width: 1100px) and (min-height: 600px) {
-    #panel:has(> .sensor-body):not(:has(.walk-view)) > .left-col { padding-bottom: 20px; display: grid; }
+    :is(#panel, .peek):has(> .sensor-body):not(:has(.walk-view)) > .left-col { padding-bottom: 20px; display: grid; }
     .sn-now.seg-page { gap: 10px; padding-bottom: 14px; }
     .sn-cards .part + .part { margin-top: 10px; }
     /* All three cards fit without scrolling: the earlier walks unfold from the heading's own line. */
@@ -1617,13 +1639,13 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 }
 /* A phone on its side: tabs and segments share one row, the picture stands beside its strip and answers. */
 @media (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 480px) {
-    #panel:has(> .sensor-body) { width: calc(min(660px, 78%) + env(safe-area-inset-right)); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 3fr) minmax(0, 2fr); }
-    #panel:has(> .sensor-body) > .stabs { grid-area: 1 / 1; margin: 10px 6px 6px 20px; }
-    #panel:has(> .sensor-body) > .segs { grid-area: 1 / 2; margin: 10px 20px 6px 6px; }
-    #panel:has(> .sensor-body) > .stabs:has(+ .segs[hidden]) { grid-column: 1 / -1; margin-right: 20px; }
-    #panel:has(> .sensor-body) > .sensor-body { grid-area: 2 / 1 / 3 / 3; -webkit-mask-image: none; mask-image: none; }
-    #panel:has(> .sensor-body) > .head { grid-area: 3 / 1 / 4 / 3; }
-    #panel:has(> .sensor-body) > .note-slot { grid-area: 1 / 1 / 2 / 3; }
+    :is(#panel, .peek):has(> .sensor-body) { width: calc(min(660px, 78%) + env(safe-area-inset-right)); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 3fr) minmax(0, 2fr); }
+    :is(#panel, .peek):has(> .sensor-body) > .stabs { grid-area: 1 / 1; margin: 10px 6px 6px 20px; }
+    :is(#panel, .peek):has(> .sensor-body) > .segs { grid-area: 1 / 2; margin: 10px 20px 6px 6px; }
+    :is(#panel, .peek):has(> .sensor-body) > .stabs:has(+ .segs[hidden]) { grid-column: 1 / -1; margin-right: 20px; }
+    :is(#panel, .peek):has(> .sensor-body) > .sensor-body { grid-area: 2 / 1 / 3 / 3; -webkit-mask-image: none; mask-image: none; }
+    :is(#panel, .peek):has(> .sensor-body) > .head { grid-area: 3 / 1 / 4 / 3; }
+    :is(#panel, .peek):has(> .sensor-body) > .note-slot { grid-area: 1 / 1 / 2 / 3; }
     .sn-now.seg-page { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 4px 20px 4px; }
     .sn-see { grid-area: 1 / 1 / 3 / 2; min-height: 0; }
     .sn-setup.seg-page { padding-top: 4px; }
@@ -2454,10 +2476,10 @@ html.ios-app .hm-safe { top: calc(max(env(safe-area-inset-top), var(--safe-top-l
     }
     #sheet.up #panel { transform: none; }
     #panel .grab { display: none; }
-    #panel > .head { order: 2; padding: 8px 20px var(--foot); touch-action: auto; }
-    #panel > .head h2 { font-size: var(--fs-4); }
-    #panel > .head .sub { margin-top: 3px; }
-    #panel > .head .power { width: 48px; height: 48px; }
+    :is(#panel, .peek) > .head { order: 2; padding: 8px 20px var(--foot); touch-action: auto; }
+    :is(#panel, .peek) > .head h2 { font-size: var(--fs-4); }
+    :is(#panel, .peek) > .head .sub { margin-top: 3px; }
+    :is(#panel, .peek) > .head .power { width: 48px; height: 48px; }
     /* A short screen: the last change is told by the history alone, so the segment's own content gets its height. */
     .pinned .why-now { display: none; }
     .segs { margin: 8px 20px 4px; }

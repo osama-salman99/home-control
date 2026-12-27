@@ -1448,7 +1448,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       });
     });
     swipeToClose(panel);
-    sheet = { el: panel, target: { kind: 'air', what: what }, pick: null, pin: null, tab: 0, lineOf: 0 };
+    sheet = { el: panel, target: { kind: 'air', what: what }, pick: null, pin: null, tab: 0, lineOf: 0, showTab: showAirTab, drawTab: drawAirTab };
     airSeries = null;
     airKept = {};
     if (!sensorList.length) { sensorList = expectedSensors(); }
@@ -1549,8 +1549,20 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     paintTabs(bar, list, showAirTab);
   }
 
-  function showAirTab(n) {
+  function showAirTab(n, still) {
     if (!sheet || sheet.target.kind !== 'air' || sheet.tab === n) { return; }
+    if (!still) { stopPaging(); }
+    putAirTab(n);
+    loadAir();
+  }
+
+  // The tab beside the one shown, drawn for a swipe: the line that is shown stays the sheet's.
+  function drawAirTab(n) {
+    var line = airSeries, range = airSeriesRange;
+    try { putAirTab(n); } finally { airSeries = line; airSeriesRange = range; }
+  }
+
+  function putAirTab(n) {
     sheet.tab = n;
     letGoOfPick();
     // Its line from last time at once, else the last tab's stays, faint, until this one's is read.
@@ -1559,7 +1571,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (had) { airSeries = had.series; airSeriesRange = had.range; sheet.lineOf = n; }
     paintAirTabs();
     paintAir();
-    loadAir();
   }
 
   // Which sensors there are and what each reads now, for the tabs and each room's own figure.
@@ -1602,9 +1613,33 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       airSeriesRange = range;
       sheet.lineOf = tab;
       measures.forEach(function (m, i) { airSeries[m.what] = all[i]; });
-      airKept[measures[0].what + tab] = { range: range, series: airSeries };
+      airKept[measures[0].what + tab] = { range: range, series: airSeries, at: Date.now() };
       airWaiting(false);
       paintAir();
+      readAirBeside();
+    });
+  }
+
+  // The tabs on either side, read ahead: a swipe draws the next one beside this one, so its line has to be there already.
+  function readAirBeside() {
+    var what = sheet.target.what, range = airRange, mine = sheet;
+    var tabs = [0].concat(sensorsWith(what).map(function (s) { return s.number; })), here = tabs.indexOf(sheet.tab);
+    [tabs[here - 1], tabs[here + 1]].forEach(function (n) {
+      if (here < 0 || n == null) { return; }
+      var key = what + n, had = airKept[key];
+      var ask = function (range) {
+        return fetch('/api/sensors/' + (n ? n + '/' : '') + 'air?what=' + what + '&range=' + range, { credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .catch(function () { return null; });
+      };
+      if (airSpan[key] == null) { ask('7d').then(function (week) { if (week && week.mean) { keepSpan(key, week); } }); }
+      if (had && had.range === range && Date.now() - had.at < 60000) { return; }
+      ask(range).then(function (s) {
+        if (!s || sheet !== mine || sheet.tab === n) { return; }
+        var series = {};
+        series[what] = s;
+        airKept[key] = { range: range, series: series, at: Date.now() };
+      });
     });
   }
 
@@ -1673,12 +1708,15 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   // The week's line says how far back the readings go: from the end of its first point that holds one (a point
-  // covers half an hour, so a range appears at most that much late, never early). Returns true when the picked
-  // range is no longer offered and a shorter one was picked for it.
-  function noteSpan(key, week) {
-    if (!week || !week.mean) { return false; }
+  // covers half an hour, so a range appears at most that much late, never early).
+  function keepSpan(key, week) {
     var first = week.mean.findIndex(function (v) { return v != null; });
     airSpan[key] = first < 0 ? 0 : Math.max(0, Date.now() - (week.from + (first + 1) * week.step));
+  }
+  // Keeps that of the tab shown. True when the picked range is no longer offered and a shorter one was picked for it.
+  function noteSpan(key, week) {
+    if (!week || !week.mean) { return false; }
+    keepSpan(key, week);
     var at = RANGES.findIndex(function (r) { return r[0] === airRange; });
     if (rangeOffered(at, key)) { return false; }
     while (at > 0 && !rangeOffered(at, key)) { at--; }
@@ -3336,7 +3374,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (asking) { segmentNow.sensor = 'now'; }
     dressSheet(panel, 'sensor', function () { showKey(false); });
     swipeToClose(panel);
-    sheet = { el: panel, target: { kind: 'sensor' }, pick: null, look: 'above' };
+    sheet = { el: panel, target: { kind: 'sensor' }, pick: null, look: 'above', showTab: function (n, still) { showSensorTab(n, false, still); }, drawTab: drawSensorTab };
     showSheet();
     startLow(panel, true);
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
@@ -3507,25 +3545,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     });
   }
 
-  function showSensorTab(n, first) {
-    var panel = sensorPanel();
-    if (!panel || !first && sheet.tab === n) { return; }
-    var mine = sheet, was = mine.tab, home = panel.querySelector('.sn-home'), one = panel.querySelector('.sn-one');
-    // The moment looked at comes along to the next tab.
-    mine.at = mine.time && mine.time.looking ? mine.time.at : null;
-    markSpot(false);
-    showKey(false);
-    if (mine.dispose) { mine.dispose(); }
-    mine.tab = n;
-    // Which showing this is: a view that loads after the next tap on a tab must not start any more.
-    var turn = mine.turn = (mine.turn || 0) + 1;
-    try { localStorage.setItem('sensorTab', String(n)); } catch (e) { /* not remembered */ }
-    mine.dispose = function () {
-      if (mine.time) { mine.time.close(); }
-      if (mine.view) { mine.view.close(); }
-      mine.time = mine.view = mine.past = mine.then = null;
-    };
-    var from = first ? '' : ' ' + (tabPlace(n) > tabPlace(was) ? 'from-right' : 'from-left');
+  // Lays tab n out on the sheet, sliding in from that side (from) when it is a tap that brought it.
+  function putSensorTab(n, from) {
+    var panel = sensorPanel(), home = panel.querySelector('.sn-home'), one = panel.querySelector('.sn-one');
+    sheet.tab = n;
     home.className = 'sn-home' + from;
     one.className = 'sn-one' + from;
     home.hidden = !!n;
@@ -3534,8 +3557,51 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     panel.querySelector('.sn-ask').hidden = !!n;
     panel.querySelector('.sn-now').scrollTop = 0;
     setupPlace();
-    if (n) { one.innerHTML = fanHtml() + roomHtml(sensorOf(n)); } else { one.innerHTML = ''; }
+    one.innerHTML = n ? fanHtml() + roomHtml(sensorOf(n)) : '';
     paintSensors();
+  }
+
+  // The tab beside the one shown, drawn for a swipe. All has its flat drawn from above, as it has until the 3D view starts.
+  function drawSensorTab(n) {
+    var panel = sheet.el;
+    Object.assign(sheet, { at: lookingBack() ? sheet.time.at : null, time: null, view: null, past: null, then: null, marking: false, look: 'above' });
+    panel.shell = {
+      offer: function (id, on) {
+        var now = on && segmentNow.sensor === id ? id : 'now', bar = panel.querySelector('.segs');
+        bar.hidden = !on;
+        bar.querySelectorAll('[data-seg]').forEach(function (b) {
+          b.hidden = b.getAttribute('data-seg') === id && !on;
+          b.setAttribute('aria-selected', String(b.getAttribute('data-seg') === now));
+        });
+        panel.querySelectorAll('.seg-page').forEach(function (p) { p.classList.toggle('shown', p.getAttribute('data-page') === now); });
+      }
+    };
+    showKey(false);
+    putSensorTab(n, '');
+    if (n) { return; }
+    panel.querySelector('.sv-host').innerHTML = '<div class="sv-wait"></div>';
+    drawFlatWait(panel.querySelector('.sv-wait'));
+  }
+
+  function showSensorTab(n, first, still) {
+    var panel = sensorPanel();
+    if (!panel || !first && sheet.tab === n) { return; }
+    if (!still) { stopPaging(); }
+    var mine = sheet, was = mine.tab, one = panel.querySelector('.sn-one');
+    // The moment looked at comes along to the next tab.
+    mine.at = mine.time && mine.time.looking ? mine.time.at : null;
+    markSpot(false);
+    showKey(false);
+    if (mine.dispose) { mine.dispose(); }
+    // Which showing this is: a view that loads after the next tap on a tab must not start any more.
+    var turn = mine.turn = (mine.turn || 0) + 1;
+    try { localStorage.setItem('sensorTab', String(n)); } catch (e) { /* not remembered */ }
+    mine.dispose = function () {
+      if (mine.time) { mine.time.close(); }
+      if (mine.view) { mine.view.close(); }
+      mine.time = mine.view = mine.past = mine.then = null;
+    };
+    putSensorTab(n, first || still ? '' : ' ' + (tabPlace(n) > tabPlace(was) ? 'from-right' : 'from-left'));
     loadTimeline().then(function (m) {
       if (sheet !== mine || mine.turn !== turn) { return; }
       var at = mine.at;
@@ -3558,13 +3624,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   // The home's 3D view (three.js) takes a third of a second to start, which stalled the sheet half way up; it starts once
-  // the sheet is up, and its placeholder holds the room meanwhile.
+  // the sheet is up, or a swipe to its tab has come to rest, and its placeholder holds the room meanwhile.
   function openHomeView(mine, turn, first) {
     var panel = mine.el, host = panel.querySelector('.sv-host');
     host.innerHTML = '<div class="sv-wait"></div>';
     drawFlatWait(host.querySelector('.sv-wait'));
     lookFrom('above');
-    (first ? afterSlide(panel) : Promise.resolve()).then(function () {
+    (first ? afterSlide(panel) : pagingOver()).then(function () {
       return sheet === mine && mine.turn === turn ? import('/sensor-view.js?v=' + version()) : null;
     }).then(function (m) {
       if (!m || sheet !== mine || mine.turn !== turn) { return; }
@@ -4966,6 +5032,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // On a window 1100 or wider the sheet has two columns: whatever carries data-col="left" (.pinned, a page, a block in a
   // page or in the body) moves into .left-col, the rest stays at the right. A page that stands at the left has no segment
   // while it does. So find a sheet's parts from the panel, never from .panel-body.
+  // A finger drawn sideways over the content turns to the next or the previous of the sheet's main tabs, with nothing to
+  // call: the rooms' tabs (.stabs) where they show, for which the sheet says how: sheet.showTab(n, still) goes to a tab,
+  // without its own slide when still, and sheet.drawTab(n) draws it into whatever sheet.el is; else the segments.
   // sheetNote(text) says something inside the open sheet for a few seconds; problem(text) does so by itself.
 
   var TWO_COLUMNS = matchMedia('(min-width: 1100px) and (min-height: 600px)');
@@ -5005,11 +5074,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         p.classList.toggle('shown', is);
         p.inert = !is;
       });
+      if (now !== was && !(paging && paging.switching)) { stopPaging(); }
       if (now && now !== was && shown) { shown(now); }
     }
     function pick(id) { segmentNow[kind] = id; paint(); }
     // Into two columns, or back into one with every part where it was written.
     function columns() {
+      stopPaging();
       var parts = left ? [] : [].slice.call(panel.querySelectorAll('[data-col="left"]'));
       if (TWO_COLUMNS.matches && parts.length) {
         left = document.createElement('div');
@@ -5205,6 +5276,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // colour is taken off again when the sheet has gone, and before a sheet that has no colour of its own opens: Energy
   // opened after a lit room used to glow in that room's colour.
   function plainPanel(panel) {
+    stopPaging();
     ['--c', '--c2', '--c3', '--glow', '--theme'].forEach(function (k) { panel.style.removeProperty(k); });
     panel.themeKey = null;
     panel.shell = null;
@@ -5214,6 +5286,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function closeSheet(ms) {
     if (!sheet) { return; }
     ms = typeof ms === 'number' ? ms : 300;
+    stopPaging();
     if (sheet.dispose) { sheet.dispose(); }
     sheet = null;
     unsettle();
@@ -5454,14 +5527,261 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       touch = null;
       if (!was || !start || start.id !== 'touch') { return; }
       finish(e.timeStamp);
-      // The pull was a drag, not a tap: the button or tile it began on stays untouched.
-      var eat = function (c) { c.stopPropagation(); c.preventDefault(); };
-      panel.addEventListener('click', eat, true);
-      setTimeout(function () { panel.removeEventListener('click', eat, true); }, 400);
+      dropClick(panel);
     }
     body.addEventListener('touchend', letGo);
     body.addEventListener('touchcancel', letGo);
   }
+
+  // A drag that began on a button is no tap: the click it may still end in is dropped. The next press is a new one, and counts.
+  function dropClick(panel) {
+    var drop = function (e) { e.stopPropagation(); e.preventDefault(); };
+    var done = function () { panel.removeEventListener('click', drop, true); window.removeEventListener('pointerdown', done, true); };
+    panel.addEventListener('click', drop, true);
+    window.addEventListener('pointerdown', done, true);
+    setTimeout(done, 400);
+  }
+
+  // ── A sideways swipe turns the sheet's tabs ──
+  // A finger drawn sideways over a sheet's content goes to the next or the previous of its main tabs: the rooms' tabs
+  // where they show, else the segments, only those that can be tapped just now. The content follows the finger with the
+  // neighbour's beside it, and the highlight goes along the row of tabs. Let go past a third of the way, or with a flick,
+  // it goes on; else it comes back. Past the first or the last tab it gives way less and less.
+  // Segments all lie in the sheet. A room's tab is only drawn once picked, so its neighbour is drawn into a copy of the
+  // sheet; let go, the sheet itself becomes the tab that comes in, ready for a tap while it still slides, and a copy
+  // takes away what leaves.
+
+  // What moves sideways under a finger, or is no content, keeps its own gestures. So does the screen's left edge: iOS goes
+  // back from there.
+  var NOT_PAGED = '.slider, [role="slider"]:not([tabindex="-1"]), .sn-home, input, textarea, .grab, .head, .stabs, .segs, .note-slot, .m-ask, .walk-view';
+  var PAGE_LOCK = 10, PAGE_EDGE = 20, PAGE_FLICK = 0.3; // px, px, px a ms
+  var CALM = matchMedia('(prefers-reduced-motion: reduce)');
+  var paging = null, pageFinger = null;
+
+  function pagedFrom(el, panel) {
+    if (el.closest(NOT_PAGED)) { return false; }
+    for (; el && el !== panel; el = el.parentElement) {
+      if (el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) { return false; }
+    }
+    return true;
+  }
+
+  // The row of main tabs, those of it that can be picked, and the place of the lit one; null with nothing to turn to.
+  function mainTabs(panel) {
+    var bar = [].filter.call(panel.children, function (el) { return el.matches('.stabs, .segs') && el.getClientRects().length; })[0];
+    var list = bar ? [].filter.call(bar.querySelectorAll('[role="tab"]'), function (b) { return !b.hidden && !b.disabled; }) : [];
+    var at = list.findIndex(function (b) { return b.getAttribute('aria-selected') === 'true'; });
+    return list.length > 1 && at >= 0 ? { bar: bar, list: list, at: at } : null;
+  }
+
+  // A picture of the open sheet, laid over it: its parts, how far each is scrolled, and what its canvases show; the 3D
+  // view's too when the tab is leaving (it takes a moment to read back, and the tab beside it draws its own).
+  function copySheet(panel, leaving) {
+    var copy = document.createElement('div'), room = panel.getAttribute('data-room'), kept = '.left-col, .panel-body, .seg-page, canvas';
+    var from = [].filter.call(panel.querySelectorAll(kept), function (el) { return !el.closest('.peek'); });
+    copy.className = 'peek';
+    copy.inert = true;
+    copy.setAttribute('aria-hidden', 'true');
+    if (room) { copy.setAttribute('data-room', room); }
+    [].forEach.call(panel.children, function (el) {
+      if (el.classList.contains('peek')) { return; }
+      copy.appendChild(el.cloneNode(true)).style.transform = '';
+    });
+    panel.appendChild(copy);
+    copy.querySelectorAll(kept).forEach(function (el, i) {
+      var of = from[i];
+      if (el.tagName !== 'CANVAS') { el.scrollTop = of.scrollTop; return; }
+      var seen = of.classList.contains('sv-canvas');
+      if (!of.width || !of.height || seen && !leaving) { return; }
+      if (seen && sheet.view) { sheet.view.draw(); }
+      el.getContext('2d').drawImage(of, 0, 0);
+    });
+    return copy;
+  }
+
+  // The finger has gone sideways: `way` is 1 toward the next tab, -1 toward the one before. False when there is nothing
+  // to turn. One still sliding from the last swipe is caught where it is.
+  function startPaging(panel, way) {
+    var tabs = sheet && !sheet.walking && !sheet.ask ? mainTabs(panel) : null;
+    if (!tabs) { return false; }
+    var from = paging && paging.live ? slidTo(paging.live[0]) : 0;
+    stopPaging();
+    var rooms = tabs.bar.classList.contains('stabs'), body = panel.querySelector('.panel-body');
+    var p = paging = { panel: panel, tabs: tabs, rooms: rooms, wide: rooms ? panel.clientWidth : body.clientWidth, from: from, x: from, beside: {} };
+    p.over = new Promise(function (done) { p.done = done; });
+    if (CALM.matches) { return true; }
+    if (rooms) { panel.classList.add('turning'); }
+    p.live = [].filter.call(rooms ? panel.children : body.children, function (el) { return el.matches(rooms ? '.left-col, .segs, .panel-body' : '.seg-page.shown'); });
+    if (!rooms) { p.live[0].classList.add('beside'); }
+    p.glide = document.createElement('div');
+    p.glide.className = 'tabglide';
+    tabs.bar.classList.add('turning');
+    beside(p, way);
+    pageBy(0);
+    return true;
+  }
+
+  function slidTo(el) { return new DOMMatrixReadOnly(getComputedStyle(el).transform).m41; }
+
+  function tabKey(b) { return b.hasAttribute('data-tab') ? +b.getAttribute('data-tab') : b.getAttribute('data-seg'); }
+
+  // What stands on that side of the tab shown, made the first time it is asked for; null past the last one.
+  function beside(p, way) {
+    var b = p.tabs.list[p.tabs.at + way];
+    if (!b || p.beside[way]) { return b ? p.beside[way] : null; }
+    var el, mine = sheet;
+    if (p.rooms) {
+      el = copySheet(p.panel);
+      sheet = Object.assign({}, mine, { el: el });
+      try { mine.drawTab(tabKey(b)); } finally { sheet = mine; }
+    } else {
+      el = p.panel.querySelector('.panel-body > [data-page="' + tabKey(b) + '"]');
+      el.classList.add('beside');
+    }
+    return (p.beside[way] = el);
+  }
+
+  // The finger is dx from where it went sideways.
+  function pageBy(dx) {
+    var p = paging, x = p.from + dx, way = x < 0 ? 1 : -1;
+    if (!p.live) { p.x = x; return; }
+    if (x && !beside(p, way)) { x = -way * p.wide * (1 - 1 / (Math.abs(x) * 0.55 / p.wide + 1)); }
+    p.x = x = Math.max(-p.wide, Math.min(p.wide, x));
+    p.live.forEach(function (el) { el.style.transform = 'translateX(' + x + 'px)'; });
+    [1, -1].forEach(function (w) { if (p.beside[w]) { p.beside[w].style.transform = 'translateX(' + (x + w * p.wide) + 'px)'; } });
+    lightTabs(p, p.tabs.list[p.tabs.at], p.beside[way] ? p.tabs.list[p.tabs.at + way] : null, Math.abs(x) / p.wide);
+  }
+
+  // The highlight, that share of the way from tab a to tab b, in the mix of their colours.
+  function lightTabs(p, a, b, share) {
+    var bar = p.tabs.bar, fill = function (t) {
+      var tone = t.hasAttribute('data-tab') && !t.getAttribute('data-room') ? '' : getComputedStyle(t).getPropertyValue('--tone').trim();
+      return 'color-mix(in srgb, ' + (tone || 'var(--key)') + ' 22%, var(--key))';
+    };
+    // (A row drawn anew loses it.)
+    if (p.glide.parentNode !== bar) { bar.insertBefore(p.glide, bar.firstChild); }
+    p.glide.style.cssText = 'top:' + a.offsetTop + 'px;width:' + a.offsetWidth + 'px;height:' + a.offsetHeight + 'px;border-radius:' + getComputedStyle(a).borderRadius +
+      ';transform:translateX(' + (a.offsetLeft + (b ? (b.offsetLeft - a.offsetLeft) * share : 0)) + 'px);background:' +
+      (b ? 'color-mix(in srgb, ' + fill(b) + ' ' + (share * 100).toFixed(1) + '%, ' + fill(a) + ')' : fill(a));
+    bar.querySelectorAll('[role="tab"]').forEach(function (t) {
+      t.style.setProperty('--lit', (t === a ? 100 - (b ? share * 100 : 0) : t === b ? share * 100 : 0).toFixed(1) + '%');
+    });
+  }
+
+  // Let go: on to the neighbour on that side, or back to where it was (0).
+  function letPageGo(way) {
+    var p = paging, x = p.x, to = way ? p.tabs.list[p.tabs.at + way] : null, focus = document.activeElement;
+    var look = p.live && [p.glide].concat(p.tabs.list).map(function (el) { var s = getComputedStyle(el); return { transform: s.transform, backgroundColor: s.backgroundColor, color: s.color }; });
+    if (to) {
+      var out = p.rooms ? p.live && copySheet(p.panel, true) : p.live && p.live[0], next = p.beside[way];
+      p.switching = true;
+      if (p.rooms) { sheet.showTab(tabKey(to), !!p.live); } else { p.panel.shell.show(tabKey(to)); }
+      p.switching = false;
+      if (p.live) {
+        [1, -1].forEach(function (w) { if (p.beside[w] && (p.rooms || w !== way)) { putAway(p, p.beside[w]); } });
+        if (!p.rooms) { p.live = [next]; }
+        p.beside = {};
+        p.beside[-way] = out;
+        x += way * p.wide;
+      }
+      // The keys go on from the tab now lit when what had them has gone.
+      if (p.panel.contains(focus) && focus !== p.panel && (p.tabs.bar.contains(focus) || focus.closest('[inert]') || !focus.getClientRects().length)) { to.focus({ preventScroll: true }); }
+    }
+    if (!p.live || !x) { stopPaging(); return; }
+    var ms = way ? 300 : 200, slides = function (el, from, end) {
+      el.style.transform = end ? 'translateX(' + end + 'px)' : '';
+      return el.animate([{ transform: 'translateX(' + from + 'px)' }, { transform: 'translateX(' + end + 'px)' }], { duration: ms, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    };
+    p.moves = p.live.map(function (el) { return slides(el, x, 0); });
+    [1, -1].forEach(function (w) { if (p.beside[w]) { p.moves.push(slides(p.beside[w], x + w * p.wide, w * p.wide)); } });
+    p.tabs = mainTabs(p.panel) || p.tabs;
+    lightTabs(p, p.tabs.list[p.tabs.at], null, 0);
+    [p.glide].concat(p.tabs.list).forEach(function (el, i) {
+      var was = look[i], now = getComputedStyle(el);
+      if (!was) { return; }
+      p.moves.push(el.animate(i ? [{ color: was.color }, { color: now.color }] : [{ transform: was.transform, backgroundColor: was.backgroundColor }, { transform: now.transform, backgroundColor: now.backgroundColor }],
+        { duration: ms, easing: 'cubic-bezier(.2, .8, .2, 1)' }));
+    });
+    p.moves[0].onfinish = function () { if (paging === p) { stopPaging(); } };
+  }
+
+  function putAway(p, el) {
+    if (p.rooms) { el.remove(); return; }
+    el.classList.remove('beside');
+    el.style.transform = '';
+  }
+
+  // At rest at once, on the tab the sheet is on: a tap elsewhere, a sheet going away, or the end of the slide.
+  function stopPaging() {
+    var p = paging;
+    if (!p) { return; }
+    paging = null;
+    (p.moves || []).forEach(function (m) { m.cancel(); });
+    if (p.live) {
+      [p.beside[1], p.beside[-1]].forEach(function (el) { if (el) { putAway(p, el); } });
+      p.live.forEach(function (el) { el.style.transform = ''; el.classList.remove('beside'); });
+      p.panel.classList.remove('turning');
+      p.glide.remove();
+      p.tabs.bar.classList.remove('turning');
+      p.tabs.bar.querySelectorAll('[role="tab"]').forEach(function (t) { t.style.removeProperty('--lit'); });
+    }
+    p.done();
+  }
+
+  // Resolves once nothing slides any more.
+  function pagingOver() { return paging ? paging.over.then(pagingOver) : Promise.resolve(); }
+
+  // iOS lets a page hold back a scroll only where such a listener stood before the finger came down.
+  $('panel').addEventListener('touchmove', function () { }, { passive: false });
+  $('panel').addEventListener('touchstart', function (e) {
+    var panel = this, on = e.target, f = e.touches[0];
+    if (e.touches.length !== 1 || !sheet || f.clientX < PAGE_EDGE || !pagedFrom(on, panel)) { return; }
+    var mine = pageFinger = {}, held = null, x0 = f.clientX, y0 = f.clientY, id = f.identifier, last = x0, at = e.timeStamp, v = 0;
+    var ours = function (e) { return [].filter.call(e.changedTouches, function (t) { return t.identifier === id; })[0]; };
+    var leave = function () {
+      if (pageFinger === mine) { pageFinger = null; }
+      on.removeEventListener('touchmove', move);
+      on.removeEventListener('touchend', end);
+      on.removeEventListener('touchcancel', end);
+    };
+    function move(e) {
+      var t = ours(e);
+      if (held && paging !== held) { leave(); return; }
+      if (e.touches.length > 1) { leave(); if (held) { letPageGo(0); } return; }
+      if (!t) { return; }
+      if (!held) {
+        var x = Math.abs(t.clientX - x0), y = Math.abs(t.clientY - y0);
+        // Which way it goes is decided once. Until then a scroll must not start when it leans sideways: once it has, iOS
+        // won't hand the finger back. (A tap that trembles is left alone.)
+        if (Math.max(x, y) < PAGE_LOCK) { if (x >= 6 && x > y && e.cancelable) { e.preventDefault(); } return; }
+        if (x <= y * 1.2 || !e.cancelable || panel.classList.contains('dragging') || !startPaging(panel, t.clientX < x0 ? 1 : -1)) { leave(); return; }
+        held = paging;
+        // Its speed so far: the rest of a quick flick may come as one move, or none, while the tab beside is being drawn.
+        v = (t.clientX - x0) / Math.max(1, e.timeStamp - at);
+        x0 += t.clientX < x0 ? -PAGE_LOCK : PAGE_LOCK;
+      } else if (e.timeStamp > at) { v = 0.7 * (t.clientX - last) / (e.timeStamp - at) + 0.3 * v; }
+      e.preventDefault();
+      last = t.clientX;
+      at = e.timeStamp;
+      try { pageBy(last - x0); } catch (err) { leave(); stopPaging(); throw err; }
+    }
+    function end(e) {
+      if (!ours(e)) { return; }
+      leave();
+      if (!held || paging !== held) { return; }
+      dropClick(panel);
+      // A finger that stopped before letting go has no flick. A flick back the way it came takes it back.
+      var speed = e.timeStamp - at > 90 ? 0 : v, dx = last - x0, x = held.x;
+      var flick = Math.abs(speed) > PAGE_FLICK, way = flick ? (speed * dx > 0 ? (speed < 0 ? 1 : -1) : 0) : Math.abs(x) > held.wide / 3 ? (x < 0 ? 1 : -1) : 0;
+      // Whatever goes wrong, the sheet is never left standing half way.
+      try { letPageGo(e.type === 'touchend' && held.tabs.list[held.tabs.at + way] ? way : 0); } catch (err) { stopPaging(); throw err; }
+    }
+    // On what the finger touched, not on the sheet: an update may take it out of the sheet meanwhile, and what the finger
+    // does is then told to it alone.
+    on.addEventListener('touchmove', move, { passive: false });
+    on.addEventListener('touchend', end);
+    on.addEventListener('touchcancel', end);
+  }, { passive: true });
 
   $('scrim').addEventListener('click', closeSheet);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeSheet(); } });

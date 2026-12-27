@@ -110,6 +110,8 @@ export function live() { want.frame = null; if (view && view.live) { view.live()
 export function jumped() { if (view && view.jumped) { view.jumped(); } }
 // From 'above', or as the sensor with this number sees it ('eye').
 export function look(mode, number) { want.mode = mode; want.eye = number; if (view && view.look) { view.look(mode, number); } }
+// Draws it again at once: its picture can only be copied in the moment it was drawn.
+export function draw() { if (view && view.draw) { view.draw(); } }
 // Whether a tap on the floor marks where the user is; off takes the dot away.
 export function mark(on) { want.marking = on; if (view && view.mark) { view.mark(on); } }
 // The marked spot, with what every sensor saw then, as the server keeps it. at: the moment shown, or null for now.
@@ -774,6 +776,7 @@ function build(host, tell) {
   if (want.marking) { putSpot(null); }
   tick();
   const me = { close, show: showFrame, live: showLive, jumped: clearTrails, look: lookFrom, spot: spotSeen,
+    draw: () => renderer.render(scene, camera),
     mark: (on) => { if (!on) { putSpot(null); } } };
   return me;
 }
