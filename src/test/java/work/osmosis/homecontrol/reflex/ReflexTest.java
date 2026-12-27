@@ -155,24 +155,27 @@ class ReflexTest {
         }
     }
 
-    /** A timer the test fires by hand, so the off waits take no real time. Each room has its own ticket. */
+    /** A timer the test fires by hand, so the off waits take no real time: the clock moves on to when each was due. */
     static class HandTimer extends ScheduledThreadPoolExecutor {
-        record Ticket(Runnable command, ScheduledFuture<?> future) {
+        record Ticket(Runnable command, ScheduledFuture<?> future, Instant due) {
         }
 
         final List<Ticket> tickets = new ArrayList<>();
         /** The delay of the wait scheduled last. */
         long seconds;
 
-        HandTimer() {
+        final HandClock clock;
+
+        HandTimer(HandClock clock) {
             super(1);
+            this.clock = clock;
         }
 
         @Override
         public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
             seconds = unit.toSeconds(delay);
             ScheduledFuture<?> future = super.schedule(() -> { }, 1, TimeUnit.DAYS);
-            tickets.add(new Ticket(command, future));
+            tickets.add(new Ticket(command, future, clock.now.plusMillis(unit.toMillis(delay))));
             return future;
         }
 
@@ -186,10 +189,13 @@ class ReflexTest {
 
         /** Runs every wait still live, in the order they were scheduled. */
         void fire() {
-            List<Runnable> due = live();
+            List<Ticket> due = tickets.stream().filter(t -> !t.future().isCancelled()).toList();
             assertThat(due).as("an off timer is waiting").isNotEmpty();
             tickets.clear();
-            due.forEach(Runnable::run);
+            for (Ticket t : due) {
+                clock.now = clock.now.isBefore(t.due()) ? t.due() : clock.now;
+                t.command().run();
+            }
         }
     }
 
@@ -238,7 +244,7 @@ class ReflexTest {
     final FakeSensor radar = new FakeSensor();
     final Lights lights = new Lights(bulbs, 30, 10);
     final Sensors sensors = new Sensors(radar);
-    final HandTimer timer = new HandTimer();
+    final HandTimer timer = new HandTimer(clock);
     final List<Reflex.State> told = new ArrayList<>();
     /** Where the sensor stands for the test; the rule reads the same wherever that is. */
     Placement where = PLACED;
@@ -250,10 +256,15 @@ class ReflexTest {
         timer.shutdownNow();
     }
 
+    /** Where people are, by the one sensor. Most tests start with it already heard; the start itself has tests of its own. */
+    Presence presence(java.util.function.Supplier<Placement> place) {
+        Presence p = new Presence(sensors, place, clock);
+        p.settle = settle;
+        return p;
+    }
+
     Reflex reflex(String file) {
-        Reflex r = new Reflex(sensors, lights, new ObjectMapper(), () -> where, file, timer, clock);
-        // Most tests start with the sensor already heard; the start itself has tests of its own.
-        r.settle = settle;
+        Reflex r = new Reflex(presence(() -> where), lights, new ObjectMapper(), file, timer, clock);
         r.listen(() -> told.add(r.state()));
         return r;
     }
@@ -438,7 +449,7 @@ class ReflexTest {
      */
     @Test
     void theFirstReadingsAfterAStartAreTheStartingPointNotAnArrival() {
-        settle = Reflex.SETTLE;
+        settle = Presence.SETTLE;
         Reflex r = reflex("");
         radar.sees(false);
         at(SEAT);
@@ -446,7 +457,7 @@ class ReflexTest {
         assertThat(room(r, "Living room").present()).isTrue();
         assertThat(room(r, "Living room").waiting()).as("no off wait for someone sitting there").isFalse();
 
-        clock.pass(Reflex.SETTLE);
+        clock.pass(Presence.SETTLE);
         at(KITCHEN);
         assertThat(ons()).as("after that, coming in is coming in").containsExactly("Kitchen");
     }
@@ -498,8 +509,7 @@ class ReflexTest {
     Reflex handSet(Path dir, String file) {
         LightLog history = new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant);
         Lights kept = new Lights(bulbs, history, 30, 10);
-        Reflex r = new Reflex(sensors, kept, new ObjectMapper(), () -> where, file, timer, clock);
-        r.settle = 0;
+        Reflex r = new Reflex(presence(() -> where), kept, new ObjectMapper(), file, timer, clock);
         r.levelBy(room -> new Reflex.Level(203, 447, "80% for the evening"));
         radar.sees(false);
         at(SEAT);
@@ -556,7 +566,7 @@ class ReflexTest {
         timer.fire();
         bulbs.on = false;
         at(BEDROOM);
-        assertThat(bulbs.readied).as("just switched off: the bulbs may still be fading").isEmpty();
+        assertThat(bulbs.readied).as("just switched off: the bulbs may still be fading").doesNotContain("Living room 127 447");
         clock.pass(Reflex.READY_AFTER + Reflex.READY_EVERY);
         at(BEDROOM);
         assertThat(bulbs.readied).containsExactlyInAnyOrder("Living room 127 447", "Kitchen 127 447");
@@ -584,8 +594,7 @@ class ReflexTest {
     void aRoomKeepingAWhiteSceneIsLeftReadyForIt(@TempDir Path dir) {
         LightLog history = new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant);
         Lights kept = new Lights(bulbs, history, 30, 10);
-        Reflex r = new Reflex(sensors, kept, new ObjectMapper(), () -> where, "", timer, clock);
-        r.settle = 0;
+        Reflex r = new Reflex(presence(() -> where), kept, new ObjectMapper(), "", timer, clock);
         r.readyBy(room -> new Reflex.Level(254, 366, "full for the day"));
         Scenes.Scene relax = Scenes.find("relax");
         bulbs.level = relax.brightness();
@@ -651,10 +660,9 @@ class ReflexTest {
         assertThat(Files.readString(file)).as("kept on the disk").contains("\"picked\"");
 
         LightLog history = new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant);
-        Reflex taking = new Reflex(sensors, new Lights(bulbs, history, 30, 10), new ObjectMapper(), () -> where,
+        Reflex taking = new Reflex(presence(() -> where), new Lights(bulbs, history, 30, 10), new ObjectMapper(),
                 file.toString(), timer, clock);
         taking.take();
-        taking.settle = 0;
         taking.levelBy(room -> new Reflex.Level(203, 447, "80% for the evening"));
         radar.sees(false);
         at(KITCHEN);
@@ -820,12 +828,12 @@ class ReflexTest {
         r.apply(new Reflex.Request("Kitchen", false, null));
         bulbs.on = true;
         radar.sees(false);
-        assertThat(timer.seconds).isEqualTo(Reflex.STILL_HOLD);
+        assertThat(timer.seconds).isEqualTo(Presence.STILL_HOLD);
         clock.pass(21);
         radar.still(7, 6);
-        clock.pass(Reflex.STILL_HOLD - 21);
+        clock.pass(Presence.STILL_HOLD - 21);
         timer.fire();
-        assertThat(offs()).as("still sitting there %s s after the start", Reflex.STILL_HOLD).isEmpty();
+        assertThat(offs()).as("still sitting there %s s after the start", Presence.STILL_HOLD).isEmpty();
         assertThat(r.state().keptOn()).isEqualTo(Reflex.STILL);
         clock.pass(21);
         timer.fire();
@@ -1089,7 +1097,7 @@ class ReflexTest {
     @Test
     void anotherRoomIsRefused() {
         Reflex r = reflex("");
-        assertThatThrownBy(() -> r.apply(new Reflex.Request("Bedroom", true, null))).isInstanceOf(Reflex.Refused.class);
+        assertThatThrownBy(() -> r.apply(new Reflex.Request("Bathroom", true, null))).isInstanceOf(Reflex.Refused.class);
     }
 
     @Test
@@ -1107,7 +1115,10 @@ class ReflexTest {
         assertThat(r.state().follow()).isFalse();
         assertThat(r.state().kitchen()).isFalse();
         assertThat(r.state().offAfter()).isEqualTo(120);
+        assertThat(r.state().auto()).as("a file from before the bedroom could follow").containsEntry("Bedroom", false);
         r.apply(new Reflex.Request("Kitchen", true, null));
+        r.apply(new Reflex.Request("Bedroom", true, null));
+        assertThat(reflex(file.toString()).state().auto()).containsEntry("Bedroom", true).containsEntry("Living room", false);
         assertThat(Files.readString(file, StandardCharsets.UTF_8)).contains("\"follow\":false").contains("\"kitchen\":true")
                 .contains("\"offAfter\":120");
     }
@@ -1291,7 +1302,7 @@ class ReflexTest {
         assertThat(ons()).containsExactlyInAnyOrder("Living room", "Kitchen");
         assertThat(room(r, "Living room").present()).isTrue();
         assertThat(room(r, "Kitchen").present()).isTrue();
-        assertThat(r.areas(sensors.reading())).as("still the living room on the map").containsExactly("LIVING_ROOM");
+        assertThat(presence(() -> where).areas(sensors.reading())).as("still the living room on the map").containsExactly("LIVING_ROOM");
     }
 
     @Test
@@ -1360,8 +1371,8 @@ class ReflexTest {
         assertThat(bulbs.changes.stream().filter(c -> !c.on()).toList()).as("no switch-off").isEmpty();
         assertThat(r.state().keptOn()).isEqualTo(Reflex.STILL);
         assertThat(timer.pending()).as("it looks again once the still sign is a hold old").isTrue();
-        assertThat(timer.seconds).isEqualTo(Reflex.STILL_HOLD - half);
-        clock.pass(Reflex.STILL_HOLD - half);
+        assertThat(timer.seconds).isEqualTo(Presence.STILL_HOLD - half);
+        clock.pass(Presence.STILL_HOLD - half);
         timer.fire();
         assertThat(bulbs.changes.get(bulbs.changes.size() - 1).on()).as("off a hold after the last still sign").isFalse();
     }
@@ -1377,9 +1388,9 @@ class ReflexTest {
         assertThat(r.state().keptOn()).isEqualTo(Reflex.STILL);
         clock.pass(21 - Reflex.DEFAULT_OFF_AFTER);
         radar.still(7, 9);
-        clock.pass(Reflex.STILL_HOLD - 21);
+        clock.pass(Presence.STILL_HOLD - 21);
         timer.fire();
-        assertThat(offs()).as("still sitting there %s s on", Reflex.STILL_HOLD).isEmpty();
+        assertThat(offs()).as("still sitting there %s s on", Presence.STILL_HOLD).isEmpty();
         clock.pass(21);
         timer.fire();
         assertThat(offs()).as("off a hold after the last still sign").containsExactly("Living room");
@@ -1397,9 +1408,8 @@ class ReflexTest {
         radar.lost();
         radar.still(5, 6);
         clock.pass(59);
-        timer.fire();
+        radar.still(5, 0);
         assertThat(offs()).isEmpty();
-        clock.pass(1);
         timer.fire();
         assertThat(offs()).containsExactly("Living room");
     }
@@ -1428,8 +1438,7 @@ class ReflexTest {
      */
     @Test
     void sittingBesideTheSensorLightsTheRoomItStandsInNotTheKitchen() {
-        Reflex r = new Reflex(sensors, lights, new ObjectMapper(), () -> new Placement(2.5, 0.5, 0.8, 80), "", timer, clock);
-        r.settle = 0;
+        Reflex r = new Reflex(presence(() -> new Placement(2.5, 0.5, 0.8, 80)), lights, new ObjectMapper(), "", timer, clock);
         radar.sees(false);
         radar.at(-900, 900);
         radar.at(-400, 700);
@@ -1491,13 +1500,14 @@ class ReflexTest {
     @Test
     void theStillSignalAloneStopsCountingTwoHoursAfterAnyoneWasTracked() {
         livingRoomWaiting(SHARED_END);
-        for (int s = 0; s < Reflex.STILL_ALONE_MAX; s += Reflex.DEFAULT_OFF_AFTER) {
+        Instant until = clock.now.plusSeconds(Presence.STILL_ALONE_MAX - Presence.STILL_HOLD);
+        while (clock.now.isBefore(until)) {
             radar.still(5, 6);
-            clock.pass(Reflex.DEFAULT_OFF_AFTER - 1);
-            timer.fire();
-            assertThat(bulbs.changes.stream().filter(c -> !c.on()).toList()).as("kept on at %s s", s).isEmpty();
             clock.pass(1);
+            timer.fire();
+            assertThat(bulbs.changes.stream().filter(c -> !c.on()).toList()).as("kept on at %s", clock.now).isEmpty();
         }
+        clock.pass(Presence.STILL_HOLD);
         radar.still(5, 7);
         timer.fire();
         assertThat(bulbs.changes.get(bulbs.changes.size() - 1).on()).as("something that echoes like a person").isFalse();

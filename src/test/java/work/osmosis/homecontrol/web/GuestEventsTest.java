@@ -225,13 +225,13 @@ class GuestEventsTest {
         List<String[]> first = events(guest);
         assertThat(first).extracting(e -> e[0]).containsExactly("house", "used", "follow");
         JsonNode follow = JSON.readTree(first.get(2)[1]);
-        assertThat(follow.propertyNames()).containsExactlyInAnyOrder("follow", "kitchen");
+        assertThat(follow.propertyNames()).containsExactlyInAnyOrder("follow", "kitchen", "auto");
 
         // The guest switches every room the other way; their own page hears of it, and of nothing else.
         boolean was = follow.get("follow").booleanValue();
         mvc.perform(post("/api/reflex").cookie(SIGNED_IN).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"room\":\"All\",\"follow\":" + !was + "}")).andExpect(status().isOk());
-        String after = "{\"follow\":" + !was + ",\"kitchen\":" + !was + "}";
+        String after = "{\"follow\":" + !was + ",\"kitchen\":" + !was + ",";
         waitFor(() -> body(guest).contains(after), "the guest to hear the rooms now " + (was ? "no longer follow" : "follow"));
         assertThat(events(guest)).filteredOn(e -> e[0].equals("follow")).hasSize(2);
         mvc.perform(post("/api/reflex").cookie(SIGNED_IN).with(csrf()).contentType(MediaType.APPLICATION_JSON)

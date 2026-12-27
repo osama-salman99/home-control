@@ -9,11 +9,20 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   whites, a night light and fifteen colour scenes spread over a room's bulbs). A press-and-hold ring offers the
   house's five most used scenes, the same in every room, kept up to date live. Changes show at once and are confirmed by the bulbs' own reports, streamed to the page.
 - **Auto lights.** With ESPHome radar sensors (an LD2450 tracker, optionally an LD2412 range radar)
-  and a floor plan, the living room and the kitchen switch on when someone walks in and off a few seconds after the
-  last person leaves. Each room goes by the sensor that hangs in it, on the very message that has someone walk over its
-  line; the other rooms' sensors confirm it or say the person is really next door, and stand in while it does not
-  answer. A room without a sensor goes by what the others see of it. Each room has its own "Auto lights" switch.
-  Someone sitting still is held by their own room's range radar, and an echo that never moves is not taken for an arrival.
+  and a floor plan, a room on Auto switches on when someone walks in and off a few seconds after the last person leaves.
+  It is one line in one direction: the sensors say what they see, `Presence` decides from all of it where people are, and
+  `Reflex` switches the lights by that, on the very message that brought the news. The lights never know which sensor saw
+  someone, so one can be added, moved or lost without touching them.
+  - For each room `Presence` says someone is in it, nobody is, or it cannot tell. The sensor in the room has the clear view and
+    counts most; the others see through walls, confirm it, say the person is really next door, and stand in while it does not
+    answer. Someone sitting still is felt by the range radar, and an echo that never moves is no arrival.
+  - A room it cannot tell anything of is left as it is.
+  - **Light ahead** lights the living room or the kitchen just before someone walks in, when two sensors agree on their path. If
+    nobody comes in within 3 seconds it goes off again, and that way in is ignored for 30 seconds. It has its own switch, off until you switch it on.
+  - **The bedroom** is off Auto until you switch it on, and never lights ahead. Only someone coming in through its door lights
+    it, never someone already in it or in bed. While it is dark with someone in it nobody lights it, until the only
+    one in it is seen to leave, it has been empty for a minute, or it is lit by hand.
+    Lit, it stays on while anyone rests in it: nobody last seen away from its door is taken to have left.
 - **Time of day.** A room the sensor switches on comes on at the level for the part of the day: full by day, less
   in the evening, just enough to find your way at night. Day follows the sun when the home's location is known,
   otherwise the clock.

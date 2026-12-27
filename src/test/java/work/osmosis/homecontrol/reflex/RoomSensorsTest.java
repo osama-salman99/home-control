@@ -13,11 +13,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.lights.House;
+import work.osmosis.homecontrol.lights.Light;
 import work.osmosis.homecontrol.lights.LightLog;
 import work.osmosis.homecontrol.lights.Lights;
+import work.osmosis.homecontrol.lights.Room;
 import work.osmosis.homecontrol.placement.Placement;
 import work.osmosis.homecontrol.sensor.Reading;
-import work.osmosis.homecontrol.sensor.Sensors;
 
 /** The lights rule in a home with a sensor in every room, each hanging in a corner of its own. */
 class RoomSensorsTest {
@@ -34,10 +36,22 @@ class RoomSensorsTest {
     static final double[] SHORT_OF_THE_LINE = {2.0, 5.8}, PAST_THE_LINE = {2.0, 6.1};
 
     final ReflexTest.HandClock clock = new ReflexTest.HandClock();
-    final ReflexTest.FakeLights bulbs = new ReflexTest.FakeLights();
-    final ReflexTest.HandTimer timer = new ReflexTest.HandTimer();
+    /** The living room, the kitchen and a bulb in the bedroom. */
+    final ReflexTest.FakeLights bulbs = new ReflexTest.FakeLights() {
+        @Override
+        public House house() {
+            House h = super.house();
+            List<Room> rooms = new ArrayList<>(h.rooms());
+            rooms.add(new Room("Bedroom", List.of("Bedroom 1")));
+            List<Light> all = new ArrayList<>(h.lights());
+            all.add(light("Bedroom 1"));
+            return new House(h.link(), h.linkSince(), rooms, all);
+        }
+    };
+    final ReflexTest.HandTimer timer = new ReflexTest.HandTimer(clock);
     final Map<Integer, ReflexTest.FakeSensor> radars = new TreeMap<>();
     Lights lights;
+    Presence home;
     Reflex rule;
 
     @BeforeEach
@@ -45,7 +59,7 @@ class RoomSensorsTest {
         lights = new Lights(bulbs, new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant), 30, 10);
         bulbs.tracks = true;
         PLACES.keySet().forEach(n -> radars.put(n, new ReflexTest.FakeSensor()));
-        rule = new Reflex(new Sensors(radars.get(LIVING)), new Reflex.Eyes() {
+        home = new Presence(new Presence.Eyes() {
             @Override
             public List<Integer> numbers() {
                 return List.copyOf(radars.keySet());
@@ -75,8 +89,9 @@ class RoomSensorsTest {
             public void watch(IntConsumer onReading) {
                 radars.forEach((n, r) -> r.watch(() -> onReading.accept(n)));
             }
-        }, lights, new ObjectMapper(), "", timer, clock);
-        rule.settle = 0;
+        }, null, clock);
+        home.settle = 0;
+        rule = new Reflex(home, lights, new ObjectMapper(), "", timer, clock);
         radars.values().forEach(r -> r.sees(false));
     }
 
@@ -161,7 +176,7 @@ class RoomSensorsTest {
     @Test
     void anotherRoomsSensorLightsARoomWhoseOwnDoesNotAnswer() {
         radars.get(COOKING).offline();
-        assertThat(room("Kitchen").sensorOnline()).isFalse();
+        assertThat(room("Kitchen").watch().sensorOnline()).isFalse();
         sees(LIVING, COUNTER);
         assertThat(switched(true)).as("one sighting that has not moved").isEmpty();
         walks(LIVING, STEP_FROM_COUNTER);
@@ -234,7 +249,7 @@ class RoomSensorsTest {
         assertThat(switched(false)).isEmpty();
         assertThat(room("Kitchen").keptOn()).isEqualTo(Reflex.STILL);
         nobodyStill(COOKING);
-        clock.pass(Reflex.STILL_HOLD);
+        clock.pass(Presence.STILL_HOLD);
         timer.fire();
         assertThat(switched(false)).containsExactly("Kitchen");
     }
@@ -275,7 +290,7 @@ class RoomSensorsTest {
         rule.apply(new Reflex.Request(null, null, 1));
         walks(COOKING, STEP_FROM_COUNTER, COUNTER);
         radars.get(COOKING).lost();
-        assertThat(timer.seconds).isEqualTo(Reflex.LOST_WAIT);
+        assertThat(timer.seconds).isEqualTo(Presence.LOST_WAIT);
         walks(LIVING, STEP_FROM_SEAT, SEAT);
         assertThat(timer.seconds).as("seen walking in the living room: the wait as it is set").isLessThanOrEqualTo(1);
     }
@@ -301,8 +316,8 @@ class RoomSensorsTest {
         Reflex.State s = rule.state();
         assertThat(s.rooms().keySet()).containsExactly("Living room", "Kitchen", "Bedroom");
         assertThat(s.auto()).containsExactly(Map.entry("Living room", true), Map.entry("Kitchen", true), Map.entry("Bedroom", false));
-        assertThat(s.rooms().values().stream().map(Reflex.Where::sensor)).containsExactly(LIVING, COOKING, SLEEPING);
-        assertThat(s.rooms().values().stream().allMatch(Reflex.Where::sensorOnline)).isTrue();
+        assertThat(s.rooms().values().stream().map(w -> w.watch().sensor())).containsExactly(LIVING, COOKING, SLEEPING);
+        assertThat(s.rooms().values().stream().allMatch(w -> w.watch().sensorOnline())).isTrue();
     }
 
     @Test
@@ -311,6 +326,351 @@ class RoomSensorsTest {
         assertThat(room("Bedroom").present()).isTrue();
         rule.told(FloorPlan.Room.BEDROOM);
         assertThat(room("Bedroom").present()).isTrue();
-        assertThat(bulbs.sent).isEmpty();
+        assertThat(bulbs.sent).as("it does not follow until someone says so").isEmpty();
+    }
+
+    /** From the living room to the bed, through the bedroom's door, as the bedroom's sensor reads it. */
+    void walksToBed(int slot) {
+        for (double[] s : new double[][] {{4.6, 2.8}, {5.2, 2.8}, {5.8, 2.8}, {6.4, 2.9}, {7.0, 3.1}, BED}) {
+            sees(SLEEPING, slot, s);
+            clock.now = clock.now.plusMillis(300);
+        }
+    }
+
+    void walksOut() {
+        walks(SLEEPING, STEP_FROM_BED, new double[] {6.9, 2.8}, new double[] {6.3, 2.8}, new double[] {5.7, 2.8}, new double[] {5.1, 2.8},
+                new double[] {4.5, 2.8});
+        radars.get(SLEEPING).lost();
+    }
+
+    /** The bedroom follows, and has been empty for as long as it takes to know that nobody sleeps there. */
+    void bedroomFollows() {
+        rule.apply(new Reflex.Request("Bedroom", true, null));
+        empty(Reflex.REST_EMPTY + 1);
+    }
+
+    /** Nobody in the bedroom for some seconds, its sensor answering all the while. */
+    void empty(int seconds) {
+        for (int i = 0; i < seconds; i++) {
+            clock.pass(1);
+            nobodyStill(SLEEPING);
+        }
+    }
+
+    /** The page puts out the bedroom's light. */
+    void lightOut() {
+        lights.apply(new Lights.Request("Bedroom", "room", false, null, null, null, null), LightLog.Source.page("iPhone"));
+        clock.pass(2);
+        nobodyStill(SLEEPING);
+    }
+
+    /** How often the rule (or a hand) has lit the bedroom. */
+    long bedroomLit() {
+        return switched(true).stream().filter("Bedroom"::equals).count();
+    }
+
+    @Test
+    void aBedroomThatFollowsLightsAndGoesOffLikeAnyRoom() {
+        bedroomFollows();
+        assertThat(rule.state().auto()).containsEntry("Bedroom", true);
+        walksToBed(1);
+        assertThat(bedroomLit()).isEqualTo(1);
+        walksOut();
+        assertThat(room("Bedroom").present()).isFalse();
+        assertThat(timer.seconds).isEqualTo(Reflex.DEFAULT_OFF_AFTER);
+        clock.pass(Reflex.DEFAULT_OFF_AFTER);
+        timer.fire();
+        assertThat(switched(false)).contains("Bedroom");
+        walksToBed(1);
+        assertThat(bedroomLit()).as("back soon, having been seen to leave").isEqualTo(2);
+    }
+
+    /** Light out, asleep: turning over, and the tracker losing and finding the sleeper all night. */
+    @Test
+    void aSleeperTurningOverNeverLightsTheBedroom() {
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        for (int i = 0; i < 40; i++) {
+            radars.get(SLEEPING).lost();
+            for (int s = 0; s < 3; s++) {
+                clock.pass(20);
+                still(SLEEPING);
+            }
+            nobodyStill(SLEEPING);
+            walks(SLEEPING, BED, STEP_FROM_BED, new double[] {7.0, 2.8}, BED);
+        }
+        assertThat(bedroomLit()).isEqualTo(1);
+        assertThat(room("Bedroom").present()).isTrue();
+    }
+
+    /** Even when every sign of the sleeper is gone for minutes, someone turning up in the bed did not walk in. */
+    @Test
+    void someoneTurningUpInTheMiddleOfTheBedroomDidNotWalkIn() {
+        bedroomFollows();
+        walks(SLEEPING, BED, STEP_FROM_BED, new double[] {7.0, 2.8}, BED);
+        assertThat(room("Bedroom").present()).isTrue();
+        assertThat(bedroomLit()).isZero();
+    }
+
+    /** Nobody leaves the bedroom but by its door: not felt for minutes on end, they lie very still. */
+    @Test
+    void aLitBedroomStaysLitOverSomeoneNoRadarFeels() {
+        bedroomFollows();
+        walksToBed(1);
+        assertThat(bedroomLit()).isOne();
+        radars.get(SLEEPING).lost();
+        unfelt(5);
+        assertThat(switched(false)).doesNotContain("Bedroom");
+        assertThat(home.now().rooms().get(FloorPlan.Room.BEDROOM).is()).isEqualTo(Presence.Is.SOMEONE);
+        // Seen walking in the kitchen, with nothing felt in here since: they got up after all.
+        walks(COOKING, STEP_FROM_COUNTER, COUNTER, STEP_FROM_COUNTER);
+        unfelt(3);
+        assertThat(switched(false)).contains("Bedroom");
+    }
+
+    /** Nothing felt in the bedroom for some minutes, whatever waits meanwhile running out when due. */
+    void unfelt(int minutes) {
+        for (int i = 0; i < minutes; i++) {
+            empty(60);
+            if (!timer.live().isEmpty()) {
+                timer.fire();
+            }
+        }
+    }
+
+    /** The bed stands against the wall: someone turning over in it can be read next door for a moment, and then back. */
+    @Test
+    void someoneReadThroughTheWallAndBackInBedDidNotWalkIn() {
+        bedroomFollows();
+        walks(SLEEPING, new double[] {3.6, 1.1}, new double[] {4.1, 1.1}, new double[] {4.6, 1.1}, new double[] {5.1, 1.1}, new double[] {5.7, 1.1},
+                new double[] {6.1, 1.1});
+        assertThat(room("Bedroom").present()).isTrue();
+        assertThat(bedroomLit()).isZero();
+    }
+
+    @Test
+    void aSecondPersonComingInDoesNotLightASleeper() {
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        radars.get(SLEEPING).lost();
+        still(SLEEPING);
+        walksToBed(2);
+        assertThat(bedroomLit()).isEqualTo(1);
+        // Nor once the first has not been felt for longer than the hold: the room has not been empty for a minute.
+        radars.get(SLEEPING).lost(2);
+        still(SLEEPING);
+        empty(Reflex.REST_EMPTY - 5);
+        walksToBed(2);
+        assertThat(bedroomLit()).isEqualTo(1);
+    }
+
+    @Test
+    void aBedroomPutOutByHandLightsAgainOnceTheyHaveLeftAndComeBack() {
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        assertThat(bedroomLit()).isEqualTo(1);
+        walksOut();
+        empty(5);
+        walksToBed(1);
+        assertThat(bedroomLit()).isEqualTo(2);
+    }
+
+    /** One of two goes out and comes back: the other may be asleep in there, felt or not, until it has been empty for a minute. */
+    @Test
+    void oneOfTwoComingBackDoesNotLightTheOther() {
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        radars.get(SLEEPING).lost();
+        walksToBed(2);
+        radars.get(SLEEPING).lost(2);
+        walksOut();
+        empty(Reflex.REST_EMPTY - 5);
+        walksToBed(1);
+        assertThat(bedroomLit()).isEqualTo(1);
+        walksOut();
+        empty(Reflex.REST_EMPTY + 5);
+        walksToBed(1);
+        assertThat(bedroomLit()).isEqualTo(2);
+    }
+
+    /** Lit by hand again, the night is over: the next time it empties and fills it lights as usual. */
+    @Test
+    void aBedroomLitByHandFollowsAgain() {
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        lights.apply(new Lights.Request("Bedroom", "room", true, null, null, null, null), LightLog.Source.page("iPhone"));
+        empty(2);
+        walksOut();
+        clock.pass(Reflex.DEFAULT_OFF_AFTER);
+        timer.fire();
+        assertThat(room("Bedroom").lastAction().did()).isEqualTo("off");
+        walksToBed(1);
+        assertThat(room("Bedroom").lastAction().did()).as("back as it was set by hand").isEqualTo("on");
+    }
+
+    /** A new release starting in the night does not know who sleeps there. */
+    @Test
+    void aStartNeverLightsTheBedroomBeforeItKnowsItIsEmpty() {
+        rule.apply(new Reflex.Request("Bedroom", true, null));
+        walksToBed(1);
+        assertThat(bedroomLit()).isZero();
+    }
+
+    /** Following switched on, or "Where are you?" answered, from the bed in the dark: neither is a switch. */
+    @Test
+    void neitherAnAnswerNorTheSwitchLightsSomeoneInTheDark() {
+        walksToBed(1);
+        empty(2);
+        rule.apply(new Reflex.Request("Bedroom", true, null));
+        rule.told(FloorPlan.Room.BEDROOM);
+        assertThat(bedroomLit()).isZero();
+    }
+
+    /** Lying down, the tracker loses them and slides them on through the wall: nobody left. */
+    @Test
+    void someoneSlidThroughTheBedroomsWallHasNotLeft() {
+        bedroomFollows();
+        walksToBed(1);
+        walks(SLEEPING, new double[] {7.0, 4.6}, new double[] {6.4, 4.8}, new double[] {5.8, 4.9}, new double[] {5.0, 5.0},
+                new double[] {4.4, 5.0});
+        radars.get(SLEEPING).lost();
+        still(SLEEPING);
+        clock.pass(Reflex.DEFAULT_OFF_AFTER);
+        timer.fire();
+        assertThat(switched(false)).doesNotContain("Bedroom");
+        assertThat(room("Bedroom").keptOn()).isEqualTo(Reflex.STILL);
+    }
+
+    /** Two sensors at once have someone at each of these spots, a tenth of a second apart. */
+    void bothSee(int one, int other, double[]... spots) {
+        for (double[] s : spots) {
+            sees(one, s);
+            sees(other, new double[] {s[0] + 0.1, s[1]});
+            clock.now = clock.now.plusMillis(100);
+        }
+    }
+
+    /** Long enough after the start to know that nobody sits still anywhere. */
+    void knownEmpty() {
+        rule.apply(new Reflex.Request(null, null, null, true));
+        clock.pass(Presence.STILL_HOLD);
+        radars.values().forEach(r -> r.sees(false));
+        timer.fire();
+    }
+
+    /** Out of the kitchen at 1.5 m/s, the last step still a good half metre short of the living room. */
+    static final double[][] TO_THE_LIVING_ROOM = {{2.0, 7.35}, {2.0, 7.2}, {2.0, 7.05}, {2.0, 6.9}, {2.0, 6.75}, {2.0, 6.6}};
+
+    @Test
+    void someoneWalkingUpToARoomLightsItBeforeTheyAreIn() {
+        knownEmpty();
+        bothSee(COOKING, LIVING, TO_THE_LIVING_ROOM);
+        assertThat(room("Living room").present()).isFalse();
+        assertThat(switched(true)).as("lit for them already").containsExactly("Kitchen", "Living room");
+        bothSee(COOKING, LIVING, new double[] {2.0, 6.4}, new double[] {2.0, 6.2}, new double[] {2.0, 5.9}, new double[] {2.0, 5.7}, new double[] {2.0, 5.5});
+        assertThat(room("Living room").present()).isTrue();
+        assertThat(switched(true)).as("in it now: nothing is sent again").containsExactly("Kitchen", "Living room");
+        clock.pass(Reflex.AHEAD_FOR);
+        assertThat(timer.live()).as("they came").isEmpty();
+    }
+
+    @Test
+    void aRoomLitAheadGoesOffAgainWhenNobodyComesIn() {
+        knownEmpty();
+        bothSee(COOKING, LIVING, TO_THE_LIVING_ROOM);
+        assertThat(timer.seconds).isEqualTo(Reflex.AHEAD_FOR);
+        timer.fire();
+        assertThat(switched(false)).as("at once, not after the off wait").containsExactly("Living room");
+        radars.get(LIVING).lost();
+        radars.get(COOKING).lost();
+        clock.pass(5);
+        bothSee(COOKING, LIVING, TO_THE_LIVING_ROOM);
+        assertThat(switched(true)).as("not from that side again so soon").containsExactly("Kitchen", "Living room");
+        radars.get(LIVING).lost();
+        radars.get(COOKING).lost();
+        clock.pass(Reflex.AHEAD_NOT);
+        bothSee(COOKING, LIVING, TO_THE_LIVING_ROOM);
+        assertThat(switched(true).stream().filter("Living room"::equals)).hasSize(2);
+    }
+
+    @Test
+    void lightAheadIsOffUntilSwitchedOn() {
+        assertThat(rule.state().ahead()).isFalse();
+        knownEmpty();
+        assertThat(rule.state().ahead()).isTrue();
+        rule.apply(new Reflex.Request(null, null, null, false));
+        assertThat(rule.state().ahead()).isFalse();
+        bothSee(COOKING, LIVING, TO_THE_LIVING_ROOM);
+        assertThat(switched(true)).containsExactly("Kitchen");
+    }
+
+    /** One sensor alone is too often wrong on where someone is, and a line runs on through a wall. */
+    @Test
+    void nobodyIsExpectedOnOneSensorsWordNorThroughAWall() {
+        knownEmpty();
+        walks(COOKING, TO_THE_LIVING_ROOM);
+        assertThat(switched(true)).containsExactly("Kitchen");
+        bothSee(SLEEPING, LIVING, new double[] {7.0, 1.2}, new double[] {6.85, 1.2}, new double[] {6.7, 1.2}, new double[] {6.55, 1.2},
+                new double[] {6.4, 1.2}, new double[] {6.25, 1.2});
+        assertThat(switched(true)).containsExactly("Kitchen");
+    }
+
+    /** That end counts for the kitchen once someone is there, but many who head for it never go on. */
+    @Test
+    void headingForTheEndTheLivingRoomSharesDoesNotLightTheKitchenAhead() {
+        knownEmpty();
+        bothSee(COOKING, LIVING, new double[] {2.0, 3.85}, new double[] {2.0, 4.0}, new double[] {2.0, 4.15}, new double[] {2.0, 4.3},
+                new double[] {2.0, 4.45}, new double[] {2.0, 4.6});
+        assertThat(switched(true)).containsExactly("Living room");
+        bothSee(COOKING, LIVING, new double[] {2.0, 4.75}, new double[] {2.0, 4.9});
+        assertThat(switched(true)).as("now their path ends in the kitchen itself").containsExactly("Living room", "Kitchen");
+    }
+
+    @Test
+    void aRoomPutOutByHandIsNotLitAhead() {
+        knownEmpty();
+        lights.apply(new Lights.Request("Living room", "room", false, null, null, null, null), LightLog.Source.page("iPhone"));
+        bothSee(COOKING, LIVING, TO_THE_LIVING_ROOM);
+        assertThat(switched(true)).containsExactly("Kitchen");
+    }
+
+    /** Someone may be asleep in there. */
+    @Test
+    void theBedroomIsNeverLitAhead() {
+        knownEmpty();
+        bedroomFollows();
+        bothSee(SLEEPING, LIVING, new double[] {4.0, 2.8}, new double[] {4.15, 2.8}, new double[] {4.3, 2.8}, new double[] {4.45, 2.8},
+                new double[] {4.6, 2.8}, new double[] {4.75, 2.8}, new double[] {4.9, 2.8});
+        assertThat(bedroomLit()).isZero();
+    }
+
+    /** The last sensor with any view of the kitchen is gone: whoever is in it cannot be told, so its light stays. */
+    @Test
+    void aRoomNoSensorHasAViewOfIsLeftAsItIs() {
+        walks(COOKING, STEP_FROM_COUNTER, COUNTER);
+        radars.get(COOKING).lost();
+        radars.get(COOKING).offline();
+        radars.get(LIVING).offline();
+        assertThat(home.now().rooms().get(FloorPlan.Room.KITCHEN).is()).isEqualTo(Presence.Is.UNKNOWN);
+        for (int i = 0; i < 100; i++) {
+            clock.pass(60);
+            nobodyStill(SLEEPING);
+        }
+        timer.fire();
+        assertThat(switched(false)).doesNotContain("Kitchen");
+    }
+
+    @Test
+    void everyRoomFollowsOrStopsTogether() {
+        rule.apply(new Reflex.Request("All", true, null));
+        assertThat(rule.state().auto().values()).containsOnly(true);
+        assertThat(rule.following().auto()).isEqualTo(rule.state().auto());
+        rule.apply(new Reflex.Request("All", false, null));
+        assertThat(rule.state().auto().values()).containsOnly(false);
     }
 }

@@ -27,6 +27,7 @@ import work.osmosis.homecontrol.lights.Room;
 import work.osmosis.homecontrol.reflex.FloorPlan;
 import work.osmosis.homecontrol.reflex.PastPeople;
 import work.osmosis.homecontrol.reflex.People;
+import work.osmosis.homecontrol.reflex.Presence;
 import work.osmosis.homecontrol.reflex.Reflex;
 
 /**
@@ -108,6 +109,7 @@ public class Feedback {
     static final long LIVE_MS = 2000;
 
     private final Sensors sensors;
+    private final Presence presence;
     private final Reflex reflex;
     private final LightGateway lights;
     private final History history;
@@ -122,17 +124,17 @@ public class Feedback {
     private double tokens = BURST;
     private long last = System.nanoTime();
 
-    Feedback(Sensors sensors, Reflex reflex, LightGateway lights, History history, ObjectMapper json, String file) {
-        this(sensors, reflex, lights, history, json, file, null, Map::of, at -> Map.of());
+    Feedback(Sensors sensors, Presence presence, Reflex reflex, LightGateway lights, History history, ObjectMapper json, String file) {
+        this(sensors, presence, reflex, lights, history, json, file, null, Map::of, at -> Map.of());
     }
 
     @Autowired
-    public Feedback(Sensors sensors, Reflex reflex, LightGateway lights, History history, ObjectMapper json,
+    public Feedback(Sensors sensors, Presence presence, Reflex reflex, LightGateway lights, History history, ObjectMapper json,
                     @Value("${home.sensor.feedback-file:data/feedback.jsonl}") String file, WhereAsk asks,
-                    MoreSensors more, HomePresence presence, People people, Recordings recordings, PastPeople pastPeople) {
-        this(sensors, reflex, lights, history, json, file, asks, () -> home(presence.sensors(), more.live(), people.now()), at -> {
+                    MoreSensors more, HomePresence home, People people, Recordings recordings, PastPeople pastPeople) {
+        this(sensors, presence, reflex, lights, history, json, file, asks, () -> home(home.sensors(), more.live(), people.now()), at -> {
             Map<Integer, Reading> then = recordings.at(at);
-            return home(presence.sensors(then), then.entrySet().stream()
+            return home(home.sensors(then), then.entrySet().stream()
                     .map(e -> new MoreSensors.Live(e.getKey(), MoreSensors.Seen.of(e.getValue()))).toList(), pastPeople.at(at, then));
         });
     }
@@ -145,12 +147,13 @@ public class Feedback {
         return home;
     }
 
-    Feedback(Sensors sensors, Reflex reflex, LightGateway lights, History history, ObjectMapper json, String file, WhereAsk asks,
+    Feedback(Sensors sensors, Presence presence, Reflex reflex, LightGateway lights, History history, ObjectMapper json, String file, WhereAsk asks,
              Supplier<Map<String, Object>> home, LongFunction<Map<String, Object>> homeThen) {
         this.asks = asks;
         this.home = home;
         this.homeThen = homeThen;
         this.sensors = sensors;
+        this.presence = presence;
         this.reflex = reflex;
         this.lights = lights;
         this.history = history;
@@ -172,8 +175,8 @@ public class Feedback {
         line.put("said", said);
         line.put("summary", sensors.summary());
         line.put("sensor", reading);
-        line.put("areas", reflex.areas(reading));
-        line.put("placement", reflex.placement());
+        line.put("areas", presence.areas(reading));
+        line.put("placement", presence.placement());
         line.put("reflex", reflex.state());
         line.put("lights", lit());
         everySensor(line, home.get());

@@ -22,6 +22,7 @@ import work.osmosis.homecontrol.lights.Lights;
 import work.osmosis.homecontrol.lights.Link;
 import work.osmosis.homecontrol.lights.Room;
 import work.osmosis.homecontrol.reflex.FloorPlan;
+import work.osmosis.homecontrol.reflex.Presence;
 import work.osmosis.homecontrol.reflex.Reflex;
 
 class FeedbackTest {
@@ -77,7 +78,8 @@ class FeedbackTest {
     final FakeLights bulbs = new FakeLights();
     final FakeSensor radar = new FakeSensor();
     final Sensors sensors = new Sensors(radar);
-    final Reflex reflex = new Reflex(sensors, new Lights(bulbs, 30, 10), json, new Placements(json, ""), "");
+    final Presence presence = new Presence(sensors, new Placements(json, ""));
+    final Reflex reflex = new Reflex(presence, new Lights(bulbs, 30, 10), json, "");
     final History history = new History("", 7);
 
     @Test
@@ -86,7 +88,7 @@ class FeedbackTest {
         work.osmosis.homecontrol.notify.WhereAsk asks = org.mockito.Mockito.mock(work.osmosis.homecontrol.notify.WhereAsk.class);
         Instant q = Instant.parse("2026-11-05T09:00:00Z");
         org.mockito.Mockito.when(asks.answered()).thenReturn(q, (Instant) null);
-        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString(), asks,
+        Feedback feedback = new Feedback(sensors, presence, reflex, bulbs, history, json, file.toString(), asks,
                 () -> Map.of("sensors", List.of(Map.of("number", 2, "room", "KITCHEN", "present", true))), at -> Map.of());
 
         feedback.note(new Feedback.Request(FloorPlan.Room.KITCHEN));
@@ -103,7 +105,7 @@ class FeedbackTest {
     void aMarkIsKeptWithTheLiveReadingAndGivenBack(@TempDir Path dir) throws Exception {
         radar.sensor.accept("binary_sensor/ld2450_presence/state", "ON".getBytes(StandardCharsets.UTF_8));
         Path file = dir.resolve("feedback.jsonl");
-        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString());
+        Feedback feedback = new Feedback(sensors, presence, reflex, bulbs, history, json, file.toString());
 
         Feedback.Mark mark = feedback.spot(new Feedback.Spot(2.0, 3.0, null));
 
@@ -119,7 +121,7 @@ class FeedbackTest {
     void aMarkForAnEarlierMomentTakesTheRecordingNotTheLiveReading(@TempDir Path dir) throws Exception {
         radar.sensor.accept("binary_sensor/ld2450_presence/state", "ON".getBytes(StandardCharsets.UTF_8));
         Path file = dir.resolve("feedback.jsonl");
-        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString());
+        Feedback feedback = new Feedback(sensors, presence, reflex, bulbs, history, json, file.toString());
         long earlier = System.currentTimeMillis() - 600_000;
 
         Feedback.Mark mark = feedback.spot(new Feedback.Spot(1.0, 1.0, earlier));
@@ -141,7 +143,7 @@ class FeedbackTest {
         String recorded = dir.resolve("sensor").toString();
         MoreSensors more = new MoreSensors(radar, sensors, history, rooms.toString(), "", 1, 7, work.osmosis.homecontrol.handover.Standby.alone());
         Placements placements = new Placements(json, placed.toString());
-        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString(), null, more, new HomePresence(more),
+        Feedback feedback = new Feedback(sensors, presence, reflex, bulbs, history, json, file.toString(), null, more, new HomePresence(more),
                 new work.osmosis.homecontrol.reflex.People(more, placements), new Recordings(radar, history, recorded, 7),
                 new work.osmosis.homecontrol.reflex.PastPeople(more, placements));
         feedback.spot(new Feedback.Spot(7.0, 3.0, at));
@@ -190,7 +192,7 @@ class FeedbackTest {
     @Test
     void aMarkKeepsWhereThePlannerShowedTheSensorsPeople(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("feedback.jsonl");
-        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString());
+        Feedback feedback = new Feedback(sensors, presence, reflex, bulbs, history, json, file.toString());
         feedback.spot(new Feedback.Spot(3.5, 4.0, null, List.of(new Feedback.Seen(1, -0.5, 3.0, 3.6, 3.8, 2)),
                 new Feedback.Drawn(2.5, 0.5, 0.8, 80.0)));
         JsonNode line = json.readTree(Files.readAllLines(file, StandardCharsets.UTF_8).get(0));
@@ -217,7 +219,7 @@ class FeedbackTest {
 
     @Test
     void aMarkOutsideTheFlatOrTheKeptWeekIsRefused(@TempDir Path dir) {
-        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, dir.resolve("f.jsonl").toString());
+        Feedback feedback = new Feedback(sensors, presence, reflex, bulbs, history, json, dir.resolve("f.jsonl").toString());
         assertThatThrownBy(() -> feedback.spot(new Feedback.Spot(11.0, 1.0, null))).isInstanceOf(Feedback.Refused.class)
                 .hasMessageContaining("outside the flat");
         assertThatThrownBy(() -> feedback.spot(new Feedback.Spot(1.0, null, null))).isInstanceOf(Feedback.Refused.class);
@@ -232,7 +234,7 @@ class FeedbackTest {
     void eachTapAddsOneLineWithWhatTheSensorSaw(@TempDir Path dir) throws Exception {
         radar.sensor.accept("binary_sensor/ld2450_presence/state", "ON".getBytes(StandardCharsets.UTF_8));
         Path file = dir.resolve("data/feedback.jsonl");
-        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString());
+        Feedback feedback = new Feedback(sensors, presence, reflex, bulbs, history, json, file.toString());
 
         Feedback.Note here = feedback.note(new Feedback.Request(FloorPlan.Room.LIVING_ROOM));
         assertThat(reflex.state().rooms().get("Living room").present()).as("the word is taken as read").isTrue();
@@ -262,7 +264,7 @@ class FeedbackTest {
     @Test
     void aTapBeforeTheSensorHasSpokenIsStillKept(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("feedback.jsonl");
-        new Feedback(sensors, reflex, bulbs, history, json, file.toString()).note(new Feedback.Request(FloorPlan.Room.NONE));
+        new Feedback(sensors, presence, reflex, bulbs, history, json, file.toString()).note(new Feedback.Request(FloorPlan.Room.NONE));
         JsonNode line = json.readTree(Files.readAllLines(file, StandardCharsets.UTF_8).get(0));
         assertThat(line.path("summary").isNull()).isTrue();
         assertThat(line.path("sensor").isNull()).isTrue();
@@ -270,13 +272,13 @@ class FeedbackTest {
 
     @Test
     void anEmptyTapIsRefused(@TempDir Path dir) {
-        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, dir.resolve("f.jsonl").toString());
+        Feedback feedback = new Feedback(sensors, presence, reflex, bulbs, history, json, dir.resolve("f.jsonl").toString());
         assertThatThrownBy(() -> feedback.note(new Feedback.Request(null))).isInstanceOf(Feedback.Refused.class);
     }
 
     @Test
     void aFloodOfTapsIsRefused(@TempDir Path dir) {
-        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, dir.resolve("f.jsonl").toString());
+        Feedback feedback = new Feedback(sensors, presence, reflex, bulbs, history, json, dir.resolve("f.jsonl").toString());
         for (int i = 0; i < Feedback.BURST; i++) {
             feedback.note(new Feedback.Request(FloorPlan.Room.KITCHEN));
         }

@@ -3,15 +3,18 @@ package work.osmosis.homecontrol.reflex;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import work.osmosis.homecontrol.home.Home;
 import work.osmosis.homecontrol.placement.Placement;
 import work.osmosis.homecontrol.sensor.LivingSensor;
 import work.osmosis.homecontrol.sensor.Reading;
 
 /**
- * What one sensor has said lately, as the lights rule reads it: whom its tracker holds, where on the home's floor and
- * whether they move, and when its range radar last felt someone still. The rule keeps one for each sensor and tells it
+ * What one sensor has said lately, as {@link Presence} reads it: whom its tracker holds, where on the home's floor and
+ * whether they move, and when its range radar last felt someone still. It keeps one for each sensor and tells it
  * every reading.
  */
 final class Eye {
@@ -82,6 +85,13 @@ final class Eye {
             return Math.hypot(spot[0] - then[1], spot[1] - then[2]) >= STEP;
         }
 
+        /** How fast it goes over the last {@link #STEP_WITHIN} ms, in metres a second along x and z. */
+        double[] pace() {
+            double[] then = path.getFirst(), last = path.getLast();
+            double s = Math.max(0.1, (last[0] - then[0]) / 1000);
+            return new double[] {(last[1] - then[1]) / s, (last[2] - then[2]) / s};
+        }
+
         private void take(Reading.Target t, Placement place, Instant now) {
             if (t == null) {
                 held = false;
@@ -133,10 +143,15 @@ final class Eye {
     boolean someone;
     /** When its tracker last held anyone. */
     Instant trackedAt;
-    /** When it last showed a sign of a person ({@link Reflex#body}), not just of something that creeps. */
+    /** When it last showed a sign of a person ({@link Presence#body}), not just of something that creeps. */
     Instant bodyAt;
-    /** When its range radar last felt someone still, faintly (a {@link Reflex#STILL_FAINT}) and for certain. */
+    /** When its range radar last felt someone still, faintly (a {@link Presence#STILL_FAINT}) and for certain. */
     Instant faintAt, stillAt;
+
+    /** The rooms it has any view of from where it hangs, worked out once for each place. */
+    private Placement viewedFrom;
+    private final Set<FloorPlan.Room> views = EnumSet.noneOf(FloorPlan.Room.class);
+    private Placement place;
 
     Eye(int number) {
         this.number = number;
@@ -149,6 +164,7 @@ final class Eye {
     void take(Reading r, Placement place, FloorPlan.Room room, Instant now) {
         online = r.online();
         usable = online && place != null;
+        this.place = place;
         List<Reading.Target> targets = r.tracker().targets();
         someone = r.tracker().presence() || r.range().presence();
         for (Slot s : slots) {
@@ -160,17 +176,35 @@ final class Eye {
         if (held() > 0) {
             trackedAt = now;
         }
-        if (Reflex.body(r)) {
+        if (Presence.body(r)) {
             bodyAt = now;
         }
         List<Integer> gates = r.range().stillGates();
         int last = lastGate(place, room, r.range().gate());
-        if (strong(gates, last, Reflex.STILL_FAINT) >= 1) {
+        if (strong(gates, last, Presence.STILL_FAINT) >= 1) {
             faintAt = now;
         }
-        if (strong(gates, last, Reflex.STILL_ENERGY) >= Reflex.STILL_GATES) {
+        if (strong(gates, last, Presence.STILL_ENERGY) >= Presence.STILL_GATES) {
             stillAt = now;
         }
+    }
+
+    /** Whether any part of a room's floor is within its reach, through a wall or not. */
+    boolean views(FloorPlan.Room room) {
+        if (!place.equals(viewedFrom)) {
+            viewedFrom = place;
+            views.clear();
+            double[] home = Home.get().plan() == null ? null : Home.get().plan().inner();
+            for (double x = home == null ? 0 : home[0]; home != null && x < home[2]; x += 0.5) {
+                for (double z = home[1]; z < home[3]; z += 0.5) {
+                    double[] s = place.sees(x, z);
+                    if (s[1] > 0 && Math.hypot(s[0], s[1]) < RATED && Math.toDegrees(Math.atan2(Math.abs(s[0]), s[1])) < Presence.SIDE) {
+                        views.add(FloorPlan.room(x, z, 0));
+                    }
+                }
+            }
+        }
+        return views.contains(room);
     }
 
     /** How many people its tracker holds. */
@@ -187,21 +221,21 @@ final class Eye {
         return held() >= slots.length;
     }
 
-    /** Whether it showed a sign of a person within the last {@link Reflex#BODY_FOR} seconds. */
+    /** Whether it showed a sign of a person within the last {@link Presence#BODY_FOR} seconds. */
     boolean body(Instant now) {
-        return bodyAt != null && Duration.between(bodyAt, now).toSeconds() < Reflex.BODY_FOR;
+        return bodyAt != null && Duration.between(bodyAt, now).toSeconds() < Presence.BODY_FOR;
     }
 
-    /** The furthest gate that still lies in the room, up to {@link Reflex#LAST_GATE}: beyond it is another room. */
+    /** The furthest gate that still lies in the room, up to {@link Presence#LAST_GATE}: beyond it is another room. */
     static int lastGate(Placement place, FloorPlan.Room room, double gate) {
         double reach = FloorPlan.reach(room, place.x(), place.z());
-        return reach <= 0 || gate <= 0 ? Reflex.LAST_GATE : Math.min(Reflex.LAST_GATE, (int) (reach / gate));
+        return reach <= 0 || gate <= 0 ? Presence.LAST_GATE : Math.min(Presence.LAST_GATE, (int) (reach / gate));
     }
 
-    /** How many gates from the first one read ({@link Reflex#FIRST_GATE}) to {@code last} show {@code energy} or more. */
+    /** How many gates from the first one read ({@link Presence#FIRST_GATE}) to {@code last} show {@code energy} or more. */
     static int strong(List<Integer> gates, int last, int energy) {
         int n = 0;
-        for (int i = Reflex.FIRST_GATE; gates != null && i <= last && i < gates.size(); i++) {
+        for (int i = Presence.FIRST_GATE; gates != null && i <= last && i < gates.size(); i++) {
             n += Objects.requireNonNullElse(gates.get(i), 0) >= energy ? 1 : 0;
         }
         return n;

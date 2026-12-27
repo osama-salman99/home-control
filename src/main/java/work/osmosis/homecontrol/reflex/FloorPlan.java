@@ -157,6 +157,19 @@ public final class FloorPlan {
         return door != null && Math.abs(spot[0] - p.bedroomWall()) < DOOR_NEAR && spot[1] > door[0] && spot[1] < door[1];
     }
 
+    /** Whether a spot is in the part of the bedroom with the bed: as far along the wall as someone lying in it is read. */
+    static boolean atBed(double[] spot) {
+        Home.Plan p = plan();
+        return p != null && p.seenThroughWall() != null && spot[1] < p.seenThroughWall().upTo() && room(spot) == Room.BEDROOM;
+    }
+
+    /** How far (m) a spot is from the middle of the bedroom's door; without a door, endlessly far. */
+    static double toDoor(double[] spot) {
+        Home.Plan p = plan();
+        double[] door = p == null ? null : p.door();
+        return door == null ? Double.MAX_VALUE : Math.hypot(spot[0] - p.bedroomWall(), spot[1] - (door[0] + door[1]) / 2);
+    }
+
     /** How far the furthest corner of an area is from a spot on the floor, in metres; 0 with no plan or no area. */
     static double reach(Room area, double x, double z) {
         Home.Plan p = plan();
