@@ -162,8 +162,9 @@ public class Presence {
     /** Seconds without a hint of anyone in the bedroom after which nobody can be left in it, whoever went in or came out. */
     static final int EMPTY_FOR = 60;
     /**
-     * Seconds someone held resting ({@link Someone#held}) counts for after the last look. Only in the bedroom: in the other
-     * rooms the room's own radar measured better, as someone is held there for up to a minute after they went.
+     * Seconds someone known to be in the bedroom counts for after the last look: held resting ({@link Someone#held}), or seen by
+     * another sensor through the wall. Only there: in the other rooms the room's own radar measured better, as someone is held
+     * there for up to a minute after they went.
      */
     static final int HELD_FOR = 2;
     /** How near (m) the bedroom's door someone first seen in it must have been to have come in through it. */
@@ -288,7 +289,7 @@ public class Presence {
         final Set<Integer> outside = new HashSet<>();
         /** The spot on this room's floor its own sensor last had someone at. */
         double[] lastSpot;
-        /** The bedroom: when someone was last held resting in it, and when anyone was last seen walking in another room. */
+        /** The bedroom: when anyone was last known to be in it, seen or held resting, and when anyone was last seen walking in another room. */
         Instant heldAt, elsewhereAt;
         /** The bedroom: whether more than one person may be in it, so that one seen going leaves nobody certain to have. */
         boolean several = true;
@@ -646,7 +647,7 @@ public class Presence {
                 if (seenElsewhere(own, now)) {
                     elsewhereAt = now;
                 }
-                if (people.stream().anyMatch(p -> p.held() && p.room() == room)) {
+                if (people.stream().anyMatch(p -> p.room() == room)) {
                     heldAt = now;
                 }
             }

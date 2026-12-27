@@ -439,6 +439,29 @@ class RoomSensorsTest {
         }
     }
 
+    /** Its own sensor lost them and feels nothing, but another still has them standing there, through the wall. */
+    @Test
+    void aLitBedroomStaysLitWhileAnotherSensorSeesSomeoneInItThroughTheWall() {
+        bedroomFollows();
+        double[][] in = {{4.6, 2.8}, {5.2, 2.8}, {5.8, 2.8}, {6.2, 2.8}, {6.5, 2.8}};
+        for (double[] s : in) {
+            bothSee(SLEEPING, LIVING, s);
+            clock.pass(1);
+        }
+        assertThat(bedroomLit()).isOne();
+        radars.get(SLEEPING).lost();
+        for (int i = 0; i < 120; i++) {
+            // They sway a little, as anyone does: no more than that, so nobody is seen walking.
+            sees(LIVING, new double[] {6.6 + (i % 2) * 0.05, 2.8});
+            empty(1);
+        }
+        timer.fire();
+        assertThat(switched(false)).doesNotContain("Bedroom");
+        radars.get(LIVING).lost();
+        unfelt(3);
+        assertThat(switched(false)).as("nobody has them any more").contains("Bedroom");
+    }
+
     /** The bed stands against the wall: someone turning over in it can be read next door for a moment, and then back. */
     @Test
     void someoneReadThroughTheWallAndBackInBedDidNotWalkIn() {
