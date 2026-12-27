@@ -118,6 +118,45 @@ class LeftOnAlertTest {
         verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
     }
 
+    /** The alert used to stay silent for good with nothing to show why. */
+    @Test
+    void aSensorNeverHeardKeepsItSilentAndIsNamed() {
+        bulbs.on.add("Kitchen 1");
+        LeftOnAlert a = alert();
+        List<String> heard = new ArrayList<>();
+        a.listen(() -> heard.add(a.settings().cannotTell()));
+        radar.bedroom = new LivingSensor();
+        radar.someone(false);
+        after(Duration.ofMinutes(59), a);
+        assertThat(a.settings().cannotTell()).as("not for the whole wait yet").isNull();
+        after(Duration.ofMinutes(1), a);
+        after(Duration.ofHours(5), a);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+        assertThat(heard).as("said once").containsExactly("Can't tell if anyone is home: sensor 2 is not answering");
+
+        // Someone seen: nothing to tell, so nothing in the way. Then the sensor speaks up: an hour from there it tells.
+        radar.someone(true);
+        assertThat(a.settings().cannotTell()).isNull();
+        radar.someone(false);
+        radar.bedroom("online", false);
+        after(Duration.ofMinutes(60), a);
+        verify(push).send("Kitchen is still on", "Nobody has been seen at home for an hour.", "/", "left-on");
+        assertThat(a.settings().cannotTell()).isNull();
+    }
+
+    @Test
+    void withNothingOnASilentSensorIsNoMatter() {
+        LeftOnAlert a = alert();
+        radar.someone(false);
+        radar.bedroom("offline", false);
+        after(Duration.ofHours(5), a);
+        assertThat(a.settings().cannotTell()).isNull();
+        bulbs.on.add("Kitchen 1");
+        a.set(new LeftOnAlert.Request(0));
+        after(Duration.ofHours(5), a);
+        assertThat(a.settings().cannotTell()).as("switched off by the owner").isNull();
+    }
+
     @Test
     void thePublicFallbackNeverSaysTheHomeIsEmpty() {
         // ntfy topics can be read by anyone who guesses the name: "nobody at home" must never go there.

@@ -1,8 +1,11 @@
 package work.osmosis.homecontrol.sensor;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import work.osmosis.homecontrol.reflex.FloorPlan;
 
@@ -24,15 +27,27 @@ public class HomePresence {
 
     /**
      * One sensor in a few words, for the page's floor plan: its number and room (null for none yet), whether it answers
-     * and sees someone, moving or still, and since when it has been quiet (null while it answers).
+     * and sees someone, moving or still, and since when it has been quiet (null while it answers, or when that is not known).
      */
     public record Status(int number, FloorPlan.Room room, boolean online, boolean present, boolean still, Instant quietSince) {
     }
 
-    private final MoreSensors sensors;
+    /** Once the sensors have been heard for this long, one that has still said nothing is off rather than about to speak. */
+    static final Duration SPOKEN = Duration.ofMinutes(1);
 
+    private final MoreSensors sensors;
+    private final Supplier<Instant> clock;
+    /** When any sensor was first seen to answer. */
+    private Instant heardSince;
+
+    @Autowired
     public HomePresence(MoreSensors sensors) {
+        this(sensors, Instant::now);
+    }
+
+    HomePresence(MoreSensors sensors, Supplier<Instant> clock) {
         this.sensors = sensors;
+        this.clock = clock;
     }
 
     public Now now() {
@@ -55,9 +70,19 @@ public class HomePresence {
         return sensors.all().stream().anyMatch(e -> e.now() != null && e.now().online());
     }
 
-    /** Every sensor in a few words, lowest number first; one that has never said anything is left out. */
+    /** The sensors that do not answer, lowest number first, one that has never said anything too: nobody watches their rooms. */
+    public List<Status> silent() {
+        return sensors.all().stream().filter(e -> e.now() == null || !e.now().online()).map(e -> status(e, e.now())).toList();
+    }
+
+    /**
+     * Every sensor in a few words, lowest number first. One that has never said anything is off as well, but only once
+     * the others have been heard for {@link #SPOKEN}: just after a start each of them has yet to speak.
+     */
     public List<Status> sensors() {
-        return sensors.all().stream().filter(e -> e.now() != null)
+        List<MoreSensors.Entry> all = sensors.all();
+        boolean spoken = spoken(all);
+        return all.stream().filter(e -> e.now() != null || spoken)
                 .map(e -> status(e, e.now())).toList();
     }
 
@@ -67,7 +92,17 @@ public class HomePresence {
                 .map(e -> status(e, Sensors.summary(readings.get(e.number())))).toList();
     }
 
+    private synchronized boolean spoken(List<MoreSensors.Entry> all) {
+        if (heardSince == null && all.stream().anyMatch(e -> e.now() != null && e.now().online())) {
+            heardSince = clock.get();
+        }
+        return heardSince != null && Duration.between(heardSince, clock.get()).compareTo(SPOKEN) >= 0;
+    }
+
     private static Status status(MoreSensors.Entry e, Sensors.Summary s) {
+        if (s == null) {
+            return new Status(e.number(), e.room(), false, false, false, null);
+        }
         return new Status(e.number(), e.room(), s.online(), s.online() && s.present(), s.online() && s.still(),
                 s.online() ? null : s.quietSince());
     }

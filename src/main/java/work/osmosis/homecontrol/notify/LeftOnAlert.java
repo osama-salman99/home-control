@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -47,7 +48,9 @@ import work.osmosis.homecontrol.speaker.Speakers;
  * exactly what this is for.
  *
  * <p>Once per empty spell: it is told again only after a sensor has seen someone, or after everything has been
- * off. While one of the sensors is not answering nobody can be ruled out, so the count starts over. Since when the
+ * off. While one of the sensors is not answering nobody can be ruled out, so the count starts over. When
+ * that is all that keeps it from telling (the others have seen nobody for the whole wait and something is on), the log
+ * and the page's settings say which sensor it is ({@link Settings#cannotTell}). Since when the
  * home has been empty and whether the phone has been told are kept next to the jar, so a deploy neither restarts
  * the hour nor sends it twice; so is since when each thing has been on.
  */
@@ -62,8 +65,11 @@ public class LeftOnAlert implements Handover {
     /** How often it looks, besides each reading: the lights can stay on with no reading changing. */
     static final long LOOK_SECONDS = 30;
 
-    /** What the page shows and sets. */
-    public record Settings(int afterMinutes) {
+    /**
+     * What the page shows and sets, and in words why it cannot tell now though something has been on for the whole wait:
+     * which sensors do not answer. Null while it can tell, or has nothing to.
+     */
+    public record Settings(int afterMinutes, String cannotTell) {
     }
 
     public record Request(Integer afterMinutes) {
@@ -99,6 +105,9 @@ public class LeftOnAlert implements Handover {
     private boolean firstLook;
     private boolean told;
     private int afterMinutes = AFTER_MINUTES;
+    /** Since when the sensors that answer have seen nobody while another does not answer, and what that keeps back. */
+    private Instant blindSince;
+    private String cannotTell;
 
     @Autowired
     public LeftOnAlert(HomePresence home, Lights lights, Speakers speakers, WebPush push, Ntfy ntfy,
@@ -138,7 +147,7 @@ public class LeftOnAlert implements Handover {
     }
 
     public synchronized Settings settings() {
-        return new Settings(afterMinutes);
+        return new Settings(afterMinutes, cannotTell);
     }
 
     public void listen(Runnable listener) {
@@ -189,6 +198,9 @@ public class LeftOnAlert implements Handover {
         }
         HomePresence.Now s = home.now();
         Instant now = clock.get();
+        if (blind(s, now)) {
+            listeners.forEach(Runnable::run);
+        }
         List<String> on;
         long minutes;
         synchronized (this) {
@@ -248,6 +260,38 @@ public class LeftOnAlert implements Handover {
         sender.execute(() -> tell(told, m));
     }
 
+    /**
+     * Keeps why it cannot tell: only a sensor that does not answer stands in the way, for the whole wait, with something
+     * on. Said in the log once. True when that changed.
+     */
+    private synchronized boolean blind(HomePresence.Now s, Instant now) {
+        String why = null;
+        if (s.online() || s.present()) {
+            blindSince = null;
+        } else {
+            if (blindSince == null) {
+                blindSince = now;
+            }
+            if (afterMinutes != 0 && Duration.between(blindSince, now).toMinutes() >= afterMinutes && !stillOn().isEmpty()) {
+                List<String> silent = home.silent().stream().map(q -> q.room() == null ? "sensor " + q.number()
+                        : "the " + q.room().name().toLowerCase(Locale.ROOT).replace('_', ' ') + " sensor").toList();
+                why = "Can't tell if anyone is home: " + listed(silent) + (silent.size() == 1 ? " is" : " are") + " not answering";
+            }
+        }
+        if (Objects.equals(why, cannotTell)) {
+            return false;
+        }
+        cannotTell = why;
+        if (why != null) {
+            log.warn("Something is still on and nobody has been seen for {} minutes, but the phone is not told. {}", afterMinutes, why);
+        }
+        return true;
+    }
+
+    private static String listed(List<String> what) {
+        return what.size() == 1 ? what.getFirst() : String.join(", ", what.subList(0, what.size() - 1)) + " and " + what.getLast();
+    }
+
     /** The rooms with a light on (a room's name for any of its bulbs), loose bulbs by name, then the speaker. */
     private List<String> stillOn() {
         List<String> on = new ArrayList<>();
@@ -273,7 +317,7 @@ public class LeftOnAlert implements Handover {
     }
 
     private void tell(List<String> on, long minutes) {
-        String what = on.size() == 1 ? on.get(0) : String.join(", ", on.subList(0, on.size() - 1)) + " and " + on.get(on.size() - 1);
+        String what = listed(on);
         String title = Character.toUpperCase(what.charAt(0)) + what.substring(1) + (on.size() == 1 ? " is" : " are") + " still on";
         String body = "Nobody has been seen at home for " + span(minutes) + ".";
         // The ntfy topic is public to anyone who guesses its name, so it never says what is on or that the home is empty.

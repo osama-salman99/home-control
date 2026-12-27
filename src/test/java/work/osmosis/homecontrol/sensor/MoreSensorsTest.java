@@ -176,6 +176,23 @@ class MoreSensorsTest {
     }
 
     @Test
+    void aSensorThatNeverSpeaksIsShownAsOffOnceTheOthersHaveSpoken(@TempDir Path dir) throws Exception {
+        rooms(dir, "{\"3\": \"KITCHEN\"}");
+        Home home = new Home();
+        Instant[] now = {Instant.parse("2026-12-27T10:00:00Z")};
+        HomePresence presence = new HomePresence(sensors(home, dir), () -> now[0]);
+        now[0] = now[0].plusSeconds(600);
+        assertThat(presence.sensors()).as("nothing heard at all: the app may just have started").isEmpty();
+        home.hear("status", "online");
+        assertThat(presence.sensors()).extracting(HomePresence.Status::number).containsExactly(2);
+        now[0] = now[0].plus(HomePresence.SPOKEN);
+        assertThat(presence.sensors()).extracting(HomePresence.Status::number).containsExactly(1, 2, 3);
+        assertThat(presence.sensors().get(2)).isEqualTo(new HomePresence.Status(3, Room.KITCHEN, false, false, false, null));
+        assertThat(presence.silent()).extracting(HomePresence.Status::number).containsExactly(1, 3);
+        assertThat(presence.now().empty()).as("nobody watches the kitchen").isFalse();
+    }
+
+    @Test
     void eachSensorHasChartsOfItsOwn(@TempDir Path dir) {
         Home home = new Home();
         MoreSensors sensors = sensors(home, dir);
