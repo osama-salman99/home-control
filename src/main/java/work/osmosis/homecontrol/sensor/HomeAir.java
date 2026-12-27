@@ -26,6 +26,10 @@ public class HomeAir {
     public record Series(long from, long step, Float[] mean, Float[] low, Float[] high, Integer[] sensor) {
     }
 
+    /** One sensor's CO2 now, and the room it is in (null for none yet). */
+    public record Level(int sensor, FloorPlan.Room room, double co2) {
+    }
+
     private final MoreSensors sensors;
 
     public HomeAir(MoreSensors sensors) {
@@ -51,6 +55,12 @@ public class HomeAir {
         }
         return new Now(worst == null ? null : worst.now().co2(), worst == null ? null : worst.number(),
                 worst == null ? null : worst.room(), lit == 0 ? null : Math.round(light / lit * 10) / 10.0);
+    }
+
+    /** The CO2 of every sensor that answers and measures it, lowest number first. */
+    public List<Level> levels() {
+        return sensors.all().stream().filter(e -> e.now() != null && e.now().online() && e.now().co2() != null)
+                .map(e -> new Level(e.number(), e.room(), e.now().co2())).toList();
     }
 
     /** The whole home over a span: at each step the stuffiest room's CO2, or the average light of the rooms heard. */

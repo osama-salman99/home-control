@@ -65,7 +65,7 @@ class AirAlertTest {
 
         now = Instant.parse("2026-11-13T06:00:30Z"); // 07:00 in the home's time, still high
         radar.co2(980);
-        verify(push).send("CO₂ above 800 ppm", "The living room is at 980 ppm. A window open for a few minutes clears it.", "/", "co2");
+        verify(push).send("CO2 above 800 ppm", "The living room is at 980 ppm. A window open for a few minutes clears it.", "/", "co2-living_room");
         assertThat(alert.told()).isTrue();
     }
 
@@ -92,7 +92,7 @@ class AirAlertTest {
         verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
 
         after(Duration.ofSeconds(31), 840);
-        verify(push).send("CO₂ above 800 ppm", "The living room is at 840 ppm. A window open for a few minutes clears it.", "/", "co2");
+        verify(push).send("CO2 above 800 ppm", "The living room is at 840 ppm. A window open for a few minutes clears it.", "/", "co2-living_room");
         verify(ntfy, never()).send(anyString(), anyString(), anyString());
         assertThat(alert.told()).isTrue();
     }
@@ -168,7 +168,7 @@ class AirAlertTest {
         verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
         after(Duration.ofSeconds(1), 1010);
         after(Duration.ofSeconds(61), 1020);
-        verify(push).send("CO₂ above 1000 ppm", "The living room is at 1020 ppm. A window open for a few minutes clears it.", "/", "co2");
+        verify(push).send("CO2 above 1000 ppm", "The living room is at 1020 ppm. A window open for a few minutes clears it.", "/", "co2-living_room");
 
         assertThat(alert().levels()).as("after a restart").isEqualTo(new AirAlert.Levels(1000, 1200));
         assertThatThrownBy(() -> alert.set(new AirAlert.Request(100, null))).isInstanceOf(AirAlert.Refused.class);
@@ -184,7 +184,103 @@ class AirAlertTest {
         after(Duration.ZERO, 600);
         after(Duration.ofMinutes(2), 610);
 
-        verify(push).send("CO₂ above 800 ppm", "The bedroom is at 990 ppm. A window open for a few minutes clears it.", "/", "co2");
+        verify(push).send("CO2 above 800 ppm", "The bedroom is at 990 ppm. A window open for a few minutes clears it.", "/", "co2-bedroom");
+    }
+
+    @Test
+    void aSecondRoomGoingStuffyIsToldTooWhileTheFirstStillIs() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        alert();
+        radar.bedroom(600);
+        after(Duration.ZERO, 900);
+        after(Duration.ofSeconds(61), 910);
+        verify(push).send("CO2 above 800 ppm", "The living room is at 910 ppm. A window open for a few minutes clears it.", "/", "co2-living_room");
+
+        // Never the stuffiest, so nothing about the whole home changes.
+        radar.bedroom(850);
+        after(Duration.ofMinutes(20), 910);
+        after(Duration.ofSeconds(61), 910);
+        verify(push).send("CO2 above 800 ppm", "The bedroom is at 850 ppm. A window open for a few minutes clears it.", "/", "co2-bedroom");
+        after(Duration.ofMinutes(30), 920);
+        verify(push, times(2)).send(anyString(), anyString(), anyString(), anyString());
+
+        // The bedroom is aired and goes stuffy again, the living room never cleared: only the bedroom is told again.
+        radar.bedroom(600);
+        after(Duration.ofMinutes(1), 920);
+        radar.bedroom(860);
+        after(Duration.ofMinutes(30), 920);
+        after(Duration.ofSeconds(61), 920);
+        verify(push).send("CO2 above 800 ppm", "The bedroom is at 860 ppm. A window open for a few minutes clears it.", "/", "co2-bedroom");
+        verify(push, times(3)).send(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void theMinuteIsOneRoomsOwn() {
+        alert();
+        radar.bedroom(850);
+        after(Duration.ZERO, 600);
+        // The bedroom drops as the living room rises: neither has been above the line for a minute.
+        radar.bedroom(700);
+        after(Duration.ofSeconds(40), 850);
+        after(Duration.ofSeconds(30), 850);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void twoRoomsGoingStuffyWithinAMinuteMakeOneNotification() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        alert();
+        radar.bedroom(600);
+        after(Duration.ZERO, 850);
+        radar.bedroom(900);
+        after(Duration.ofSeconds(40), 860);
+        after(Duration.ofSeconds(30), 870);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+        after(Duration.ofSeconds(31), 880);
+        verify(push).send("CO2 above 800 ppm",
+                "The bedroom is at 900 ppm and the living room is at 880 ppm. A window open in each for a few minutes clears it.", "/", "co2");
+        after(Duration.ofMinutes(5), 880);
+        verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void aRoomIsNotHeldUpByOneThatOnlyBrieflyRose() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        alert();
+        radar.bedroom(600);
+        after(Duration.ZERO, 850);
+        radar.bedroom(900);
+        after(Duration.ofSeconds(50), 850);
+        radar.bedroom(700);
+        after(Duration.ofSeconds(15), 850);
+        verify(push).send("CO2 above 800 ppm", "The living room is at 850 ppm. A window open for a few minutes clears it.", "/", "co2-living_room");
+    }
+
+    /** Kept before each room was watched on its own: it was about the stuffiest room, and the other one is still to tell. */
+    @Test
+    void aFileFromBeforeTheRoomsIsPutDownToTheStuffiest() throws Exception {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        java.nio.file.Files.writeString(dir.resolve("air-alert.json"), "{\"told\":true,\"notifyAt\":800,\"stuffyAt\":1000}");
+        AirAlert alert = alert();
+        after(Duration.ZERO, 850);
+        radar.bedroom(950);
+        after(Duration.ofSeconds(5), 850);
+        assertThat(alert.told()).isTrue();
+        after(Duration.ofSeconds(60), 850);
+        after(Duration.ofSeconds(1), 850);
+        verify(push).send("CO2 above 800 ppm", "The living room is at 850 ppm. A window open for a few minutes clears it.", "/", "co2-living_room");
+        after(Duration.ofMinutes(5), 850);
+        verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void aSensorThatComesBackGetsAWholeMinute() {
+        alert();
+        after(Duration.ZERO, 900);
+        radar.offline();
+        after(Duration.ofMinutes(5), 900);
+        after(Duration.ofSeconds(50), 900);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
     }
 
     @Test
