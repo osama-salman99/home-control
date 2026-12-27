@@ -1337,6 +1337,12 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (document.hidden) { return; }
     var range = airRange;
     var tab = sheet.tab, measures = shownMeasures();
+    var mine = sheet, key = measures[0].what + tab;
+    learnSpan(key, '/api/sensors/' + (tab ? tab + '/' : '') + 'air?what=' + measures[0].what + '&range=7d', function (moved) {
+      if (sheet !== mine || sheet.tab !== tab || shownMeasures()[0] !== measures[0]) { return; }
+      paintRanges();
+      if (moved) { sheet.pick = null; sheet.el.querySelector('.air-body').classList.toggle('loading', !!airSeries); loadAir(); }
+    });
     Promise.all(measures.map(function (m) {
       return fetch('/api/sensors/' + (tab ? tab + '/' : '') + 'air?what=' + m.what + '&range=' + range, { credentials: 'same-origin' })
         .then(function (r) { return r.ok ? r.json() : null; })
@@ -1396,9 +1402,56 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   function paintRanges() {
-    sheet.el.querySelectorAll('.air-body [data-range]').forEach(function (b) {
-      b.setAttribute('aria-pressed', String(b.getAttribute('data-range') === airRange));
+    offerRanges(sheet.el.querySelectorAll('.air-body [data-range]'), sheet.target.what + sheet.tab);
+  }
+
+  // How far back each chart's readings go, in ms, by what it shows and its tab ('co2' + 0 is every room's CO₂). A
+  // longer range is only offered once there is more than the shorter one holds: with half an hour of readings a week
+  // is one sliver at the right edge.
+  var airSpan = {};
+  var RANGE_MS = { '1h': 3600000, '1d': 86400000, '7d': 604800000 };
+
+  // Whether the range at place i in RANGES is offered for the chart with this key. Until the span is known, the
+  // picked range and the shorter ones are, so nothing shown is taken away again.
+  function rangeOffered(i, key) {
+    if (i === 0) { return true; }
+    var span = airSpan[key];
+    if (span == null) { return i <= RANGES.findIndex(function (r) { return r[0] === airRange; }); }
+    return span > RANGE_MS[RANGES[i - 1][0]];
+  }
+
+  function offerRanges(buttons, key) {
+    buttons.forEach(function (b) {
+      var range = b.getAttribute('data-range');
+      b.hidden = !rangeOffered(RANGES.findIndex(function (r) { return r[0] === range; }), key);
+      b.setAttribute('aria-pressed', String(range === airRange));
     });
+  }
+
+  // The week's line says how far back the readings go: from the end of its first point that holds one (a point
+  // covers half an hour, so a range appears at most that much late, never early). Returns true when the picked
+  // range is no longer offered and a shorter one was picked for it.
+  function noteSpan(key, week) {
+    if (!week || !week.mean) { return false; }
+    var first = week.mean.findIndex(function (v) { return v != null; });
+    airSpan[key] = first < 0 ? 0 : Math.max(0, Date.now() - (week.from + (first + 1) * week.step));
+    var at = RANGES.findIndex(function (r) { return r[0] === airRange; });
+    if (rangeOffered(at, key)) { return false; }
+    while (at > 0 && !rangeOffered(at, key)) { at--; }
+    airRange = RANGES[at][0];
+    return true;
+  }
+
+  // Asks for the week's line of a chart once per opening of its tab, to learn its span; the picked range's own
+  // answer does when it is the week.
+  var spanAsked = {};
+  function learnSpan(key, url, then) {
+    if (spanAsked[key] && Date.now() - spanAsked[key] < 600000) { return; }
+    spanAsked[key] = Date.now();
+    fetch(url, { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; })
+      .then(function (week) { if (week) { then(noteSpan(key, week)); } else { spanAsked[key] = 0; } });
   }
 
   function paintAir() {
@@ -3196,6 +3249,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (!n) { return; }
     seenAirTimer = setTimeout(loadSeenAir, 15000);
     if (document.hidden) { return; }
+    learnSpan('co2' + n, '/api/sensors/' + n + '/air?range=7d', function (moved) {
+      if (sheet !== mine || mine.tab !== n) { return; }
+      offerRanges(sheet.el.querySelectorAll('.seen-view [data-range]'), 'co2' + n);
+      if (moved) { sheet.pick = null; loadSeenAir(); }
+    });
     var range = airRange;
     fetch('/api/sensors/' + n + '/air?range=' + range, { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -3228,7 +3286,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (airRange === range) { return; }
     airRange = range;
     sheet.pick = null;
-    sheet.el.querySelectorAll('.seen-view [data-range]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-range') === range)); });
+    offerRanges(sheet.el.querySelectorAll('.seen-view [data-range]'), 'co2' + sheet.tab);
     sheet.el.querySelector('.seen-view .air-body').classList.add('loading');
     loadSeenAir();
   }
