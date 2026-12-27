@@ -2,6 +2,7 @@ package work.osmosis.homecontrol.sensor;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 import work.osmosis.homecontrol.reflex.FloorPlan;
 
@@ -57,9 +58,18 @@ public class HomePresence {
     /** Every sensor in a few words, lowest number first; one that has never said anything is left out. */
     public List<Status> sensors() {
         return sensors.all().stream().filter(e -> e.now() != null)
-                .map(e -> new Status(e.number(), e.room(), e.now().online(), e.now().online() && e.now().present(),
-                        e.now().online() && e.now().still(), e.now().online() ? null : e.now().quietSince()))
-                .toList();
+                .map(e -> status(e, e.now())).toList();
+    }
+
+    /** As {@link #sensors()}, at the moment of these readings, by number; one with none is left out. */
+    List<Status> sensors(Map<Integer, Reading> readings) {
+        return sensors.all().stream().filter(e -> readings.get(e.number()) != null)
+                .map(e -> status(e, Sensors.summary(readings.get(e.number())))).toList();
+    }
+
+    private static Status status(MoreSensors.Entry e, Sensors.Summary s) {
+        return new Status(e.number(), e.room(), s.online(), s.online() && s.present(), s.online() && s.still(),
+                s.online() ? null : s.quietSince());
     }
 
     /** When any sensor saw anyone over the days kept, a letter a minute. */

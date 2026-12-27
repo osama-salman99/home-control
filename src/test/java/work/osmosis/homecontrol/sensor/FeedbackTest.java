@@ -50,6 +50,18 @@ class FeedbackTest {
 
     static class FakeSensor implements SensorGateway {
         final LivingSensor sensor = new LivingSensor();
+        /** The bedroom's, number 2. */
+        final LivingSensor second = new LivingSensor();
+
+        @Override
+        public List<Integer> more() {
+            return List.of(2);
+        }
+
+        @Override
+        public Reading more(int number) {
+            return second.reading();
+        }
 
         @Override
         public Reading sensor() {
@@ -75,7 +87,7 @@ class FeedbackTest {
         Instant q = Instant.parse("2026-11-05T09:00:00Z");
         org.mockito.Mockito.when(asks.answered()).thenReturn(q, (Instant) null);
         Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString(), asks,
-                () -> Map.of("sensors", List.of(Map.of("number", 2, "room", "KITCHEN", "present", true))));
+                () -> Map.of("sensors", List.of(Map.of("number", 2, "room", "KITCHEN", "present", true))), at -> Map.of());
 
         feedback.note(new Feedback.Request(FloorPlan.Room.KITCHEN));
         feedback.note(new Feedback.Request(FloorPlan.Room.LIVING_ROOM));
@@ -118,6 +130,61 @@ class FeedbackTest {
         // Nothing is recorded here, so the moment's reading is unknown rather than borrowed from now.
         assertThat(line.path("sensor").isNull()).isTrue();
         assertThat(line.has("noted")).isTrue();
+    }
+
+    /** As the app puts it together, with the bedroom's sensor seeing someone 2 m ahead of it, live or in its recording. */
+    private JsonNode homeOfAMark(Path dir, Long at) throws Exception {
+        Path placed = dir.resolve("placement.json"), rooms = dir.resolve("rooms.json"), file = dir.resolve("feedback.jsonl");
+        Files.writeString(placed, "{\"placement\":{\"x\":1,\"z\":2.5,\"height\":1,\"facing\":0},\"since\":0,"
+                + "\"others\":{\"2\":{\"x\":7,\"z\":1,\"height\":1,\"facing\":90}}}");
+        Files.writeString(rooms, "{\"1\":\"LIVING_ROOM\",\"2\":\"BEDROOM\"}");
+        String recorded = dir.resolve("sensor").toString();
+        MoreSensors more = new MoreSensors(radar, sensors, history, rooms.toString(), "", 1, 7, work.osmosis.homecontrol.handover.Standby.alone());
+        Placements placements = new Placements(json, placed.toString());
+        Feedback feedback = new Feedback(sensors, reflex, bulbs, history, json, file.toString(), null, more, new HomePresence(more),
+                new work.osmosis.homecontrol.reflex.People(more, placements), new Recordings(radar, history, recorded, 7),
+                new work.osmosis.homecontrol.reflex.PastPeople(more, placements));
+        feedback.spot(new Feedback.Spot(7.0, 3.0, at));
+        return json.readTree(Files.readAllLines(file, StandardCharsets.UTF_8).get(0)).path("home");
+    }
+
+    private static void someoneAhead(LivingSensor s) {
+        LivingSensorTest.say(s, "status", "online");
+        LivingSensorTest.say(s, "sensor/ld2450_target-1_x/state", "0");
+        LivingSensorTest.say(s, "sensor/ld2450_target-1_y/state", "2000");
+        LivingSensorTest.say(s, "binary_sensor/ld2450_presence/state", "ON");
+    }
+
+    private static void seesSomeoneInTheBedroom(JsonNode home) {
+        JsonNode bedroom = home.path("sensors").valueStream().filter(s -> s.path("number").asInt() == 2).findFirst().orElseThrow();
+        assertThat(bedroom.path("room").asString()).isEqualTo("BEDROOM");
+        assertThat(bedroom.path("online").asBoolean()).isTrue();
+        assertThat(bedroom.path("present").asBoolean()).isTrue();
+        assertThat(home.path("seen").valueStream().map(s -> s.path("number").asInt()).toList()).containsExactly(1, 2);
+        assertThat(home.path("seen").get(1).path("seen").path("people").get(0).path("y").asDouble()).isEqualTo(2.0);
+        assertThat(home.path("people").size()).isEqualTo(1);
+        assertThat(home.path("people").get(0).path("room").asString()).isEqualTo("BEDROOM");
+        assertThat(home.path("people").get(0).path("z").asDouble()).isEqualTo(3.0);
+        assertThat(home.path("people").get(0).path("sensors").get(0).asInt()).isEqualTo(2);
+    }
+
+    @Test
+    void aMarkSaysWhatEverySensorSees(@TempDir Path dir) throws Exception {
+        someoneAhead(radar.second);
+        seesSomeoneInTheBedroom(homeOfAMark(dir, null));
+    }
+
+    @Test
+    void aMarkForAnEarlierMomentSaysWhatEverySensorSawThen(@TempDir Path dir) throws Exception {
+        LivingSensor then = new LivingSensor();
+        someoneAhead(then);
+        long at = System.currentTimeMillis() - 600_000;
+        Path day = dir.resolve("sensor-2").resolve(Instant.ofEpochMilli(at).toString().substring(0, 10));
+        Files.createDirectories(day);
+        new SensorLog.Writer(Files.newOutputStream(day.resolve(at + ".rec")), at, SensorLog.flatten(then.reading())).close();
+        // Now the bedroom is empty: what is kept is what was seen then.
+        LivingSensorTest.say(radar.second, "status", "online");
+        seesSomeoneInTheBedroom(homeOfAMark(dir, at));
     }
 
     @Test

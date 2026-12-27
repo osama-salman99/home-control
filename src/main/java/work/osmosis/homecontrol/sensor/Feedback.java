@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,6 +25,7 @@ import work.osmosis.homecontrol.lights.Light;
 import work.osmosis.homecontrol.lights.LightGateway;
 import work.osmosis.homecontrol.lights.Room;
 import work.osmosis.homecontrol.reflex.FloorPlan;
+import work.osmosis.homecontrol.reflex.PastPeople;
 import work.osmosis.homecontrol.reflex.People;
 import work.osmosis.homecontrol.reflex.Reflex;
 
@@ -40,7 +42,8 @@ import work.osmosis.homecontrol.reflex.Reflex;
  *
  * <p>A floor planner on another site ({@code home.sensor.shared-with}) adds a third kind of line, a mark: where the
  * owner says they really were, in floor metres as the planner draws the home, for a moment of their choosing (now, or one they scrolled back to). The
- * line carries the sensor's reading at that moment, live or from the recording, and (in newer lines) the people
+ * line carries the sensor's reading at that moment, live or from the recording, what every sensor of the home made of
+ * it ({@code home}, as above, in newer lines), and (in newer lines) the people
  * the planner showed then with where it drew the sensor, so the marks and the readings can be fitted to each other
  * later. The marks are the only lines read back, for the planner to draw them.
  */
@@ -114,30 +117,39 @@ public class Feedback {
     private final WhereAsk asks;
     /** What every sensor of the home makes of this moment, for the line; nothing in tests of one sensor. */
     private final Supplier<Map<String, Object>> home;
+    /** The same for a past moment (ms since 1970), from the recordings. */
+    private final LongFunction<Map<String, Object>> homeThen;
     private double tokens = BURST;
     private long last = System.nanoTime();
 
     Feedback(Sensors sensors, Reflex reflex, LightGateway lights, History history, ObjectMapper json, String file) {
-        this(sensors, reflex, lights, history, json, file, null, Map::of);
+        this(sensors, reflex, lights, history, json, file, null, Map::of, at -> Map.of());
     }
 
     @Autowired
     public Feedback(Sensors sensors, Reflex reflex, LightGateway lights, History history, ObjectMapper json,
                     @Value("${home.sensor.feedback-file:data/feedback.jsonl}") String file, WhereAsk asks,
-                    MoreSensors more, HomePresence presence, People people) {
-        this(sensors, reflex, lights, history, json, file, asks, () -> {
-            Map<String, Object> home = new LinkedHashMap<>();
-            home.put("sensors", presence.sensors());
-            home.put("seen", more.live());
-            home.put("people", people.now());
-            return home;
+                    MoreSensors more, HomePresence presence, People people, Recordings recordings, PastPeople pastPeople) {
+        this(sensors, reflex, lights, history, json, file, asks, () -> home(presence.sensors(), more.live(), people.now()), at -> {
+            Map<Integer, Reading> then = recordings.at(at);
+            return home(presence.sensors(then), then.entrySet().stream()
+                    .map(e -> new MoreSensors.Live(e.getKey(), MoreSensors.Seen.of(e.getValue()))).toList(), pastPeople.at(at, then));
         });
     }
 
+    private static Map<String, Object> home(List<HomePresence.Status> sensors, List<MoreSensors.Live> seen, List<People.Person> people) {
+        Map<String, Object> home = new LinkedHashMap<>();
+        home.put("sensors", sensors);
+        home.put("seen", seen);
+        home.put("people", people);
+        return home;
+    }
+
     Feedback(Sensors sensors, Reflex reflex, LightGateway lights, History history, ObjectMapper json, String file, WhereAsk asks,
-             Supplier<Map<String, Object>> home) {
+             Supplier<Map<String, Object>> home, LongFunction<Map<String, Object>> homeThen) {
         this.asks = asks;
         this.home = home;
+        this.homeThen = homeThen;
         this.sensors = sensors;
         this.reflex = reflex;
         this.lights = lights;
@@ -164,10 +176,7 @@ public class Feedback {
         line.put("placement", reflex.placement());
         line.put("reflex", reflex.state());
         line.put("lights", lit());
-        Map<String, Object> all = home.get();
-        if (!all.isEmpty()) {
-            line.put("home", all);
-        }
+        everySensor(line, home.get());
         asked(line);
         reflex.told(r.room());
         keep(line);
@@ -220,10 +229,17 @@ public class Feedback {
             List<History.Frame> frames = history.frames(at.toEpochMilli(), 0);
             line.put("sensor", frames.isEmpty() ? null : frames.get(0).reading());
         }
+        everySensor(line, live ? home.get() : homeThen.apply(at.toEpochMilli()));
         line.put("reflex", reflex.state());
         line.put("lights", lit());
         keep(line);
         return new Mark(at.toEpochMilli(), s.x(), s.z());
+    }
+
+    private static void everySensor(Map<String, Object> line, Map<String, Object> home) {
+        if (!home.isEmpty()) {
+            line.put("home", home);
+        }
     }
 
     /**
