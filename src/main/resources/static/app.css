@@ -7,7 +7,7 @@
     color-scheme: light dark;
     --night: #150E0D;
     --text: #F7ECEA;
-    --soft: #B9A7A4;
+    --soft: #CABCB9;
     --gold: var(--brand);   /* Home Control's colour, and the only button that is lit (the name is shared with the fleet's stylesheets) */
     --gold-ink: var(--brand-ink);   /* the colour as text; brand.css darkens it on the light page */
     --amber: #FFB46B;  /* a warm bulb */
@@ -641,6 +641,78 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .sw::before { content: ''; position: absolute; inset: -8px -1px; }
 .sw.on { background: color-mix(in srgb, var(--c) 70%, transparent); }
 .sw.on::after { transform: translateX(16px); background: #fff; }
+
+/* ── The shell every sheet stands on ──
+   The markup and the calls are described in app.js ("The shell every sheet stands on"). For a sheet's own style:
+   .pinned   stays in view above the segments
+   .segs     the segments; the chosen one takes the sheet's tone (--tone, which [data-room] on #panel sets)
+   .seg-page     one segment's content, laid over the others and scrolling by itself; .seg-page.long never sets the sheet's height
+   .left-col     the left column of a wide window, holding whatever carries data-col="left"; #panel:has(> .left-col) is that shape
+   .sheet-note  a refusal, over the top of the content for a few seconds */
+#panel:focus { outline: none; }
+.pinned { position: relative; z-index: 1; flex: none; padding: 8px 20px 0; }
+.segs { position: relative; z-index: 1; flex: none; display: flex; gap: 2px; margin: 10px 20px; padding: 4px; border-radius: var(--r-pill); background: var(--strip); }
+.segs[hidden], .segs button[hidden] { display: none; }
+.segs button {
+    flex: 1 1 0; min-width: 0; min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 0 6px;
+    border: 0; border-radius: var(--r-pill); background: transparent; color: var(--soft); font: inherit; font-size: var(--fs-2); line-height: 18px; font-weight: 600;
+    white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+    transition: background var(--t-press) var(--ease), color var(--t-press) var(--ease);
+}
+.segs button[aria-selected="true"] { background: color-mix(in srgb, var(--tone, var(--key)) 22%, var(--key)); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, .14); }
+.segs button:not([aria-selected="true"]):active { background: rgba(var(--lift), .12); }
+.segs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.segs svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.segs svg[viewBox="0 0 12 12"] { stroke-width: .95; }
+@media (hover: hover) and (pointer: fine) { .segs button:hover { color: var(--text); } }
+/* Four or more on a narrow sheet: the icon stands over its word. */
+@media (max-width: 719.98px), (orientation: landscape) and (max-width: 1000px) and (max-height: 480px) {
+    .segs.many { border-radius: 22px; }
+    .segs.many button { flex-direction: column; gap: 1px; min-height: 48px; padding: 0 2px; border-radius: 18px; font-size: var(--fs-1); line-height: 15px; }
+}
+
+.panel-body:has(> .seg-page) { flex: 0 1 auto; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 0; overflow: hidden; }
+.seg-page {
+    grid-area: 1 / 1; align-self: start; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+    padding: 16px 20px calc(24px + env(safe-area-inset-bottom)); visibility: hidden; opacity: 0;
+}
+.seg-page::-webkit-scrollbar { display: none; }
+.seg-page.long { height: 0; min-height: 100%; }
+.seg-page.shown { visibility: visible; opacity: 1; transition: opacity var(--t-state) var(--ease); }
+.seg-page > .part:first-child { margin-top: 0; }
+
+.left-col { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding: 8px 10px 24px 20px; }
+.left-col::-webkit-scrollbar { display: none; }
+.left-col > .pinned { padding: 0; }
+.left-col > .seg-page { max-height: none; overflow: visible; padding: 14px 0 0; }
+.left-col > .seg-page.long { height: auto; min-height: 0; }
+#panel:has(> .left-col) {
+    width: min(920px, calc(100% - 48px));
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto minmax(0, 1fr);
+}
+#panel:has(> .left-col) > :is(.grab, .head, .note-slot, .stabs) { grid-column: 1 / -1; }
+#panel:has(> .left-col) > .grab { grid-row: 1; }
+#panel:has(> .left-col) > :is(.head, .note-slot) { grid-row: 2; }
+#panel:has(> .left-col) > .note-slot { align-self: end; }
+#panel:has(> .left-col) > .stabs { grid-row: 3; }
+#panel:has(> .left-col) > .left-col { grid-column: 1; grid-row: 4 / 6; }
+#panel:has(> .left-col) > .segs { grid-column: 2; grid-row: 4; margin: 8px 20px 10px 10px; }
+#panel:has(> .left-col) > .panel-body { grid-column: 2; grid-row: 5; }
+/* No segments: the two columns start on one line. */
+#panel:has(> .left-col) > .panel-body:not(:has(> .seg-page)) { margin-top: 0; padding-top: 8px; -webkit-mask-image: none; mask-image: none; }
+#panel:has(> .left-col) > .panel-body:not(:has(> .seg-page)), #panel:has(> .left-col) > .panel-body > .seg-page { padding-left: 10px; }
+#panel:has(> .left-col) > .segs[hidden] + .panel-body { grid-row: 4 / 6; margin-top: -8px; }
+
+.note-slot { position: relative; z-index: 3; flex: none; height: 0; padding: 0 20px; visibility: hidden; transition: visibility 0s var(--t-state); }
+.note-slot.up { visibility: visible; transition-delay: 0s; }
+.sheet-note { margin: 4px auto 0; width: fit-content; max-width: 460px; padding: 11px 18px; border-radius: 22px; background: color-mix(in srgb, var(--ember) 26%, var(--key)); color: var(--text); font-size: var(--fs-2); line-height: 20px; font-weight: 600; box-shadow: 0 8px 24px var(--shadow); cursor: pointer;
+    opacity: 0; transform: translateY(-6px); transition: opacity var(--t-state) var(--ease), transform var(--t-state) var(--ease); }
+.note-slot.up .sheet-note { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .seg-page.shown, .sheet-note, .segs button { transition: none; } .sheet-note { transform: none; } }
+
+/* The version's corner belongs to the open sheet, where it would lie over it; beside a floating card it stays. */
+#sheet.up ~ #osmosis-ver { visibility: hidden; }
+@media (min-width: 720px) and (min-height: 600px) { #sheet.up ~ #osmosis-ver { visibility: visible; } }
 
 .empty { text-align: center; color: var(--soft); padding: 40px 12px; font-size: var(--fs-2); }
 .empty b { display: block; color: var(--text); font-size: var(--fs-3); margin-bottom: 4px; }
@@ -1766,8 +1838,8 @@ html.paged .plan-box { aspect-ratio: 6.15 / 9.855; }
     /* The warning's row (a 24px chip and its 10px gap) comes out of the plan's height while it shows. */
     html.paged .pscreen.plan:has(> .plan-note:not(:empty)) .plan-box { width: min(100cqw, calc((100cqh - 98px) * 0.62405)); }
     .pscreen.plan > .plan-side { grid-row: 5; grid-column: 1; margin-top: 12px; }
-    .plan-side { justify-self: stretch; flex-direction: row; justify-content: space-between; }
-    .plan-side .pall { margin-left: auto; }
+    .plan-side { justify-self: stretch; flex-direction: row; }
+    .plan-side .phome { margin-left: auto; }
 }
 .plan-icons { position: absolute; inset: 0; pointer-events: none; }
 .pspot { position: absolute; width: 0; height: 0; }
@@ -1809,6 +1881,9 @@ html.paged .plan-box { aspect-ratio: 6.15 / 9.855; }
 /* A press held on a room's icon or on the power button opens the round menu: no scrolling starts there, no text is
    picked and iOS shows no callout. */
 button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* A room whose lights are on Auto carries an A at its icon's shoulder. */
+.pauto { position: absolute; left: -32px; top: -30px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--text); color: var(--night); font-size: var(--fs-1); line-height: 1; font-weight: 800; font-style: normal; box-shadow: 0 0 0 2.5px var(--night); pointer-events: none; }
+.pauto[hidden] { display: none; }
 /* Under an icon: a dot for each person the sensor sees there, and when the lights will go off. Centred by its own
    width, not by a transform: the count ticks every second. */
 .punder { position: absolute; top: 33px; left: -70px; width: 140px; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
@@ -1819,6 +1894,15 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
 /* The laundry button, where the washer and the dryer stand: a tap slides to the second screen. */
 .pwash { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%; pointer-events: auto; touch-action: manipulation; }
 .pwash svg { width: 23px; height: 23px; }
+/* The word beside the whole home's power button: its sheet. */
+.phome {
+    flex: none; min-width: 52px; height: 52px; padding: 0 20px; border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--fs-3); font-weight: 700; color: var(--text);
+    background: var(--disc); box-shadow: var(--disc-shadow); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+    transition: transform var(--t-state) var(--ease), background-color var(--t-state) var(--ease);
+}
+.phome:active { transform: scale(.96); transition-duration: var(--t-press); }
+.phome:disabled { opacity: .45; }
+.phome:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 /* The whole home's power button: the app's own mark; lit with what the house gives off while any light is on. */
 .pall { flex: none; width: 52px; height: 52px; border-radius: 50%; overflow: hidden; color: var(--soft); }
 .pall .mark { width: 27px; height: 26px; margin-top: -2px; }
@@ -1889,6 +1973,7 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
 .pager .plan-box.ghost i { width: 100%; height: 100%; border-radius: var(--r-m); }
 .pager .plan-side.ghost i { width: 44px; height: 44px; border-radius: 50%; }
 .pager .plan-side.ghost i + i { width: 52px; height: 52px; animation-delay: .16s; }
+.pager .plan-side.ghost i.g-home { width: 80px; border-radius: var(--r-pill); margin-left: auto; }
 .pager .devs .ghost { padding: 12px; }
 .pager .devs .ghost i { flex: 1; border-radius: calc(var(--r-l) - 8px); }
 .pager .devs .ghost + .ghost i { animation-delay: .16s; }
@@ -1908,7 +1993,8 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
         height: auto; overflow: visible; scroll-snap-type: none;
     }
     .pscreen { height: auto; padding: 0; overflow: visible; }
-    .pscreen.plan { grid-area: plan; grid-template-columns: auto 52px; }
+    .pscreen.plan { grid-area: plan; grid-template-columns: auto 64px; }
+    .plan-side .phome { padding: 0 8px; min-width: 64px; height: 44px; }
     html.paged .plan-box {
         width: auto; justify-self: start;
         height: clamp(360px, min(calc(100dvh / var(--z, 1) - 184px), calc(62vw / var(--z, 1))), 680px);
@@ -1943,7 +2029,7 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
 @media (prefers-reduced-motion: reduce) { .washcard.nod, .pscreen.nod { animation: none; outline: 2px solid var(--gold); } }
 
 @media (hover: hover) and (pointer: fine) {
-    .picon:not(.lit):hover, .pwash:not(.lit):hover, .pall:not(.on):hover { background-color: var(--disc-hi); }
+    .picon:not(.lit):hover, .pwash:not(.lit):hover, .pall:not(.on):hover, .phome:hover { background-color: var(--disc-hi); }
     .mach:hover, .dev .spk:hover { background: rgba(var(--lift), .05); }
     .pdots button:hover::after { background: var(--soft); }
 }
@@ -2171,7 +2257,7 @@ html.ios-app .hm-safe { top: calc(max(env(safe-area-inset-top), var(--safe-top-l
     html.paged .plan-box, html.paged .pscreen.plan:has(> .plan-note:not(:empty)) .plan-box { width: auto; height: var(--plan-h); justify-self: start; }
     .pscreen.plan > .plan-box { grid-row: 1; grid-column: 1; }
     .pscreen.plan > .plan-side { grid-row: 1; grid-column: 2; align-self: end; flex-direction: column; margin: 0; }
-    .plan-side .pall { margin: 0; }
+    .plan-side .phome { margin: 0; }
     /* The sensor's warning sits on the plan's foot rather than taking a row off its height. */
     .pscreen.plan > .plan-note { grid-row: 1; grid-column: 1; align-self: end; justify-self: center; margin: 0 0 -6px; z-index: 2; }
     .plan-note .tag { background: color-mix(in srgb, var(--ember) 18%, var(--night)); }

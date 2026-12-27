@@ -274,6 +274,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   var problemNow = null;     // the problem on screen, in its own words
   function problem(text) {
+    // While a sheet is open it covers the page's bar, so it is said inside the sheet. What lasts longer than one change
+    // (signed out, no connection) goes to the bar as well, with its way out beside it.
+    if (text && sheetNote(text) && [SIGNED_OUT, UNREACHABLE, NO_CONNECTION, NO_ACCESS].indexOf(text) < 0) { return; }
     problemNow = text || null;
     if (text === SIGNED_OUT) { forgetKept(); }
     var p = $('problem');
@@ -943,7 +946,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     panel.querySelector('[data-close]').addEventListener('click', closeSheet);
     swipeToClose(panel);
     sheet = { el: panel, target: { kind: 'energy' }, pick: null };
-    $('sheet').hidden = false;
+    showSheet();
     startLow(panel, false, true);
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
     paintEnergy();
@@ -1274,7 +1277,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     paintAirTabs();
     paintAirLevels();
     paintNowAim();
-    $('sheet').hidden = false;
+    showSheet();
     startLow(panel, false, true);
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
     airSeries = null;
@@ -2265,7 +2268,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // the square tapped last. `playing`: the preset whose square shows the play button. `ask`: the open question.
     sheet = { el: panel, target: { kind: 'machine', id: id }, more: null, sets: false, tapped: null, playing: null, ask: null };
     paintMachine();
-    $('sheet').hidden = false;
+    showSheet();
     panel.querySelector('.panel-body').scrollTop = 0;
     startLow(panel);
     // The next frame, so it slides up rather than appearing.
@@ -2645,6 +2648,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         '<div class="plan-icons"></div></div><p class="plan-note"></p>' +
         '<div class="plan-side">' +
         (sensor || guest() ? '<button class="plan-sensor' + (guest() ? ' locked' : '') + '" type="button" aria-label="Sensor: what it sees">' + RADAR + '</button>' : '') +
+        '<button class="phome" type="button" data-home-sheet aria-label="Whole home: every setting">Home</button>' +
         '<button class="pall" id="homepower" type="button" aria-label="Switch every light off">' + HOUSE + '</button></div>';
     }
     return '<div class="plan-box"><div class="plan-rooms"></div><div class="plan-art"></div>' +
@@ -2735,7 +2739,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       // gesture (touch-action in app.css): a press held on one opens the round menu.
       planEl.querySelector('.plan-icons').innerHTML = flat.AREAS.map(function (a) {
         return '<div class="pspot" data-area="' + a.id + '" style="' + spotOn(a.icon || a.at) + '">' +
-          '<button class="picon" type="button" data-room="' + esc(a.name) + '" aria-label="' + esc(a.name) + '">' + (ROOM_ICONS[a.id] || SUN) + '</button>' +
+          '<button class="picon" type="button" data-room="' + esc(a.name) + '" aria-label="' + esc(a.name) + '">' + (ROOM_ICONS[a.id] || SUN) + '</button><i class="pauto" aria-hidden="true" hidden>A</i>' +
           '<span class="punder"><span class="pwho" aria-hidden="true"></span><span class="pnow"></span></span></div>';
       }).join('') + ((laundry && laundry.length || guest()) && flat.MACHINES
         ? '<div class="pspot wash' + (guest() ? ' locked' : '') + '" style="' + spotOn(flat.MACHINES) + '"><button class="pwash" type="button" aria-label="Washer and dryer">' + WASHER + '</button></div>' : '');
@@ -2792,7 +2796,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       b.classList.toggle('cut', cut);
       b.classList.toggle('shut', !!t && (!up || cut));
       var said = name + (!t ? '' : !up ? ', can\u2019t be reached' : cut ? (s.cut ? ', switched off' : ', out of reach') : lit ? ', on' : ', off') +
-        (b.classList.contains('here') ? ', someone here' : '');
+        (t && following(name) ? ', on Auto' : '') + (b.classList.contains('here') ? ', someone here' : '');
       var spot = upright && planEl.querySelector('.pspot[data-area="' + b.getAttribute('data-area') + '"]');
       if (!spot) {
         b.setAttribute('aria-label', said);
@@ -2801,6 +2805,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       }
       var icon = spot.querySelector('.picon');
       icon.setAttribute('aria-label', said);
+      spot.querySelector('.pauto').hidden = !(t && following(name));
       icon.classList.toggle('lit', lit);
       icon.classList.toggle('none', !t);
       // A room with no lights of its own opens what the sensor sees, which a guest may not.
@@ -2968,7 +2973,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     swipeToClose(panel);
     var mine = { el: panel, target: { kind: 'sensor' }, pick: null };
     sheet = mine;
-    $('sheet').hidden = false;
+    showSheet();
     startLow(panel, true);
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
     paintAsk();
@@ -4307,8 +4312,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     $('homepower').addEventListener('click', function () {
       change(home(), { on: !(summary(home().members).on > 0) });
     });
+    first.querySelector('[data-home-sheet]').addEventListener('click', function () { openSheet(home()); });
     // Made to be painted and read, never shown: the plan's icons stand for the rooms, and the whole home has no card
-    // here (its sheet opens from the middle of the ring round the power button).
+    // here (its sheet opens from the word beside the power button, or from the middle of the ring round it).
     cards = list.map(function (t) { return makeCard(t); });
     homeCard = null;
 
@@ -4424,6 +4430,160 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     });
   }
 
+  // ── The shell every sheet stands on ──
+  // A sheet writes its markup into #panel in this order (all but .grab, .head and .panel-body as needed):
+  //   .grab    .head (h2#panel-title, .sub, buttons, [data-close])    .stabs (the rooms' tabs, paintTabs)
+  //   .pinned  what stays in view above the segments
+  //   segmentsHtml([['now', ICON, 'Now'], ...], 'Spoken name of the row')
+  //   .panel-body, holding one pageHtml(id, html) for each segment, or plain content when there are none
+  // and then calls, in this order: var shell = dressSheet(panel, kind, shown); swipeToClose(panel); sheet = {...};
+  // showSheet(); startLow(panel); and the two frames that add .up. shell.show(id) picks a segment, shell.now() tells the
+  // one in view, shell.offer(id, false) takes one out while it has nothing to say; shown(id) hears every change. The
+  // last one picked is kept for each kind of sheet until the app is closed.
+  // Pages lie over each other and each scrolls by itself, so the sheet is as tall as its tallest page and a change of
+  // segment moves nothing. A page with a list without end takes the class "long" (third argument of pageHtml): it fills
+  // that height and never sets it.
+  // On a window 1100 or wider the sheet has two columns: whatever carries data-col="left" (.pinned, a page, a block in a
+  // page or in the body) moves into .left-col, the rest stays at the right. A page that stands at the left has no segment
+  // while it does. So find a sheet's parts from the panel, never from .panel-body.
+  // sheetNote(text) says something inside the open sheet for a few seconds; problem(text) does so by itself.
+
+  var TWO_COLUMNS = matchMedia('(min-width: 1100px) and (min-height: 600px)');
+  var segmentNow = {};
+
+  function segmentsHtml(list, spoken) {
+    return '<div class="segs' + (list.length > 3 ? ' many' : '') + '" role="tablist" aria-label="' + esc(spoken) + '">' + list.map(function (g) {
+      return '<button type="button" role="tab" id="seg-' + g[0] + '" data-seg="' + g[0] + '" aria-controls="page-' + g[0] + '">' + g[1] + '<span>' + esc(g[2]) + '</span></button>';
+    }).join('') + '</div>';
+  }
+
+  function pageHtml(id, html, cls, attrs) {
+    return '<section class="seg-page' + (cls ? ' ' + cls : '') + '" id="page-' + id + '" data-page="' + id + '" role="tabpanel" aria-labelledby="seg-' + id + '"' +
+      (attrs ? ' ' + attrs : '') + '>' + html + '</section>';
+  }
+
+  function dressSheet(panel, kind, shown) {
+    var bar = panel.querySelector('.segs');
+    var buttons = bar ? [].slice.call(bar.querySelectorAll('[data-seg]')) : [];
+    var pages = [].slice.call(panel.querySelectorAll('.seg-page'));
+    var left = null, spots = [], now = null;
+    function idOf(b) { return b.getAttribute('data-seg'); }
+    function atLeft(id) { return !!left && pages.some(function (p) { return p.getAttribute('data-page') === id && left.contains(p); }); }
+    function paint() {
+      var list = buttons.filter(function (b) { return !b.out && !atLeft(idOf(b)); });
+      var on = list.filter(function (b) { return idOf(b) === segmentNow[kind]; })[0] || list.filter(function (b) { return !b.disabled; })[0];
+      var was = now;
+      now = on ? idOf(on) : null;
+      buttons.forEach(function (b) {
+        b.hidden = list.indexOf(b) < 0;
+        b.setAttribute('aria-selected', String(b === on));
+        b.tabIndex = b === on ? 0 : -1;
+      });
+      if (bar) { bar.hidden = list.length < 2; }
+      pages.forEach(function (p) {
+        var id = p.getAttribute('data-page'), is = id === now || atLeft(id);
+        p.classList.toggle('shown', is);
+        p.inert = !is;
+      });
+      if (now && now !== was && shown) { shown(now); }
+    }
+    function pick(id) { segmentNow[kind] = id; paint(); }
+    // Into two columns, or back into one with every part where it was written.
+    function columns() {
+      var parts = left ? [] : [].slice.call(panel.querySelectorAll('[data-col="left"]'));
+      if (TWO_COLUMNS.matches && parts.length) {
+        left = document.createElement('div');
+        left.className = 'left-col';
+        spots = parts.map(function (el) {
+          var spot = document.createComment('');
+          el.parentNode.insertBefore(spot, el);
+          left.appendChild(el);
+          return [el, spot];
+        });
+        panel.insertBefore(left, bar || panel.querySelector('.panel-body'));
+      } else if (!TWO_COLUMNS.matches && left) {
+        spots.forEach(function (p) { p[1].parentNode.replaceChild(p[0], p[1]); });
+        panel.removeChild(left);
+        left = null;
+      }
+      paint();
+    }
+    buttons.forEach(function (b) { b.addEventListener('click', function () { pick(idOf(b)); }); });
+    if (bar) {
+      bar.addEventListener('keydown', function (e) {
+        var list = buttons.filter(function (b) { return !b.hidden && !b.disabled; }), at = list.indexOf(document.activeElement);
+        var to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: list.length - 1 }[e.key];
+        if (to == null || at < 0) { return; }
+        e.preventDefault();
+        to = list[(to + list.length) % list.length];
+        pick(idOf(to));
+        to.focus();
+      });
+    }
+    panel.shell = {
+      columns: columns,
+      show: pick,
+      now: function () { return now; },
+      offer: function (id, on) {
+        var b = buttons.filter(function (x) { return idOf(x) === id; })[0];
+        if (b && b.out !== !on) { b.out = !on; paint(); }
+      }
+    };
+    columns();
+    return panel.shell;
+  }
+
+  // The sheet comes into view and takes the focus, and the page behind it is out of reach until closeSheet() gives the
+  // focus back to what opened it (a finger's tap leaves no focus on a button on some phones, so the last press counts).
+  var cameFrom = null, lastPress = null;
+  window.addEventListener('click', function (e) { lastPress = e.target.closest ? e.target.closest('button') : null; }, true);
+  function showSheet() {
+    var page = document.querySelector('.wrap'), panel = $('panel'), a = document.activeElement;
+    if (!page.inert) { cameFrom = a && page.contains(a) ? a : lastPress; }
+    $('sheet').hidden = false;
+    page.inert = true;
+    panel.tabIndex = -1;
+    panel.focus({ preventScroll: true });
+  }
+  function leaveSheet() {
+    var a = document.activeElement, back = !a || a === document.body || $('panel').contains(a);
+    document.querySelector('.wrap').inert = false;
+    if (back && cameFrom && cameFrom.isConnected) { cameFrom.focus({ preventScroll: true }); }
+    cameFrom = null;
+  }
+
+  // Tab goes round inside the open sheet.
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Tab' || !sheet || e.defaultPrevented) { return; }
+    var list = [].filter.call(sheet.el.querySelectorAll('button, select, input, a[href], [tabindex="0"]'), function (el) {
+      return !el.disabled && el.tabIndex >= 0 && !el.closest('[inert]') && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+    });
+    var at = list.indexOf(document.activeElement), to = e.shiftKey ? (at <= 0 ? list.length - 1 : -1) : at === list.length - 1 ? 0 : -1;
+    if (to >= 0 && list[to]) { e.preventDefault(); list[to].focus(); }
+  });
+
+  // A few words over the top of the sheet's content, for a change that was refused: it goes by itself, or at a tap.
+  // False when no sheet is open to say it in.
+  var noteTimer = 0;
+  function sheetNote(text) {
+    if (!sheet) { return false; }
+    var slot = sheet.el.querySelector('.note-slot');
+    if (!slot) {
+      slot = document.createElement('div');
+      slot.className = 'note-slot';
+      slot.setAttribute('role', 'alert');
+      slot.innerHTML = '<p class="sheet-note"></p>';
+      slot.addEventListener('click', function () { slot.classList.remove('up'); });
+      sheet.el.insertBefore(slot, sheet.el.querySelector('.head').nextSibling);
+      void slot.offsetWidth;
+    }
+    slot.firstChild.textContent = text;
+    slot.classList.add('up');
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(function () { slot.classList.remove('up'); }, 6000);
+    return true;
+  }
+
   // ── The panel: everything for one room, pulled up from the bottom ──
 
   function openSheet(t) {
@@ -4483,7 +4643,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       paintLeftOn();
     }
     if (t.kind === 'all' && !guest()) { wireBackup(panel.querySelector('.backup')); }
-    $('sheet').hidden = false;
+    showSheet();
     // The next frame, so it slides up rather than appearing.
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
     panel.querySelector('.panel-body').scrollTop = 0;
@@ -4510,6 +4670,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function plainPanel(panel) {
     ['--c', '--c2', '--c3', '--glow', '--theme'].forEach(function (k) { panel.style.removeProperty(k); });
     panel.themeKey = null;
+    panel.shell = null;
     panel.removeAttribute('data-room');
   }
 
@@ -4519,6 +4680,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (sheet.dispose) { sheet.dispose(); }
     sheet = null;
     unsettle();
+    leaveSheet();
     var s = $('sheet');
     s.classList.remove('up');
     // Closed in the middle of a drag (its room switched off at the wall), it still slides away rather than vanishing.
@@ -4557,6 +4719,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   [FLOATING, SIDEWAYS].forEach(function (q) {
     if (q.addEventListener) { q.addEventListener('change', onFloating); } else if (q.addListener) { q.addListener(onFloating); }
   });
+  TWO_COLUMNS.addEventListener('change', function () { if (sheet && sheet.el.shell) { sheet.el.shell.columns(); } });
   // How tall the bar is, for the sideways phone, whose plan stands beside it: a warning or a question makes it taller.
   if (window.ResizeObserver) {
     new ResizeObserver(function () {
@@ -4571,6 +4734,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     panel.style.height = was;
     var room = $('sheet').clientHeight;
     var low = Math.round(room * (1 - REACH));
+    // A sheet with segments opens tall enough for its first page to be seen whole, when the screen has the room.
+    var first = panel.querySelector('.panel-body > .seg-page');
+    if (first) {
+      panel.style.height = '';
+      low = Math.max(low, panel.offsetHeight - panel.querySelector('.panel-body').clientHeight + first.scrollHeight);
+      panel.style.height = was;
+    }
     return { room: room, full: full, low: full > low + 60 ? low : 0 };
   }
 
@@ -4715,7 +4885,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       // The 3D view and its time strip turn and scrub under the finger: they keep their own gestures.
       if (e.target.closest('.sv-canvas, .sv-strip')) { return; }
       var f = e.touches[0];
-      touch = { id: f.identifier, x: f.clientX, y: f.clientY, taken: false };
+      touch = { id: f.identifier, x: f.clientX, y: f.clientY, taken: false, box: e.target.closest('.seg-page') || body };
     }, { passive: true });
     body.addEventListener('touchmove', function (e) {
       if (!touch) { return; }
@@ -4723,7 +4893,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (!f) { return; }
       if (!touch.taken) {
         var dx = f.clientX - touch.x, dy = f.clientY - touch.y;
-        var down = dy > 0 && body.scrollTop <= 0, grow = dy < 0 && panel.classList.contains('half');
+        var down = dy > 0 && touch.box.scrollTop <= 0, grow = dy < 0 && panel.classList.contains('half');
         if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(dx) * 1.5) {
           if (Math.abs(dx) >= 8) { touch = null; return; } // a sideways gesture (a slider, a chart): not the sheet's
           // Not decided yet, but a scroll that may become the sheet's must not start: once it has, iOS won't hand it back.
@@ -5044,6 +5214,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (!b) { return; }
     b.classList.toggle('on', up && anyOn);
     b.classList.toggle('shut', !up);
+    document.querySelector('[data-home-sheet]').disabled = !settable(home());
     b.setAttribute('aria-label', anyOn ? 'Switch every light off' : 'Switch every light on');
     if (up && anyOn) { paintAllOff(b, true); }
   }
@@ -5204,7 +5375,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     el.classList.add('holds');
     el.addEventListener('pointerdown', function (e) {
       if (!e.isPrimary || e.button !== 0 || pressed || (menu && menu.open)) { return; }
-      pressed = { el: el, opts: opts, id: e.pointerId, x: e.clientX, y: e.clientY, nowX: e.clientX, nowY: e.clientY, at: performance.now(),
+      pressed = { el: el, opts: opts, id: e.pointerId, x: e.clientX, y: e.clientY, nowX: e.clientX, nowY: e.clientY, at: e.timeStamp,
         box: el.getBoundingClientRect(), z: zoomNow(), timer: setTimeout(holdNow, HOLD_FOR) };
       follow(true);
       // Built while the finger waits, so the first opening grows as smoothly as every later one.
@@ -5263,8 +5434,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   function holdUp(e) {
-    // Up before the hold: a plain tap, and the element's own click goes ahead.
-    if (pressed && e.pointerId === pressed.id) { dropHold(); return; }
+    // Up before the hold: a plain tap, and the element's own click goes ahead. On a slow phone the hold's timer can come
+    // after the finger has already gone: a finger that was down for longer than any tap still opens the ring, so a hold
+    // on the power button never switches the whole home.
+    if (pressed && e.pointerId === pressed.id) {
+      if (e.timeStamp - pressed.at < TAP_UP) { dropHold(); return; }
+      holdNow();
+    }
     var m = menu;
     if (!m || e.pointerId !== m.pid) { return; }
     // The click this lifting makes is the ring's business, never the button's underneath.
@@ -5280,7 +5456,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (m.aim >= 0) { pickWedge(m.aim); }
     // A slow tap the ring caught: up in the middle soon after landing, never aimed anywhere. The ring goes and the
     // button does what a tap on it does.
-    else if (first && (!m.ready || mid) && !m.aimed && performance.now() - m.downAt < TAP_UP) {
+    else if (first && (!m.ready || mid) && !m.aimed && e.timeStamp - m.downAt < TAP_UP) {
       var el = m.trigger;
       closeMenu();
       el.click();
@@ -5297,8 +5473,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return Math.sqrt(dx * dx + dy * dy) < HOLE;
   }
 
-  // The middle of the ring: the sheet of the room the ring is for, or the whole home's. For the whole home this is
-  // the only way to its sheet.
+  // The middle of the ring: the sheet of the room the ring is for, or the whole home's.
   function openFromMenu() {
     var t = menu.target;
     closeMenu();
