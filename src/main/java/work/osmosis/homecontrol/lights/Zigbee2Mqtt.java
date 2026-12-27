@@ -322,6 +322,12 @@ public final class Zigbee2Mqtt {
      * bulb that is off, so the lit ones are left alone. Empty when nothing goes first: the change switches nothing
      * on, every bulb it reaches is already on, or there is neither a colour to set nor a level to lower.
      * {@code switching} names the bulbs just sent a switch-on that Zigbee2MQTT may not show yet: they count as on.
+     *
+     * <p>A setting every dark bulb already holds is not sent again: the warmth when each says it is at it, the level
+     * when each is at the lowest or already near the level asked for ({@link #near}: it then comes on at its own
+     * level and moves the little that is left within the fade, which is not seen). Each step sent is waited for before the switch-on goes ({@link MqttGateway#FIRST_STEPS_MS}), a
+     * quarter to half a second in which the room stays dark, so a room left ready ({@link #readySteps}) lights with
+     * its first message.
      */
     public synchronized Map<String, List<String>> firstSteps(String name, Change change, Predicate<String> switching) {
         boolean switchesOn = Boolean.TRUE.equals(change.on()) || change.on() == null && change.brightness() != null;
@@ -334,11 +340,12 @@ public final class Zigbee2Mqtt {
         if (dark.isEmpty()) {
             return Map.of();
         }
-        boolean shade = change.warmth() != null || change.colour() != null;
+        boolean shade = change.colour() != null
+                || change.warmth() != null && !dark.stream().allMatch(n -> holdsWarmth(n, change.warmth()));
         // Only when the change gives the level: a plain switch-on brings back the level the bulb had.
         boolean level = change.brightness() != null && dark.stream().anyMatch(n -> {
             JsonNode b = states.get(n).path("brightness");
-            return !b.isNumber() || b.asInt() > LOWEST;
+            return !b.isNumber() || b.asInt() > LOWEST && !near(b.asInt(), change.brightness());
         });
         if (!shade && !level) {
             return Map.of();
@@ -366,6 +373,48 @@ public final class Zigbee2Mqtt {
             out.put(t, List.copyOf(messages));
         }
         return out;
+    }
+
+    /**
+     * What to send {@code room} so that its bulbs, all dark, hold this level and warmth and a switch-on to them needs
+     * no first steps: the level and the warmth, each as its own message and only when a bulb does not hold it yet.
+     * Empty when the room is not known, when any of its bulbs is not known to be off (a lit bulb would jump), or when
+     * all of them hold both already.
+     */
+    public synchronized List<String> readySteps(String room, int brightness, int warmth) {
+        List<String> names = rooms.get(room);
+        if (names == null || names.isEmpty() || !names.stream().allMatch(this::isOff)) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        if (names.stream().anyMatch(n -> {
+            JsonNode b = states.get(n).path("brightness");
+            return !b.isNumber() || !near(b.asInt(), brightness);
+        })) {
+            out.add("{\"state\":null,\"brightness\":" + brightness + ",\"transition\":0}");
+        }
+        if (!names.stream().allMatch(n -> holdsWarmth(n, warmth))) {
+            out.add("{\"color_temp\":" + warmth + ",\"transition\":0}");
+        }
+        return out;
+    }
+
+    /**
+     * Whether a bulb left at {@code held} can come on at it on its way to {@code asked} without the move being seen:
+     * within a quarter of the level asked for.
+     */
+    static boolean near(int held, int asked) {
+        return Math.abs(held - asked) * 4 <= asked;
+    }
+
+    /** Whether {@code bulb} says it shows white at this warmth: what it will come on in, while it is off. */
+    private boolean holdsWarmth(String bulb, int warmth) {
+        JsonNode s = states.get(bulb);
+        if (s == null || !s.path("color_temp").isNumber()) {
+            return false;
+        }
+        String mode = s.path("color_mode").asString("");
+        return (mode.isEmpty() || mode.equals("color_temp")) && s.path("color_temp").asInt() == warmth;
     }
 
     /**

@@ -162,6 +162,7 @@ public class Daylight implements Handover {
         this.history = history;
         this.clock = clock;
         reflex.levelBy(this::arrival);
+        reflex.readyBy(this::expected);
         sensors.watch(this::onReading);
     }
 
@@ -273,6 +274,17 @@ public class Daylight implements Handover {
         }
         cameOnWith = arrival;
         cameOnAt = now;
+        return new Reflex.Level(arrival, l.warmth(), Math.round(arrival * 100.0 / FULL) + "% for the daylight");
+    }
+
+    /** The level {@link #arrival} would give {@code room} now, only looked at: the room is not coming on. */
+    synchronized Reflex.Level expected(String room) {
+        Instant now = clock.get();
+        Reflex.Level l = level(now);
+        if (!Reflex.ROOM.equals(room) || part(now) != Part.DAY || arrival == null || arrivalAt == null
+                || now.isAfter(arrivalAt.plus(ARRIVAL_FOR))) {
+            return l;
+        }
         return new Reflex.Level(arrival, l.warmth(), Math.round(arrival * 100.0 / FULL) + "% for the daylight");
     }
 

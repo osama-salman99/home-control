@@ -25,6 +25,7 @@ import work.osmosis.homecontrol.lights.House;
 import work.osmosis.homecontrol.lights.Light;
 import work.osmosis.homecontrol.lights.LightGateway;
 import work.osmosis.homecontrol.lights.LightLog;
+import work.osmosis.homecontrol.lights.Scenes;
 import work.osmosis.homecontrol.lights.Lights;
 import work.osmosis.homecontrol.lights.Link;
 import work.osmosis.homecontrol.lights.Room;
@@ -43,10 +44,20 @@ class ReflexTest {
         final java.util.Map<String, Boolean> switched = new java.util.HashMap<>();
         /** The hub out of reach. */
         boolean away;
+        /** The brightness and the warmth every bulb says it is at. */
+        int level = 100, warmth = 370;
         /** Just after a start: the bulbs are known, but have not said yet whether they are on. */
         boolean unheard;
         final List<String> sent = new ArrayList<>();
         final List<Change> changes = new ArrayList<>();
+        /** What each room was left ready for, as "room brightness warmth". */
+        final List<String> readied = new ArrayList<>();
+
+        @Override
+        public boolean ready(String room, int brightness, int warmth) {
+            readied.add(room + " " + brightness + " " + warmth);
+            return true;
+        }
 
         @Override
         public House house() {
@@ -58,7 +69,7 @@ class ReflexTest {
 
         Light light(String name) {
             Boolean lit = unheard ? null : tracks ? switched.getOrDefault(name.substring(0, name.length() - 2), false) : on;
-            return new Light(name, "", "", true, true, true, 153, 556, lit, 100, 370, "color_temp", "#ffffff", null, null, true);
+            return new Light(name, "", "", true, true, true, 153, 556, lit, level, warmth, "color_temp", "#ffffff", null, null, true);
         }
 
         @Override
@@ -483,6 +494,74 @@ class ReflexTest {
         at(KITCHEN);
         at(SEAT);
         assertThat(bulbs.sent).as("back in the room, the scene stays").isEmpty();
+    }
+
+    /**
+     * A dark room that follows the sensor is left holding the level it will come on in, so the switch-on is one
+     * message: once, a few seconds after the rule switched it off, and again only after the next switch or a while.
+     */
+    @Test
+    void aDarkRoomThatFollowsIsLeftReadyToComeOn() {
+        Reflex r = reflex("");
+        r.readyBy(room -> new Reflex.Level(127, 447, "50% for the evening"));
+        radar.sees(false);
+        assertThat(bulbs.readied).as("dark from the start").containsExactlyInAnyOrder("Living room 127 447", "Kitchen 127 447");
+        bulbs.readied.clear();
+        at(SEAT);
+        bulbs.on = true;
+        clock.pass(Reflex.READY_GAP + 30);
+        at(SEAT);
+        assertThat(bulbs.readied).as("lit: left alone").isEmpty();
+        at(BEDROOM);
+        timer.fire();
+        bulbs.on = false;
+        at(BEDROOM);
+        assertThat(bulbs.readied).as("just switched off: the bulbs may still be fading").isEmpty();
+        clock.pass(Reflex.READY_AFTER + Reflex.READY_EVERY);
+        at(BEDROOM);
+        assertThat(bulbs.readied).containsExactlyInAnyOrder("Living room 127 447", "Kitchen 127 447");
+        clock.pass(Reflex.READY_EVERY);
+        at(BEDROOM);
+        assertThat(bulbs.readied).as("not sent again at every look").hasSize(2);
+        clock.pass(Reflex.READY_GAP);
+        at(BEDROOM);
+        assertThat(bulbs.readied).as("looked at again after a while: the level for now may have changed").hasSize(4);
+    }
+
+    @Test
+    void aRoomThatDoesNotFollowIsNotMadeReady() {
+        Reflex r = reflex("");
+        r.readyBy(room -> new Reflex.Level(127, 447, "50% for the evening"));
+        r.apply(new Reflex.Request("Kitchen", false, null));
+        radar.sees(false);
+        clock.pass(Reflex.READY_EVERY);
+        at(BEDROOM);
+        assertThat(bulbs.readied).containsExactly("Living room 127 447");
+    }
+
+    /** Coming back soon brings a white scene picked by hand back as one message: the room is left ready for that. */
+    @Test
+    void aRoomKeepingAWhiteSceneIsLeftReadyForIt(@TempDir Path dir) {
+        LightLog history = new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant);
+        Lights kept = new Lights(bulbs, history, 30, 10);
+        Reflex r = new Reflex(sensors, kept, new ObjectMapper(), () -> where, "", timer, clock);
+        r.settle = 0;
+        r.readyBy(room -> new Reflex.Level(254, 366, "full for the day"));
+        Scenes.Scene relax = Scenes.find("relax");
+        bulbs.level = relax.brightness();
+        bulbs.warmth = relax.warmth();
+        radar.sees(false);
+        at(SEAT);
+        bulbs.on = true;
+        clock.pass(60);
+        kept.scene(new Lights.SceneRequest("Living room", "room", "relax"), LightLog.Source.page("iPhone"));
+        at(BEDROOM);
+        timer.fire();
+        bulbs.on = false;
+        bulbs.readied.clear();
+        clock.pass(Reflex.READY_AFTER + Reflex.READY_EVERY);
+        at(BEDROOM);
+        assertThat(bulbs.readied).contains("Living room " + relax.brightness() + " " + relax.warmth());
     }
 
     /** Switched off as empty, the room comes back as it was set by hand, and is still kept as set by hand. */

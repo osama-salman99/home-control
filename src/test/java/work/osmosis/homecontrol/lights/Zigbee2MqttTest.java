@@ -262,6 +262,48 @@ class Zigbee2MqttTest {
         assertThat(z.firstSteps("Both", red, b -> false)).isEmpty();
     }
 
+    /** Each step sent first is waited for, with the room still dark: a room holding the look lights at once. */
+    @Test
+    void aDarkRoomAlreadyHoldingTheLookGetsNothingFirst() {
+        say("bridge/devices", DEVICES);
+        say("bridge/groups", BOTH);
+        say("Kitchen 1", "{\"state\":\"OFF\",\"brightness\":144,\"color_temp\":447,\"color_mode\":\"color_temp\"}");
+        say("Living room L1", "{\"state\":\"OFF\",\"brightness\":144,\"color_temp\":447,\"color_mode\":\"color_temp\"}");
+        assertThat(z.firstSteps("Both", new Change(true, 144, 447, null, 0.5), b -> false)).isEmpty();
+        // A level close by: the bulbs come on at their own and move the rest within the fade.
+        assertThat(z.firstSteps("Both", new Change(true, 127, 447, null, 0.5), b -> false)).isEmpty();
+        // Another warmth is still set first, and alone.
+        assertThat(z.firstSteps("Both", new Change(true, 144, 300, null, 0.5), b -> false).get("Both"))
+                .containsExactly("{\"color_temp\":300,\"transition\":0}");
+        // A level far from theirs is still lowered first.
+        assertThat(z.firstSteps("Both", new Change(true, 20, 447, null, 0.5), b -> false).get("Both"))
+                .containsExactly("{\"state\":null,\"brightness\":1,\"transition\":0}");
+        // One bulb left showing a colour does not hold the warmth, whatever number it still gives for it.
+        say("Kitchen 1", "{\"state\":\"OFF\",\"brightness\":144,\"color_temp\":447,\"color_mode\":\"xy\"}");
+        assertThat(z.firstSteps("Both", new Change(true, 144, 447, null, 0.5), b -> false).get("Both"))
+                .containsExactly("{\"color_temp\":447,\"transition\":0}");
+    }
+
+    @Test
+    void aDarkRoomIsLeftReadyOnlyForWhatItsBulbsDoNotHold() {
+        say("bridge/devices", DEVICES);
+        say("bridge/groups", BOTH);
+        // A Hue bulb faded off sits at the lowest level; the Innr one keeps the level and warmth it had.
+        say("Living room L1", "{\"state\":\"OFF\",\"brightness\":1,\"color_temp\":447,\"color_mode\":\"color_temp\"}");
+        say("Kitchen 1", "{\"state\":\"OFF\",\"brightness\":254,\"color_temp\":366,\"color_mode\":\"color_temp\"}");
+        assertThat(z.readySteps("Both", 144, 447)).containsExactly(
+                "{\"state\":null,\"brightness\":144,\"transition\":0}", "{\"color_temp\":447,\"transition\":0}");
+        say("Kitchen 1", "{\"state\":\"OFF\",\"brightness\":144,\"color_temp\":447,\"color_mode\":\"color_temp\"}");
+        assertThat(z.readySteps("Both", 144, 447)).containsExactly("{\"state\":null,\"brightness\":144,\"transition\":0}");
+        say("Living room L1", "{\"state\":\"OFF\",\"brightness\":144,\"color_temp\":447,\"color_mode\":\"color_temp\"}");
+        assertThat(z.readySteps("Both", 144, 447)).as("held already").isEmpty();
+        assertThat(z.firstSteps("Both", new Change(true, 144, 447, null, 0.5), b -> false)).as("and then nothing goes first").isEmpty();
+        // A lit bulb would jump to the level: the room is left alone. So is one that has not said how it is.
+        say("Living room L1", "{\"state\":\"ON\",\"brightness\":20}");
+        assertThat(z.readySteps("Both", 144, 447)).isEmpty();
+        assertThat(z.readySteps("Nowhere", 144, 447)).isEmpty();
+    }
+
     @Test
     void theLevelIsLoweredFirstOnlyWhenABulbIsLeftAboveIt() {
         say("bridge/devices", DEVICES);

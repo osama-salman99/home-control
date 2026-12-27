@@ -228,6 +228,18 @@ public class Reflex implements Handover {
     private final Clock clock;
     /** The level a room comes on at; none (as it was) until {@link Daylight} says. */
     private volatile Function<String, Level> level = room -> null;
+    /** The same level, only looked at, to leave a dark room ready for it ({@link Zone#ready}). */
+    private volatile Function<String, Level> readyLevel = room -> null;
+    /**
+     * How often a dark room that follows the sensor is looked at, in seconds, and how long after it was last sent
+     * anything to get ready it is left alone unless it has been switched since. Its bulbs then hold the level and
+     * warmth it will come on in, so the switch-on is one message and the room lights about a third of a second
+     * sooner (see {@link work.osmosis.homecontrol.lights.Zigbee2Mqtt#firstSteps}).
+     */
+    static final int READY_EVERY = 5, READY_GAP = 60;
+    /** How long after the rule switched a room it is not made ready: its bulbs may still be fading off. */
+    static final int READY_AFTER = 5;
+    private Instant readyLooked;
 
     /** Whether the living room, and the kitchen, follow the sensor. */
     private boolean follow = true, kitchen = true;
@@ -650,6 +662,41 @@ public class Reflex implements Handover {
             return !bulbs.isEmpty() && bulbs.stream().allMatch(l -> Boolean.TRUE.equals(l.on()));
         }
 
+        /** When this room was last sent something to get ready, and the action of the rule's it was sent after. */
+        Instant readied;
+        Action readiedAfter;
+
+        /**
+         * Leaves the room's dark bulbs holding what it will come on in: the look picked by hand that coming back
+         * brings back, while that is kept and is one white scene, else the level for now.
+         */
+        void ready(Instant now) {
+            if (!follows() || !knownOff()
+                    || lastAction != null && now.isBefore(lastAction.at().plusSeconds(READY_AFTER))
+                    || readied != null && readiedAfter == lastAction && now.isBefore(readied.plusSeconds(READY_GAP))) {
+                return;
+            }
+            int[] look;
+            if (picked != null && pickedEmpty != null && Duration.between(pickedEmpty, now).toSeconds() < KEEP_PICK) {
+                look = Lights.white(picked);
+            } else {
+                Level at = readyLevel.apply(name);
+                look = at == null ? null : new int[] {at.brightness(), at.warmth()};
+            }
+            if (look == null) {
+                return;
+            }
+            try {
+                if (lights.ready(name, look[0], look[1])) {
+                    readied = now;
+                    readiedAfter = lastAction;
+                    log.info("{} left ready to come on", name);
+                }
+            } catch (RuntimeException e) {
+                log.debug("Could not leave the {} ready: {}", name.toLowerCase(), e.getMessage());
+            }
+        }
+
         /** True when every bulb of the room is known to be off, so an "off" would change nothing. */
         boolean knownOff() {
             Lights.View v = lights.view();
@@ -732,6 +779,21 @@ public class Reflex implements Handover {
     /** Where the level a room comes on at is asked for, each time one comes on. */
     public void levelBy(Function<String, Level> level) {
         this.level = level;
+    }
+
+    /** Where the level a room would come on at is asked for without it coming on. */
+    public void readyBy(Function<String, Level> level) {
+        this.readyLevel = level;
+    }
+
+    /** Leaves each dark room that follows the sensor ready to come on, looked at every {@link #READY_EVERY} seconds. */
+    synchronized void keepReady() {
+        Instant now = clock.instant();
+        if (readyLooked != null && now.isBefore(readyLooked.plusSeconds(READY_EVERY))) {
+            return;
+        }
+        readyLooked = now;
+        zones.forEach(z -> z.ready(now));
     }
 
     @PreDestroy
@@ -911,6 +973,9 @@ public class Reflex implements Handover {
                     if (back) {
                         z.back();
                     }
+                }
+                if (!settling()) {
+                    keepReady();
                 }
             }
             if (!changed) {

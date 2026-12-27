@@ -21,6 +21,15 @@ public interface LightGateway {
         return false;
     }
 
+    /**
+     * Leaves {@code room}'s bulbs, all of them dark, holding the level and warmth they are to come on in, so the
+     * switch-on that follows is a single message. Nothing lights. False when nothing was sent: the bulbs hold it
+     * already, one of them is lit or was sent something a moment ago, or the house cannot be reached.
+     */
+    default boolean ready(String room, int brightness, int warmth) {
+        return false;
+    }
+
     /** Called after anything in {@link #house()} changes, from whichever thread heard it. */
     void listen(Runnable onChange);
 }

@@ -580,6 +580,37 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         checkSoon(name);
     }
 
+    /**
+     * How long after an order to a bulb its room is not made ready: a bulb still fading off counts as on to itself,
+     * and a level sent to it then would stop the fade and leave it lit.
+     */
+    static final long READY_AFTER_MS = 4000;
+
+    @Override
+    public boolean ready(String room, int brightness, int warmth) {
+        long now = System.currentTimeMillis();
+        synchronized (orders) {
+            if (link != Link.CONNECTED || busy(room)) {
+                return false;
+            }
+            for (String m : model.members(room)) {
+                Order o = last.get(m);
+                if (failing.containsKey(m) || switching.containsKey(m) || o != null && now - o.at() < READY_AFTER_MS) {
+                    return false;
+                }
+            }
+            List<String> steps = model.readySteps(room, brightness, warmth);
+            try {
+                for (String s : steps) {
+                    publish(base + "/" + room + "/set", s);
+                }
+            } catch (IllegalStateException e) {
+                return false;
+            }
+            return !steps.isEmpty();
+        }
+    }
+
     @Override
     public boolean busy(String name) {
         synchronized (orders) {

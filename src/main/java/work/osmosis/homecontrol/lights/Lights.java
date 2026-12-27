@@ -348,6 +348,42 @@ public class Lights {
         return sent;
     }
 
+    /**
+     * The level and warmth {@link #restore} would send {@code room} as one message to bring {@code look} back: a
+     * white scene still at its own brightness. Null for any other look (a colour scene, a scene dimmed since, bulbs
+     * each set on their own).
+     */
+    public static int[] white(Look look) {
+        Scenes.Scene scene = look == null || look.scene() == null ? null : Scenes.find(look.scene());
+        if (scene == null || !scene.colours().isEmpty() || scene.warmth() == null
+                || !look.bulbs().stream().allMatch(b -> b.brightness() != null
+                        && Math.abs(b.brightness() - scene.brightness()) <= 3)) {
+            return null;
+        }
+        return new int[] {scene.brightness(), scene.warmth()};
+    }
+
+    /**
+     * Leaves {@code room}, all dark, holding the level and warmth it is to come on in, so that switching it on to
+     * them is one message with nothing to wait for first. Nothing lights, no line is kept in the history, and what
+     * the bulbs say back is not taken for a change by hand. True when something was sent.
+     */
+    public boolean ready(String room, int brightness, int warmth) {
+        House house = gateway.house();
+        Room r = house.room(room);
+        if (house.link() != Link.CONNECTED || r == null) {
+            return false;
+        }
+        Change fitted = fit(new Change(null, brightness, warmth, null, 0.0), house, room);
+        if (!gateway.ready(room, fitted.brightness(), fitted.warmth())) {
+            return false;
+        }
+        if (history != null) {
+            history.again(r.lights());
+        }
+        return true;
+    }
+
     /** Whether a line of the history reached {@code room}, whose bulbs are {@code bulbs}. */
     static boolean reaches(LightLog.Event e, String room, Set<String> bulbs) {
         if (e.lights() != null) {
