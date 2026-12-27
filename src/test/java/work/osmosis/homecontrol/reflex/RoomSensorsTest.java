@@ -67,7 +67,9 @@ class RoomSensorsTest {
 
             @Override
             public Reading reading(int number) {
-                return radars.get(number).sensor();
+                // Heard by the test's own clock, so people are followed through its seconds, not the few real milliseconds.
+                Reading r = radars.get(number).sensor();
+                return r == null || r.heardAt() == null ? r : new Reading(r.online(), clock.now, r.tracker(), r.range(), r.air());
             }
 
             @Override
@@ -460,6 +462,30 @@ class RoomSensorsTest {
         radars.get(LIVING).lost();
         unfelt(3);
         assertThat(switched(false)).as("nobody has them any more").contains("Bedroom");
+    }
+
+    /** One person standing in its door is easily read as two: that is nobody else staying behind when they go. */
+    @Test
+    void someoneReadTwiceInTheDoorDoesNotKeepTheBedroomDark() {
+        bedroomFollows();
+        for (double[] at : new double[][] {{4.6, 2.8}, {5.2, 2.8}, {5.8, 2.8}, {6.4, 2.8}}) {
+            sees(SLEEPING, at);
+            clock.now = clock.now.plusMillis(300);
+        }
+        assertThat(bedroomLit()).isOne();
+        lightOut();
+        for (int i = 0; i < 30; i++) {
+            sees(SLEEPING, 1, new double[] {6.5 + (i % 2) * 0.05, 2.4});
+            sees(SLEEPING, 2, new double[] {6.0 + (i % 2) * 0.05, 3.7});
+            clock.now = clock.now.plusMillis(200);
+        }
+        assertThat(home.now().people()).as("read as two").hasSize(2);
+        radars.get(SLEEPING).lost(2);
+        walks(SLEEPING, new double[] {5.7, 2.8}, new double[] {5.1, 2.8}, new double[] {4.5, 2.8});
+        radars.get(SLEEPING).lost();
+        empty(5);
+        walksToBed(1);
+        assertThat(bedroomLit()).as("left and came back").isEqualTo(2);
     }
 
     /** The bed stands against the wall: someone turning over in it can be read next door for a moment, and then back. */

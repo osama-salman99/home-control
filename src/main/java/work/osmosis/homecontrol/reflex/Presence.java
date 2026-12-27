@@ -655,8 +655,10 @@ public class Presence {
             double[] at = lastSpot;
             step(own, now);
             if (closed()) {
-                // Two seen at once, or one walking in on another who was not seen at that moment.
+                // Two seen at once, or one walking in on another who was not seen at that moment. Not two at the door: one
+                // person standing in it is often taken for two.
                 several |= people.stream().filter(p -> p.room() == room).count() > 1
+                                && people.stream().anyMatch(p -> p.room() == room && FloorPlan.toDoor(new double[] {p.x(), p.z()}) > DOOR_LEFT)
                         || before == Who.LOST && who == Who.IN && at != null && FloorPlan.toDoor(at) > DOOR_LEFT && lastSpot != at
                                 && FloorPlan.toDoor(lastSpot) < DOOR_LEFT && fromOutside(own, now);
             }
