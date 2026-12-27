@@ -221,10 +221,10 @@ public class Presence {
     /**
      * Seconds someone lost where there is no way out of the sensors' sight is taken to be there still, felt or not, while
      * nobody is seen walking anywhere else: nobody leaves without walking, and a tracker sees whoever walks. Someone
-     * standing still at the kitchen counter was missed by both radars for three minutes on end (measured); the limit is for
-     * the day a tracker does miss someone walking out.
+     * standing still at the kitchen counter was missed by both radars for three minutes on end, and someone sitting
+     * there for 42 (measured); the limit, the bedroom's own, is for the day a tracker does miss someone walking out.
      */
-    static final int STAYS_MAX = 1800;
+    static final int STAYS_MAX = 7200;
     /** How near (m) where someone was lost a tracker's new sighting is them moving again, not somebody coming in. */
     static final double BACK = 1.5;
     /** Seconds a position near a room, outside its floor, may stand unchanged before it is an echo that speaks for nobody. */
@@ -828,14 +828,16 @@ public class Presence {
         }
 
         /**
-         * Whether what the room's own tracker holds in a slot is whoever was lost here moving again: near where they were
-         * last seen when the room gave them up, and nobody was seen leaving or walking elsewhere since. No arrival to wait and see about.
+         * Whether what the room's own tracker holds in a slot is whoever was lost here, back in its sight: near where they
+         * were last seen when the room gave them up, and nobody was seen leaving or walking elsewhere since. No arrival to
+         * wait and see about. Moving, that is; where they cannot have left unseen, the first sight of them will do.
          */
         private boolean back(Eye.Slot s, Instant now) {
             if (lostSpot != null && elsewhereAt != null && elsewhereAt.isAfter(leftAt)) {
                 lostSpot = null;
             }
-            return lostSpot != null && s.moving(now) && Math.hypot(s.spot[0] - lostSpot[0], s.spot[1] - lostSpot[1]) <= BACK;
+            return lostSpot != null && (s.moving(now) || FloorPlan.keptIn(lostSpot))
+                    && Math.hypot(s.spot[0] - lostSpot[0], s.spot[1] - lostSpot[1]) <= BACK;
         }
 
         /**

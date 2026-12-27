@@ -382,6 +382,40 @@ class RoomSensorsTest {
         assertThat(switched(true)).containsExactly("Kitchen", "Kitchen");
     }
 
+    /**
+     * Given up after hours where nobody gets away unseen, they are there all the same: the first the tracker has of them
+     * near that spot, moving or not, is them.
+     */
+    @Test
+    void someoneGivenUpWhereNobodyGetsAwayUnseenIsBackAtTheFirstSightOfThem() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        stoodUntilLost(STEP_FROM_COUNTER, COUNTER);
+        kitchenUnfelt(Presence.STAYS_MAX + Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 60);
+        assertThat(switched(false)).containsExactly("Kitchen");
+        // They stir, which the range radar feels, and the tracker has them again, standing.
+        still(COOKING);
+        double[] there = {COUNTER[0] + 0.3, COUNTER[1] - 0.7};
+        sees(COOKING, there);
+        clock.now = clock.now.plusMillis(100);
+        sees(COOKING, there);
+        assertThat(switched(true)).containsExactly("Kitchen", "Kitchen");
+    }
+
+    /** Where the plan names no ways out, a sight of someone standing there is anybody's echo: it lights nothing. */
+    @Test
+    void aStandingTargetWhereSomeoneWasLostLightsNothingWhereThePlanNamesNoWaysOut() {
+        stoodUntilLost(STEP_FROM_COUNTER, COUNTER);
+        kitchenUnfelt(Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 10);
+        still(COOKING);
+        double[] there = {COUNTER[0] + 0.3, COUNTER[1] - 0.7};
+        sees(COOKING, there);
+        clock.now = clock.now.plusMillis(100);
+        sees(COOKING, there);
+        clock.pass(2);
+        still(COOKING);
+        assertThat(switched(true)).containsExactly("Kitchen");
+    }
+
     /** The same shuffle two metres from where they were lost is anybody: it waits to be believed, as ever. */
     @Test
     void someoneTurningUpAwayFromWhereTheyWereLostWaitsToBeBelieved() {
