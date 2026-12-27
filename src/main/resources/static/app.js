@@ -745,7 +745,14 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     laundry: function (d) { takeLaundry(d); },
     homeair: function (d) { homeAir = d; paintAirCard(); },
     sensor: function (d) { takeSensor(d); },
-    sensors: function (d) { sensorsNow = Array.isArray(d) ? d : []; paintSensorCard(); paintLights(); },
+    sensors: function (d) {
+      sensorsNow = Array.isArray(d) ? d : [];
+      // The home has sensors once any of them has spoken: the living room's, whose word used to draw the tiles, may be
+      // the one that is unplugged.
+      if (!sensor && sensorsNow.length) { takeSensor(sensorsNow[0]); }
+      paintSensorCard();
+      paintLights();
+    },
     reflex: function (d) { takeReflex(d); },
     follow: function (d) { takeReflex(d); },
     air: function (d) { takeLevels(d); },
