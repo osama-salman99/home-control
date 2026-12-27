@@ -258,13 +258,40 @@ class ReflexTest {
         return r;
     }
 
-    /** The tracker sees someone at a spot on the floor, in the millimetres it reports from where the sensor stands. */
+    /** Someone walks to a spot on the floor, the last step of it seen by the tracker. */
     void at(double[] spot) {
         at(1, spot);
     }
 
-    /** The tracker's slot {@code slot} holds someone at a spot on the floor. */
+    /** Whom the tracker's slot {@code slot} holds walks to a spot on the floor. */
     void at(int slot, double[] spot) {
+        double[] t = tracker(where, spot);
+        boolean near = radar.sensor() != null && radar.sensor().tracker().targets().stream()
+                .anyMatch(o -> o.n() == slot && Math.hypot(t[0] - o.x(), t[1] - o.y()) < 1);
+        if (!near) {
+            stands(slot, stepBefore(spot));
+        }
+        stands(slot, spot);
+    }
+
+    /** A spot a step away from another, in the same area and as clearly in it. */
+    static double[] stepBefore(double[] spot) {
+        for (int a = 0; a < 360; a += 15) {
+            double[] s = {spot[0] + 0.6 * Math.cos(Math.toRadians(a)), spot[1] + 0.6 * Math.sin(Math.toRadians(a))};
+            if (FloorPlan.room(s) == FloorPlan.room(spot) && FloorPlan.clearlyIn(s) == FloorPlan.clearlyIn(spot)
+                    && FloorPlan.clearlyCounts(FloorPlan.Room.KITCHEN, s) == FloorPlan.clearlyCounts(FloorPlan.Room.KITCHEN, spot)) {
+                return s;
+            }
+        }
+        return spot;
+    }
+
+    /** The tracker sees someone at a spot on the floor from one moment to the next, in the millimetres it reports. */
+    void stands(double[] spot) {
+        stands(1, spot);
+    }
+
+    void stands(int slot, double[] spot) {
         double[] t = tracker(where, spot);
         radar.at(slot, (int) Math.round(-t[0] * 1000), (int) Math.round(t[1] * 1000));
     }
@@ -323,6 +350,19 @@ class ReflexTest {
         assertThat(r.state().lastAction().did()).isEqualTo("on");
         assertThat(room(r, "Living room").present()).isTrue();
         assertThat(room(r, "Kitchen").present()).isFalse();
+    }
+
+    /** A tracker leaves such a position behind where someone walked away. */
+    @Test
+    void aPositionThatNeverChangesIsNoArrival() {
+        Reflex r = reflex("");
+        radar.sees(false);
+        for (int i = 0; i < 10; i++) {
+            stands(SEAT);
+            clock.pass(1);
+        }
+        assertThat(bulbs.sent).isEmpty();
+        assertThat(room(r, "Living room").present()).isFalse();
     }
 
     /** The range radar reports every gate, as the real one does, with the weak echo a robot vacuum gives. */
@@ -1174,8 +1214,8 @@ class ReflexTest {
         Reflex r = reflex("");
         radar.sees(false);
         at(BEDROOM);
-        at(AT_THE_WALL);
-        at(NEAR_THE_DOOR);
+        stands(AT_THE_WALL);
+        stands(NEAR_THE_DOOR);
         assertThat(bulbs.sent).isEmpty();
         assertThat(room(r, "Living room").present()).isFalse();
         at(WELL_INSIDE);
@@ -1248,7 +1288,7 @@ class ReflexTest {
         Reflex r = reflex("");
         radar.sees(false);
         at(SHARED_END);
-        assertThat(ons()).containsExactly("Living room", "Kitchen");
+        assertThat(ons()).containsExactlyInAnyOrder("Living room", "Kitchen");
         assertThat(room(r, "Living room").present()).isTrue();
         assertThat(room(r, "Kitchen").present()).isTrue();
         assertThat(r.areas(sensors.reading())).as("still the living room on the map").containsExactly("LIVING_ROOM");
@@ -1391,6 +1431,7 @@ class ReflexTest {
         Reflex r = new Reflex(sensors, lights, new ObjectMapper(), () -> new Placement(2.5, 0.5, 0.8, 80), "", timer, clock);
         r.settle = 0;
         radar.sees(false);
+        radar.at(-900, 900);
         radar.at(-400, 700);
         assertThat(ons()).containsExactly("Living room");
         assertThat(room(r, "Living room").present()).isTrue();

@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.IntConsumer;
@@ -70,6 +71,21 @@ class MoreSensorsTest {
         MoreSensors sensors = sensors(new Home(), dir);
         assertThat(sensors.all()).extracting(MoreSensors.Entry::number).containsExactly(1, 2, 3);
         assertThat(sensors.all()).extracting(MoreSensors.Entry::room).containsExactly(Room.LIVING_ROOM, null, Room.BEDROOM);
+    }
+
+    /** The lights rule asks which sensor hangs in a room, and hears each one by its number. */
+    @Test
+    void aRoomKnowsItsSensorAndEachReadingItsNumber(@TempDir Path dir) throws Exception {
+        rooms(dir, "{\"1\": \"LIVING_ROOM\", \"2\": \"KITCHEN\", \"3\": \"KITCHEN\"}");
+        Home home = new Home();
+        MoreSensors sensors = sensors(home, dir);
+        assertThat(sensors.in(Room.LIVING_ROOM)).isEqualTo(1);
+        assertThat(sensors.in(Room.KITCHEN)).as("the lowest number of two").isEqualTo(2);
+        assertThat(sensors.in(Room.BEDROOM)).isNull();
+        List<Integer> heard = new ArrayList<>();
+        sensors.watchEach(heard::add);
+        home.hear("status", "online");
+        assertThat(heard).containsExactly(2);
     }
 
     @Test

@@ -9,18 +9,21 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,96 +41,80 @@ import work.osmosis.homecontrol.lights.Room;
 import work.osmosis.homecontrol.placement.Placement;
 import work.osmosis.homecontrol.placement.Placements;
 import work.osmosis.homecontrol.sensor.LivingSensor;
+import work.osmosis.homecontrol.sensor.MoreSensors;
 import work.osmosis.homecontrol.sensor.Reading;
 import work.osmosis.homecontrol.sensor.Sensors;
 
 /**
- * The living room and the kitchen follow the sensor, each on its own: a room switches on when the tracker puts
- * someone in it and off once nobody has been seen in it for a while. The sensor's placement turns each tracker
- * position into a spot on the home's floor ({@link Placement#floor}), and the floor plan says which area that spot
- * is in ({@link FloorPlan}): one of the plan's three areas (the living room, the bedroom and the kitchen), or none (a
- * bathroom, a doorway, or outside). The rule itself knows nothing of where the sensor stands or which way it faces,
- * so moving the sensor moves nothing here: a rule that took the spot under the sensor to be one particular room
- * would light the wrong room as soon as the sensor was moved. Each room has its own switch, so someone entering one
- * room does not light the other. Everything that decides lives in this app; the hub only passes the sensor's words
- * and the bulbs' commands along.
+ * Each room follows its own sensor: it switches on when someone comes in and off once it has been empty for a while.
+ * A sensor's placement turns what its tracker holds into spots on the home's floor ({@link Placement#floor}), and the
+ * floor plan says which area a spot is in ({@link FloorPlan}). The rule itself knows nothing of where a sensor hangs or
+ * which way it faces, so moving one moves nothing here. Everything that decides lives in this app; the hub only passes
+ * the sensors' words and the bulbs' commands along. What each sensor said lately is kept in an {@link Eye}.
  *
- * <p>Edge-triggered: it acts when someone appears in a room and when the room has been empty for the wait, and
+ * <p>Edge-triggered: it acts when someone comes into a room and when the room has been empty for the wait, and
  * otherwise leaves the lights alone, so a switch-off or a scene picked by hand sticks while the room is occupied.
- * The first reading after a start is the starting point, not an arrival, so a restart never switches the lights on
+ * It decides on the very message that brings the evidence, from whichever sensor; nothing waits for a next reading.
+ *
+ * <p><b>Coming in.</b> A dark room lights as soon as one of these holds, and there is a sign of a body rather than of
+ * something that creeps ({@link #body}):
+ * <ul>
+ * <li>its own sensor has someone walking on its floor: past the line at all. Someone who only stands there, or appears
+ *     out of nothing, must be a step inside ({@link FloorPlan#MARGIN}), as a position wanders a few decimetres;
+ * <li>its own sensor and another both have someone in the room, one of them moving;
+ * <li>its own sensor is not answering, and another has someone moving a step inside.
+ * </ul>
+ * A position that has not changed for a second is no arrival: a tracker leaves such echoes behind where someone
+ * walked away. The radars see through inner walls, and one sensor alone puts someone on the wrong side of a line easily,
+ * the further away the easier; so another room's sensor never lights a room by itself while the room's own answers.
+ *
+ * <p><b>Leaving.</b> A room is left when its own sensor holds someone elsewhere and nobody in it, or no longer holds
+ * anyone in it while another sensor has them walking in that sensor's own room. The wait then runs, and the room goes
+ * off. Someone the trackers merely lose may only be sitting still: they are taken to be in the room as long as its own
+ * range radar feels someone still ({@link #STILL_HOLD}), and until then the room is not empty, so it does not light
+ * itself again when they move. That radar tells distance and no direction, and feels people through walls, so it never
+ * counts for someone last seen elsewhere, and never switches a room on. It stops counting once the tracker has seen
+ * nobody for {@link #STILL_ALONE_MAX} seconds, so something that echoes like a person cannot keep a room lit for good.
+ *
+ * <p>The first readings after a start are the starting point, not an arrival, so a restart never switches the lights on
  * by itself; but a start that sees nobody in a room counts down to off like any other empty minute, so a lit, empty
- * room is never left lit. Nothing says where anyone was before the start, though, and someone sitting still is not
- * tracked, so until the tracker places someone the still sign can keep the living room on, and its first wait is the
- * still hold (otherwise a restart could switch the room off seconds in, with someone sitting still in it). A sensor
- * that goes quiet (offline, or the network down) changes nothing: the lights stay as they are until it is back and
- * says what it sees.
+ * room is never left lit. A room whose sensor goes quiet stays as it is until it is back, unless another sensor sees
+ * someone come in or leave.
  *
- * <p>A room is empty once the tracker holds nobody in it and either holds someone in another room or nobody is
- * seen at all. Presence without a place (the range radar alone, with the tracker holding nobody) says nothing
- * about which room, so it keeps the rooms as they are; so does a position in no room, a doorway or beyond a wall:
- * someone sitting next to a doorway can have half their readings in it, and must not be switched off. The tracker's
- * own "someone's here" flag, which flickers while it still reports a person inside (several on-off pairs a second),
- * is not read at all: the targets are. The radar sees through inner walls and doors, and the first sight of someone
- * in the room next door is someone there, not here: the room would light while they are still next door, seconds
- * before they step out. So presence on its own, a sighting at the door or through the wall, or the still signal
- * never switches a room on; the next reading that has them inside does.
+ * <p>A room with no sensor of its own (one sensor for the home) goes by what the others see of it: someone a step
+ * inside is in it, someone a step inside another area, or nobody seen at all, means it is empty.
  *
- * <p>An arrival needs someone clearly inside: the tracker's positions wander a few decimetres and the radar sees
- * through inner walls, so a room switches on only once a target is a step inside every wall, door and line it
- * shares with another room ({@link FloorPlan#clearlyIn}), while someone already in stays in right up to them.
- * Without that, a single reading a few centimetres past an inner wall would light the room while its source is on
- * the other side. Leaving is read the same way round: someone has gone to another room once a target is a step
- * inside it, so a reading a hair past the wall from someone sitting beside it is no exit either.
- *
- * <p>Someone who sits or stands still fades out of the tracker, and the range radar's own "someone's here" stays off
- * for them too, so "nobody seen" is not always "nobody here". One measured thing keeps the living room on for them
- * (only the living room: the range radar's gates look the same way as the tracker, and someone in the kitchen is
- * behind both). The range radar still reports how strongly it sees something still at each distance: an empty room
- * stays at 2 or below, someone sitting dead still reads a few to a few tens depending on how far off they are, and
- * someone behind a wall reads nothing. While that says someone is there, the living room is not switched off. It
- * comes and goes, though: someone sitting far from the sensor can go twenty seconds between still signs, and the room
- * would go dark soon after the tracker lost them. So one still sign holds the room for {@link #STILL_HOLD} seconds,
- * or the wait if that is longer. But the range radar measures distance only, not direction, and it reads someone in a
- * hallway at the edge of the view or in the kitchen just as strongly. So the still signal only counts for someone
- * the tracker last held inside the room; someone it last held in another room has left, and whatever is still out
- * there is not them in here. It stops counting once the tracker has seen nobody for {@link #STILL_ALONE_MAX}
- * seconds, so something that echoes like a person cannot keep the room lit for good. Nothing else is guessed:
- * holding a room for someone lost away from every way out keeps empty rooms lit for long stretches, so the room
- * follows what is measured, and the rule can be switched off by hand when the light should stay. The policy (which
- * rooms follow, and the wait before switching off) is kept in a small file next to the jar so it survives a restart.
- *
- * <p>A person's own word beats the sensor's for the moment it is given ({@link #told}): the page's four buttons
+ * <p>A person's own word beats the sensors' for the moment it is given ({@link #told}): the page's four buttons
  * say which of the three areas they are in, or none, and each room is taken to be as they say, the named one on
- * and the others off at once, with no wait, since there is no doubt to wait out. The sensor carries on from there:
- * a reading that puts them elsewhere right after is believed as ever, and shows in the notes as a disagreement to
- * learn from.
+ * and the others off at once, with no wait, since there is no doubt to wait out. The sensors carry on from there.
  *
- * <p>The tracker follows at most {@link #TRACKER_SLOTS} people, its own choice of which. With a fourth in the home
- * it can only vouch for the rooms it has someone in: a room that goes quiet while every slot is taken may hold
- * someone it has no slot for. So while the tracker is full, a room is not taken to be empty, and a wait that runs
- * out then holds the room ({@link #FULL}) until a slot is free again and still nobody is seen in it, when the wait
- * runs once more from the start. In a household of one or two the tracker is rarely full, so this mostly matters
- * with guests in.
+ * <p>A tracker follows at most {@link #TRACKER_SLOTS} people, its own choice of which. While a room's sensor holds that
+ * many and none of them in the room, there may be a fourth in it: the room is not taken to be empty, and a wait that
+ * runs out holds it ({@link #FULL}) until a slot is free and still nobody is seen in it.
+ *
+ * <p>The policy (which rooms follow, and the wait before switching off) is kept in a small file next to the jar.
  */
 @Service
 @org.springframework.context.annotation.DependsOn("homeFile")
 public class Reflex implements Handover {
 
     /**
-     * What the page shows: the policy ({@code follow} is the living room, {@code kitchen} the kitchen), what each
-     * room is taken to be, and the living room's reading again at the top ({@code present}, {@code since},
-     * {@code keptOn}) as the feedback lines have always recorded it.
+     * What the page shows: the policy ({@code follow} is the living room, {@code kitchen} the kitchen, {@code auto}
+     * every room by its name), what each room is taken to be, and the living room's reading again at the top
+     * ({@code present}, {@code since}, {@code keptOn}) as the feedback lines have always recorded it.
      */
     public record State(boolean follow, boolean kitchen, int offAfter, boolean sensorOnline, boolean present, Instant since,
-                        Action lastAction, String keptOn, Map<String, Where> rooms) {
+                        Action lastAction, String keptOn, Map<String, Boolean> auto, Map<String, Where> rooms) {
     }
 
     /**
      * What one room is taken to be: whether someone is in it and since when, whether its off wait is running, its
      * last switch, and why it is being kept on with nobody seen. {@code offAt} is when the running wait ends, so the
-     * page can count it down; it only reports the timer, it never decides anything.
+     * page can count it down; it only reports the timer, it never decides anything. {@code sensor} is the number of the
+     * sensor in the room (null for none), {@code sensorOnline} whether what the room goes by answers.
      */
-    public record Where(boolean present, Instant since, boolean waiting, Action lastAction, String keptOn, Instant offAt) {
+    public record Where(boolean present, Instant since, boolean waiting, Action lastAction, String keptOn, Instant offAt,
+                        Integer sensor, boolean sensorOnline) {
     }
 
     /**
@@ -157,8 +144,8 @@ public class Reflex implements Handover {
     }
 
     private static final Logger log = LoggerFactory.getLogger(Reflex.class);
-    static final String ROOM = "Living room", KITCHEN = "Kitchen";
-    /** The rooms that can follow the sensor, in the order they are switched. */
+    static final String ROOM = "Living room", KITCHEN = "Kitchen", BEDROOM = "Bedroom";
+    /** The rooms that can follow the sensors, in the order they are switched. */
     static final List<String> ROOMS = List.of(ROOM, KITCHEN);
     /** A request naming this instead of a room switches every room at once. */
     static final String ALL = "All";
@@ -167,15 +154,35 @@ public class Reflex implements Handover {
     /** The shortest wait: a second. The still sign and a full tracker still hold a room past it. */
     static final int MIN_OFF_AFTER = 1;
     static final int MAX_OFF_AFTER = 3600;
-    /** Still energy (0-100) at which the range radar is taken to see someone still; an empty room stays at 2. */
-    static final int STILL_ENERGY = 4;
-    /** The range radar's gates read for it: 1.5 to 6 m. Gate 1 always sees something fixed, about a metre off. */
+    /**
+     * Still energy (0-100), and at how many gates at once, at which a range radar is taken to feel someone still. In an
+     * empty home the gates wander up to 8 or 9; someone in the room reads this at least once every 21 s (measured). One
+     * gate alone is not enough: after someone leaves, the nearest one goes on echoing for close to a minute.
+     */
+    static final int STILL_ENERGY = 12, STILL_GATES = 2;
+    /**
+     * The same for the living room: its sensor hardly wanders (3 at most, nine times in ten), and someone sitting dead
+     * still far from it reads no more than a few.
+     */
+    static final int STILL_FAINT = 4;
+    /** The range radar's gates read for it: 1.5 to 6 m, less where the room ends sooner. Gate 1 always sees something fixed. */
     static final int FIRST_GATE = 2, LAST_GATE = 7;
     /**
-     * Seconds one still sign holds the living room, at least. Still signs from someone sitting can be tens of seconds
+     * Seconds one still sign holds a room, at least. Still signs from someone sitting can be tens of seconds
      * apart: a short hold lets the room go dark under them, a long one keeps an empty room lit longer after they go.
      */
     static final int STILL_HOLD = 30;
+    /**
+     * Seconds a room waits at least for someone its tracker lost without anything saying they left, however short the
+     * wait is set: it loses people who stop walking for up to ten seconds before either radar has them again.
+     */
+    static final int LOST_WAIT = 10;
+    /** Two sightings nearer than this (m) may be one person, seen by two sensors that disagree; further apart they are two. */
+    static final double TWO_APART = 2.0;
+    /** Two sensors' sightings nearer than this (m) are one person almost for certain: what a placed pair differs by, twice over. */
+    static final double ONE_PERSON = 1.0;
+    /** Seconds a second person seen elsewhere still explains the one seen there after the room's own is lost. */
+    static final int COMPANY = 2;
     /**
      * What a person coming in shows and a small robot moving low across the floor does not: moving energy of 15 or
      * more at a gate past 1.5 m, still energy of 30 or more from 1.5 to 6 m, or a tracker speed of 0.4 m/s or more.
@@ -204,7 +211,7 @@ public class Reflex implements Handover {
      * after a start): switching on before then sent the level for now over a lit room and its scene.
      */
     static final int HEAR_EVERY = 2, HEAR_LOOKS = 10;
-    /** Seconds the still signal may keep the living room on after the tracker last saw anyone. */
+    /** Seconds the still signal may keep a room on after its tracker last saw anyone. */
     static final int STILL_ALONE_MAX = 7200;
     /** Why a room is being kept on with nobody seen: the range radar sees someone still. */
     static final String STILL = "still";
@@ -217,11 +224,27 @@ public class Reflex implements Handover {
     public record Level(int brightness, int warmth, String why) {
     }
 
+    /** The home's sensors as the rule sees them: what each says, where each hangs, and which one is in a room. */
+    interface Eyes {
+        List<Integer> numbers();
+
+        /** The full reading of one, or null while it has never said anything. */
+        Reading reading(int number);
+
+        /** Where one hangs, or null while it has no place. */
+        Placement placement(int number);
+
+        /** The one in a room, or null for none. */
+        Integer in(FloorPlan.Room room);
+
+        /** Told each time one says something, with its number. */
+        void watch(IntConsumer onReading);
+    }
+
     private final Sensors sensors;
+    private final Eyes sources;
     private final Lights lights;
     private final ObjectMapper json;
-    /** Where the living room's sensor hangs now: the calibration walk places it. */
-    private final Supplier<Placement> placement;
     private final Path file;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService timer;
@@ -241,45 +264,46 @@ public class Reflex implements Handover {
     static final int READY_AFTER = 5;
     private Instant readyLooked;
 
-    /** Whether the living room, and the kitchen, follow the sensor. */
-    private boolean follow = true, kitchen = true;
     private int offAfter = DEFAULT_OFF_AFTER;
-    private boolean sensorOnline;
     private Action lastAction;
-    /** When the tracker last saw anyone (the start, until it has), and when the range radar last saw someone still. */
-    private Instant trackedAt, stillAt;
-    /** When the sensors last showed a sign of a person ({@link #body}), not just something that creeps. */
-    private Instant bodyAt;
-    /** How many people the tracker holds in its latest reading. */
-    private int tracked;
-    /** When this copy first heard the sensor since it took the house; null until it has. */
-    private Instant heardSince;
+    private final Instant startedAt;
+    /** What each sensor said lately, by number. */
+    private final Map<Integer, Eye> eyes = new TreeMap<>();
+    /** The followed sensor's number: the living room's. */
+    private final int living;
     /** {@link #SETTLE}; the tests that are not about a start set it to 0. */
     int settle = SETTLE;
-    /** The two rooms, in the order they are switched: the living room, then the kitchen. */
-    private final List<Zone> zones = List.of(
-            new Zone(ROOM, FloorPlan.Room.LIVING_ROOM, true, "someone is in the room"),
-            new Zone(KITCHEN, FloorPlan.Room.KITCHEN, false, "someone is in the kitchen"));
+    /** The rooms, in the order they are switched. */
+    private final List<Zone> zones;
 
-    /** Where the tracker puts someone on the flat's floor, seen from where the sensor stands now. */
-    private double[] spot(Reading.Target t) {
-        return placement.get().floor(t.x(), t.y());
+    /** What a room is taken to be. */
+    private enum Who {
+        /** Someone is seen in it. */
+        IN,
+        /** Whoever was in it is no longer seen, and nothing says they left: they may only be keeping still. */
+        LOST,
+        /** They left, or nobody has been felt in it for long enough. */
+        OUT
     }
 
-    /** One room that follows the sensor: which room of the floor plan it is, and what it is taken to be. */
+    /** What the sensors say of a room at one moment. */
+    private enum Seen { HERE, MAYBE, AWAY, NOBODY }
+
+    /** One room that follows the sensors: which area of the floor plan it is, and what it is taken to be. */
     private final class Zone {
         final String name;
         final FloorPlan.Room room;
-        /**
-         * Whether the range radar's still signal can keep this room on: true for the living room, false for the
-         * kitchen, which the sensor only ever sees the near end of.
-         */
-        final boolean keeps;
         /** What an arrival is logged as. */
         final String seen;
-        /** Null until the sensor has said anything: the first reading is the starting point. */
-        Boolean present;
+        /** Whether it follows the sensors. */
+        boolean follows;
+        /** Null until a sensor has said anything of it: the first reading is the starting point. */
+        Who who;
         Instant since;
+        /** When what the room goes by was first heard since this copy took the house; null until it was. */
+        Instant heardSince;
+        /** When the wait began: they left, or were lost. */
+        Instant leftAt;
         Action lastAction;
         /** How the room looked, set by hand, when the rule switched it off as empty; null if it was not. */
         Lights.Look picked;
@@ -289,163 +313,448 @@ public class Reflex implements Handover {
         /** A switch the lights refused, to be sent again. */
         ScheduledFuture<?> retry;
         /**
-         * Whether the tracker last held someone in this room rather than in another. True until it has held anyone
-         * in any room since the start: nothing says where they were before, so someone sitting still may be here.
+         * Whether whoever was seen last was seen in this room rather than in another. True until anyone has been seen
+         * since the start: nothing says where they were before, so someone sitting still may be here.
          */
         boolean lastHere = true;
         /**
-         * Whether the tracker last held them in the living room's end the kitchen shares: someone sitting still at
-         * the table there keeps the kitchen on by the still signal too, as it keeps the living room.
+         * Whether they were last seen in the living room's end the kitchen shares: someone sitting still at the table
+         * there keeps the kitchen on by the living room's still signal too.
          */
         boolean lastShared;
-        /** Null or {@link #STILL}: why the room is being kept on with nobody seen. */
+        /** When someone was last seen here while someone else was seen elsewhere: that one says nothing of this one leaving. */
+        Instant companyAt;
+        /** Null, {@link #STILL} or {@link #FULL}: why the room is being kept on with nobody seen. */
         String keptOn;
         /** Seconds of the wait running now. */
         int wait;
         /** Whether something is in the room that gives no sign of a person: logged once, not at every reading. */
         boolean doubted;
+        /** Whether nothing the room goes by was answering at the last look. */
+        boolean quiet = true;
         /**
-         * The tracker slots that held something in the room when the person said they were not in it: that is not
-         * them, so it lights nothing until it leaves or is lost, and a new arrival is needed to light the room.
+         * The tracker slots that held something in the room when the person said they were not in it, by sensor and
+         * slot: that is not them, so it lights nothing until it leaves or is lost, and a new arrival is needed.
          */
         final Set<Integer> waived = new HashSet<>();
 
-        Zone(String name, FloorPlan.Room room, boolean keeps, String seen) {
+        Zone(String name, FloorPlan.Room room, boolean follows, String seen) {
             this.name = name;
             this.room = room;
-            this.keeps = keeps;
+            this.follows = follows;
             this.seen = seen;
         }
 
-        /** Whether this tracker position is in this room, for someone already taken to be in it. */
-        boolean in(Reading.Target t) {
-            return FloorPlan.counts(room, spot(t));
+        /** The sensor in this room; null with none. */
+        Eye own() {
+            Integer n = sources.in(room);
+            return n == null ? null : eyes.get(n);
         }
 
-        /**
-         * Whether this tracker position is clearly in another room: a step inside it, as an arrival there needs.
-         * The tracker's positions wander a few decimetres either side of a wall, so a reading a hair past it is no
-         * exit, just as one a hair on this side is no arrival; a doorway or a spot outside is no other room.
-         */
-        boolean elsewhere(Reading.Target t) {
-            return FloorPlan.clearlyAway(room, spot(t));
+        boolean present() {
+            return who == Who.IN;
         }
 
-        /** Whether this tracker position counts as coming into this room: clearly inside, a step past every wall. */
-        boolean enter(Reading.Target t) {
-            return FloorPlan.clearlyCounts(room, spot(t));
-        }
-
-        boolean follows() {
-            return name.equals(KITCHEN) ? kitchen : follow;
-        }
-
-        Where where() {
-            Instant offAt = off == null ? null : clock.instant().plusMillis(Math.max(0, off.getDelay(TimeUnit.MILLISECONDS)));
-            return new Where(present != null && present, since, off != null, lastAction, keptOn, offAt);
-        }
-
-        /** Takes one reading; true when what the room is taken to be changed. Called with the lock held. */
-        boolean take(List<Reading.Target> targets, boolean someone) {
-            boolean here = targets.stream().anyMatch(this::in);
-            // With every slot taken, nobody in this room may be someone the tracker has no slot for: it says
-            // nothing about this room, so it neither empties it nor counts as them being seen elsewhere.
-            boolean full = !here && targets.size() >= TRACKER_SLOTS;
-            boolean elsewhere = !here && !full && targets.stream().anyMatch(this::elsewhere);
-            if (here || elsewhere) {
-                lastHere = here;
-                lastShared = here && room == FloorPlan.Room.KITCHEN && targets.stream()
-                        .anyMatch(t -> in(t) && FloorPlan.room(spot(t)) == FloorPlan.Room.LIVING_ROOM);
-            }
-            // Someone held in another room, or nobody seen at all, means this room is empty. Presence without a
-            // place (the range radar alone), or a position in no room (a doorway, beyond a wall), says nothing
-            // about which room, so it keeps the rooms as they are.
-            boolean away = elsewhere || (targets.isEmpty() && !someone);
-            if (present == null || settling()) {
-                // The first readings are the starting point, not news: nothing is switched on for them.
-                boolean now = here || (someone && targets.isEmpty());
-                if (present != null && present == now) {
-                    return false;
+        /** Whether another sensor holds someone still walking about clearly inside this room. */
+        private boolean seenByAnother(Eye own, Instant now) {
+            for (Eye e : eyes.values()) {
+                if (e != own && e.usable) {
+                    for (Eye.Slot s : e.slots) {
+                        if (s.moving(now) && FloorPlan.clearlyCounts(room, s.spot)) {
+                            return true;
+                        }
+                    }
                 }
-                present = now;
-                since = clock.instant();
-                // Nobody here at the start: count down as if they had just left, so a lit room isn't left lit
-                // until someone comes and goes. Someone sitting still is not tracked, so the still sign gets a
-                // whole hold to show first.
-                if (!present) {
-                    left(keeps ? Math.max(offAfter, STILL_HOLD) : offAfter);
-                } else {
-                    cancelOff();
-                }
-                return true;
-            }
-            waived.removeIf(n -> targets.stream().noneMatch(t -> t.n() == n && enter(t)));
-            boolean entering = !present && targets.stream().anyMatch(t -> enter(t) && !waived.contains(t.n()));
-            if (entering && !bodySeen()) {
-                // Something crept in with no sign of a person, such as a robot vacuum. Wait for one.
-                if (!doubted) {
-                    log.info("Something is in the {} but gives no sign of a person; not switching on",
-                            name.toLowerCase());
-                }
-                doubted = true;
-                return false;
-            }
-            doubted = false;
-            if (entering) {
-                present = true;
-                since = clock.instant();
-                arrived();
-                return true;
-            }
-            if (!present && FULL.equals(keptOn) && !full) {
-                // A slot is free again and still nobody is seen here: the wait runs once more from now.
-                left();
-                return true;
-            }
-            if (present && away) {
-                present = false;
-                since = clock.instant();
-                left();
-                return true;
             }
             return false;
         }
 
         /**
-         * The sensor is heard again after going quiet, which dropped the wait: a room still taken to be empty counts
-         * down again, as at the start, so a lit, empty room is not left lit. Called with the lock held.
+         * Whether another sensor has someone moving in its own room, clearly out of this one. Only its own: from further
+         * off a sensor puts people on the wrong side of a wall.
          */
-        void back() {
-            if (Boolean.FALSE.equals(present) && off == null && keptOn == null) {
-                left(keeps ? Math.max(offAfter, STILL_HOLD) : offAfter);
+        private boolean seenElsewhere(Eye own, Instant now) {
+            for (Zone z : zones) {
+                Eye e = z == this ? null : z.own();
+                if (e != null && e != own && e.usable) {
+                    for (Eye.Slot s : e.slots) {
+                        if (s.moving(now) && FloorPlan.clearlyIn(s.spot) == z.room && FloorPlan.gone(room, s.spot)) {
+                            return true;
+                        }
+                    }
+                }
             }
+            return false;
+        }
+
+        /** What the sensors say of this room now. */
+        private Seen see(Eye own, Instant now) {
+            if (own != null && own.usable) {
+                boolean near = false, gone = false;
+                Eye.Slot in = null;
+                for (Eye.Slot s : own.slots) {
+                    if (!s.held || s.stray(now)) {
+                        continue;
+                    }
+                    if (FloorPlan.counts(room, s.spot)) {
+                        in = s;
+                    } else if (FloorPlan.near(room, s.spot)) {
+                        near = true;
+                    } else if (FloorPlan.gone(room, s.spot)) {
+                        gone = true;
+                    }
+                }
+                if (in != null) {
+                    lastShared = room == FloorPlan.Room.KITCHEN && FloorPlan.room(in.spot) == FloorPlan.Room.LIVING_ROOM;
+                    if (othersAwayFrom(in.spot, now)) {
+                        companyAt = now;
+                    }
+                    return Seen.HERE;
+                }
+                if (seenByAnother(own, now)) {
+                    return Seen.HERE;
+                }
+                // With every slot taken, nobody in this room may be someone the tracker has no slot for.
+                if (near || own.full()) {
+                    return Seen.MAYBE;
+                }
+                boolean company = companyAt != null && leftAt != null
+                        && Duration.between(companyAt, leftAt).toMillis() < COMPANY * 1000L;
+                return gone || seenElsewhere(own, now) ? company && who == Who.LOST ? Seen.NOBODY : Seen.AWAY : Seen.NOBODY;
+            }
+            boolean anyone = false, someone = false, full = false, here = false, away = false;
+            for (Eye e : eyes.values()) {
+                if (!e.usable) {
+                    continue;
+                }
+                someone |= e.someone;
+                full |= e.full();
+                for (Eye.Slot s : e.slots) {
+                    if (s.held) {
+                        anyone = true;
+                        if (own == null ? FloorPlan.counts(room, s.spot) : FloorPlan.clearlyCounts(room, s.spot)) {
+                            here = true;
+                            lastShared = room == FloorPlan.Room.KITCHEN && FloorPlan.room(s.spot) == FloorPlan.Room.LIVING_ROOM;
+                        }
+                        away |= FloorPlan.clearlyAway(room, s.spot);
+                    }
+                }
+            }
+            if (here) {
+                return Seen.HERE;
+            }
+            if (own != null) {
+                // Its own sensor is not answering: only seeing them somewhere else says they left.
+                return away && seenElsewhere(own, now) ? Seen.AWAY : Seen.MAYBE;
+            }
+            // Presence without a place (the range radar alone), or a position in no room (a doorway, beyond a wall), says
+            // nothing about which room, so it keeps the room as it is.
+            return full ? Seen.MAYBE : away ? Seen.AWAY : anyone || someone ? Seen.MAYBE : Seen.NOBODY;
+        }
+
+        /** Whether any sensor sees someone else moving, too far from {@code spot} to be the same person and out of this room. */
+        private boolean othersAwayFrom(double[] spot, Instant now) {
+            for (Eye e : eyes.values()) {
+                for (Eye.Slot s : e.slots) {
+                    if (e.usable && s.moving(now) && Math.hypot(s.spot[0] - spot[0], s.spot[1] - spot[1]) > TWO_APART
+                            && FloorPlan.gone(room, s.spot)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /** Whether someone is coming in, as the class says; without a sign of a body it is only noted. */
+        private boolean arriving(Eye own, Instant now) {
+            boolean body = false, coming = false;
+            boolean judged = own != null && own.usable;
+            Eye.Slot mine = null;
+            if (judged) {
+                for (Eye.Slot s : own.slots) {
+                    if (!s.held || waived.contains(key(own, s)) || !FloorPlan.enters(room, s.spot)) {
+                        continue;
+                    }
+                    if (comesIn(own, s, now)) {
+                        coming = true;
+                        body |= own.body(now);
+                    }
+                    if (mine == null || s.moving(now)) {
+                        mine = s;
+                    }
+                }
+            }
+            for (Eye e : eyes.values()) {
+                if (e == own || !e.usable || judged && mine == null) {
+                    continue;
+                }
+                for (Eye.Slot s : e.slots) {
+                    if (!s.held || waived.contains(key(e, s))) {
+                        continue;
+                    }
+                    if (judged ? FloorPlan.enters(room, s.spot) && (s.moving(now) || mine.moving(now))
+                            : FloorPlan.clearlyCounts(room, s.spot) && (own == null || s.moving(now))) {
+                        coming = true;
+                        body |= e.body(now) || judged && own.body(now);
+                    }
+                }
+            }
+            if (coming && !body) {
+                // Something crept in with no sign of a person, such as a robot vacuum. Wait for one.
+                if (!doubted) {
+                    log.info("Something is in the {} but gives no sign of a person; not switching on", name.toLowerCase());
+                }
+                doubted = true;
+                return false;
+            }
+            doubted = false;
+            return coming;
+        }
+
+        /** Whether the room's own sensor alone has someone coming in, in slot {@code s}, seen past the room's line. */
+        private boolean comesIn(Eye own, Eye.Slot s, Instant now) {
+            if (!s.moving(now) || FloorPlan.clearlyCounts(room, s.from) && s.come() < Eye.COME) {
+                return false;
+            }
+            // A step inside the room itself, only a sighting as near as two sensors ever differ on one person counts
+            // against it; nearer the line, or in the end the kitchen shares, one twice as far does.
+            boolean clear = FloorPlan.clearlyIn(s.spot) == room;
+            return (clear || FloorPlan.clearlyCounts(room, s.spot) || s.walking(now))
+                    && !seenOutside(own, s.spot, clear ? ONE_PERSON : TWO_APART, now);
+        }
+
+        /** Whether another sensor has someone {@code within} metres of {@code spot}, moving, but out of this room. */
+        private boolean seenOutside(Eye own, double[] spot, double within, Instant now) {
+            for (Eye e : eyes.values()) {
+                for (Eye.Slot s : e.slots) {
+                    if (e != own && e.usable && s.moving(now) && !FloorPlan.enters(room, s.spot)
+                            && Math.hypot(s.spot[0] - spot[0], s.spot[1] - spot[1]) < within) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private int key(Eye e, Eye.Slot s) {
+            return e.number * 10 + s.n;
+        }
+
+        /** Forgets a waived slot once it is lost or out of the room. */
+        private void unwaive() {
+            if (waived.isEmpty()) {
+                return;
+            }
+            for (Eye e : eyes.values()) {
+                for (Eye.Slot s : e.slots) {
+                    if (!s.held || !FloorPlan.enters(room, s.spot)) {
+                        waived.remove(key(e, s));
+                    }
+                }
+            }
+        }
+
+        /** Whether nothing this room goes by answers: its own sensor, or with none any at all. */
+        private boolean deaf(Eye own) {
+            if (own != null) {
+                return !own.usable;
+            }
+            for (Eye e : eyes.values()) {
+                if (e.usable) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** Whether the first few seconds since the room's sensor was heard still run: its readings only set where people are. */
+        boolean settling(Instant now) {
+            return heardSince != null && now.isBefore(heardSince.plusSeconds(settle));
+        }
+
+        /** Looks at the room after any sensor said something; true when what it is taken to be changed. Lock held. */
+        boolean look(Instant now) {
+            Eye own = own();
+            boolean was = quiet;
+            quiet = deaf(own);
+            if (quiet && !was) {
+                // Nothing more will be heard; keep the lights as they are rather than guess.
+                cancelOff();
+            }
+            if (quiet && (own == null || who == null && heardSince == null && !anyUsable())) {
+                return quiet != was;
+            }
+            if (heardSince == null) {
+                heardSince = now;
+            }
+            boolean changed = quiet != was || step(own, now);
+            if (quiet != was) {
+                step(own, now);
+            }
+            if (was && !quiet && who != Who.IN && off == null && keptOn == null) {
+                // Heard again after going quiet, which dropped the wait: an empty room counts down again.
+                left(own != null ? Math.max(offAfter, STILL_HOLD) : offAfter, now);
+            }
+            return changed;
+        }
+
+        private boolean anyUsable() {
+            for (Eye e : eyes.values()) {
+                if (e.usable) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean step(Eye own, Instant now) {
+            Seen saw = see(own, now);
+            if (saw == Seen.AWAY) {
+                lastHere = false;
+            } else if (saw == Seen.HERE && (who == null || who == Who.IN || settling(now))) {
+                lastHere = true;
+            }
+            if (who == null || settling(now)) {
+                // The first readings are the starting point, not news: nothing is switched on for them.
+                Who next = saw == Seen.HERE || saw == Seen.NOBODY && own != null && own.usable && own.someone && own.held() == 0
+                        || saw == Seen.MAYBE && own == null && nobodyHeld() ? Who.IN : Who.OUT;
+                if (who != null && who == next) {
+                    return false;
+                }
+                who = next;
+                since = now;
+                // Nobody here at the start: count down as if they had just left, so a lit room isn't left lit
+                // until someone comes and goes. Someone sitting still is not tracked, so the still sign gets a
+                // whole hold to show first.
+                if (who == Who.OUT) {
+                    left(own != null ? Math.max(offAfter, STILL_HOLD) : offAfter, now);
+                } else {
+                    cancelOff();
+                }
+                return true;
+            }
+            unwaive();
+            switch (who) {
+                case IN -> {
+                    if (saw == Seen.HERE || saw == Seen.MAYBE) {
+                        return false;
+                    }
+                    // Lost with a sensor of its own watching, they may only be keeping still.
+                    who = saw == Seen.NOBODY && own != null ? Who.LOST : Who.OUT;
+                    since = now;
+                    left(who == Who.LOST ? Math.max(offAfter, LOST_WAIT) : offAfter, now);
+                    return true;
+                }
+                case LOST -> {
+                    if (saw == Seen.HERE) {
+                        who = Who.IN;
+                        since = now;
+                        cancelOff();
+                        back();
+                        return true;
+                    }
+                    if (saw == Seen.AWAY) {
+                        who = Who.OUT;
+                        if (STILL.equals(keptOn) || off != null && wait > offAfter) {
+                            // Held for someone who may only be keeping still, and who turns out to have left.
+                            left(offAfter, leftAt);
+                        }
+                        return true;
+                    }
+                    if (off == null && keptOn == null && !now.isBefore(leftAt.plusSeconds(Math.max(offAfter, STILL_HOLD)))
+                            && !stillSeen(Math.max(offAfter, STILL_HOLD))) {
+                        who = Who.OUT;
+                    }
+                    return false;
+                }
+                default -> {
+                    if (arriving(own, now)) {
+                        who = Who.IN;
+                        since = now;
+                        lastHere = true;
+                        arrived();
+                        return true;
+                    }
+                    if (FULL.equals(keptOn) && !fullNow(own)) {
+                        // A slot is free again and still nobody is seen here: the wait runs once more from now.
+                        left(offAfter, now);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+        }
+
+        private boolean nobodyHeld() {
+            for (Eye e : eyes.values()) {
+                if (e.usable && e.held() > 0) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** Whether the tracker this room goes by holds all the people it can. */
+        private boolean fullNow(Eye own) {
+            if (own != null) {
+                return own.usable && own.full();
+            }
+            for (Eye e : eyes.values()) {
+                if (e.usable && e.full()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Someone lost sight of is seen again without having left. The room is as they had it, so nothing is sent,
+         * unless it is dark and nobody switched it off by hand (a switch-on that never got through).
+         */
+        private void back() {
+            if (follows && !anyOn() && !lights.setByHand(name)) {
+                act(true, seen);
+            }
+        }
+
+        Where where() {
+            Instant offAt = off == null ? null : clock.instant().plusMillis(Math.max(0, off.getDelay(TimeUnit.MILLISECONDS)));
+            return new Where(present(), since, off != null, lastAction, keptOn, offAt, sources.in(room), !quiet);
         }
 
         /** Called with the lock held, when someone is seen in the room after nobody was. */
         void arrived() {
             cancelOff();
-            if (follows()) {
+            if (follows) {
                 act(true, seen);
             }
         }
 
         /**
          * A person says whether they are in this room: taken as read, and the light follows at once, no wait. A
-         * room that does not follow the sensor is noted but left alone. Called with the lock held.
+         * room that does not follow the sensors is noted but left alone. Called with the lock held.
          */
-        void told(boolean here, boolean shared, List<Reading.Target> targets) {
+        void told(boolean here, boolean shared, Instant now) {
             lastHere = here;
             lastShared = shared;
+            companyAt = null;
             waived.clear();
             if (!here) {
-                targets.stream().filter(this::enter).forEach(t -> waived.add(t.n()));
+                for (Eye e : eyes.values()) {
+                    for (Eye.Slot s : e.slots) {
+                        if (s.held && FloorPlan.enters(room, s.spot)) {
+                            waived.add(key(e, s));
+                        }
+                    }
+                }
             }
-            if (present == null || present != here) {
-                since = clock.instant();
+            if (who == null || present() != here) {
+                since = now;
             }
-            present = here;
+            who = here ? Who.IN : Who.OUT;
+            leftAt = now;
             cancelOff();
-            if (!follows()) {
+            if (!follows) {
                 return;
             }
             if (here) {
@@ -461,30 +770,25 @@ public class Reflex implements Handover {
          * Called with the lock held, the room already following.
          */
         void resume() {
-            if (present == null || !sensorOnline) {
+            if (who == null || quiet) {
                 return;
             }
             cancelOff();
-            if (present) {
+            if (present()) {
                 act(true, "following the sensor again, someone is in it");
                 return;
             }
-            long gone = since == null ? 0 : Duration.between(since, clock.instant()).toSeconds();
-            wait = offAfter;
-            off = timer.schedule(this::offNow, Math.max(0, offAfter - gone), TimeUnit.SECONDS);
+            left(offAfter, leftAt == null ? clock.instant() : leftAt);
         }
 
-        /** Called with the lock held, when nobody is seen in the room after someone was. */
-        void left() {
-            left(offAfter);
-        }
-
-        /** Counts down {@code seconds} to off. */
-        void left(int seconds) {
+        /** Counts down to off, {@code seconds} after {@code from}, when nobody was seen in the room any more. */
+        void left(int seconds, Instant from) {
             cancelOff();
-            if (follows()) {
+            leftAt = from;
+            if (follows) {
                 wait = seconds;
-                off = timer.schedule(this::offNow, wait, TimeUnit.SECONDS);
+                long gone = Duration.between(from, clock.instant()).toMillis();
+                off = timer.schedule(this::offNow, Math.max(0, seconds * 1000L - gone), TimeUnit.MILLISECONDS);
             }
         }
 
@@ -495,25 +799,60 @@ public class Reflex implements Handover {
                 keptOn = null;
                 boolean acted = false;
                 int hold = Math.max(wait, STILL_HOLD);
-                if (present == null || present || !follows() || !sensorOnline) {
+                Eye own = own();
+                if (who == null || present() || !follows || deaf(own) && lastHere) {
                     // Someone came back, or the rule or the sensor went off meanwhile: nothing to do.
-                } else if (tracked >= TRACKER_SLOTS) {
+                } else if (fullNow(own)) {
                     // Every slot taken: the tracker cannot vouch for this room. Held until a reading with a free
-                    // slot, which starts the wait again (take) or finds someone here (arrived).
+                    // slot, which starts the wait again (step) or finds someone here (arrived).
                     keptOn = FULL;
-                } else if ((keeps || lastShared) && lastHere && stillSeen(hold)) {
+                    who = Who.OUT;
+                } else if (lastHere && stillSeen(hold)) {
                     keptOn = STILL;
-                    long remaining = hold - Duration.between(stillAt, clock.instant()).toSeconds();
+                    long remaining = hold - Duration.between(stillAt(), clock.instant()).toSeconds();
                     off = timer.schedule(this::offNow, Math.max(1, remaining), TimeUnit.SECONDS);
-                } else if (!knownOff()) {
-                    act(false, "nobody seen in it for " + wait + " s");
-                    acted = true;
+                } else {
+                    who = Who.OUT;
+                    if (!knownOff()) {
+                        act(false, "nobody seen in it for " + wait + " s");
+                        acted = true;
+                    }
                 }
                 if (!acted && Objects.equals(before, keptOn)) {
                     return;
                 }
             }
             tell();
+        }
+
+        /** When someone still was last felt where this room's people sit; null for never. */
+        private Instant stillAt() {
+            Eye own = own();
+            Instant at = own == null || !own.usable ? null : room == FloorPlan.Room.LIVING_ROOM ? own.faintAt : own.stillAt;
+            if (lastShared) {
+                // At the living room's end the kitchen shares: the living room's sensor feels them there.
+                Eye e = eyes.get(living);
+                if (e != null && e.usable && e.faintAt != null && (at == null || e.faintAt.isAfter(at))) {
+                    at = e.faintAt;
+                }
+            }
+            return at;
+        }
+
+        /** True when a range radar felt someone still within the hold, and a tracker saw anyone not too long ago. */
+        private boolean stillSeen(int hold) {
+            Instant at = stillAt(), now = clock.instant();
+            if (at == null || Duration.between(at, now).toSeconds() >= hold) {
+                return false;
+            }
+            Eye own = own() == null ? eyes.get(living) : own();
+            Instant tracked = own == null || own.trackedAt == null ? startedAt : own.trackedAt;
+            if (Duration.between(tracked, now).toSeconds() >= STILL_ALONE_MAX) {
+                log.warn("The {}'s radar still sees something still, but its tracker has seen nobody for {} s: not trusting it",
+                        name.toLowerCase(), STILL_ALONE_MAX);
+                return false;
+            }
+            return true;
         }
 
         void cancelOff() {
@@ -569,7 +908,7 @@ public class Reflex implements Handover {
             if (!on) {
                 // Set by hand as it empties: kept, so coming back soon brings that look back.
                 picked = anyOn() && lights.setByHand(name) ? lights.look(name) : null;
-                pickedEmpty = picked == null ? null : Boolean.FALSE.equals(present) && since != null ? since : clock.instant();
+                pickedEmpty = picked == null ? null : !present() && since != null ? since : clock.instant();
             }
             try {
                 boolean back = on && picked != null && pickedEmpty != null
@@ -610,7 +949,7 @@ public class Reflex implements Handover {
         private void heardBack(String why, int looks) {
             synchronized (Reflex.this) {
                 retry = null;
-                if (!follows() || !Boolean.TRUE.equals(present) || !act(true, why, 0, looks)) {
+                if (!follows || !present() || !act(true, why, 0, looks)) {
                     return;
                 }
             }
@@ -620,7 +959,7 @@ public class Reflex implements Handover {
         private void again(boolean on, String why, int tries) {
             synchronized (Reflex.this) {
                 retry = null;
-                if (!follows() || present == null || present != on || (!on && (!sensorOnline || knownOff()))
+                if (!follows || who == null || present() != on || (!on && (quiet || knownOff()))
                         || !act(on, why + ", sent again", tries)) {
                     return;
                 }
@@ -671,7 +1010,7 @@ public class Reflex implements Handover {
          * brings back, while that is kept and is one white scene, else the level for now.
          */
         void ready(Instant now) {
-            if (!follows() || !knownOff()
+            if (!follows || !knownOff()
                     || lastAction != null && now.isBefore(lastAction.at().plusSeconds(READY_AFTER))
                     || readied != null && readiedAfter == lastAction && now.isBefore(readied.plusSeconds(READY_GAP))) {
                 return;
@@ -714,27 +1053,104 @@ public class Reflex implements Handover {
     }
 
     @Autowired
-    public Reflex(Sensors sensors, Lights lights, ObjectMapper json, Placements placements,
+    public Reflex(Sensors sensors, MoreSensors more, Lights lights, ObjectMapper json, Placements placements,
                   @Value("${home.reflex.file:data/reflex.json}") String file) {
-        this(sensors, lights, json, placements::current, file, Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "reflex");
-            t.setDaemon(true);
-            return t;
-        }), Clock.systemUTC());
+        this(sensors, all(more, placements), lights, json, file, daemon(), Clock.systemUTC());
+    }
+
+    /** A home with one sensor, in the living room. */
+    public Reflex(Sensors sensors, Lights lights, ObjectMapper json, Placements placements, String file) {
+        this(sensors, lights, json, placements::current, file, daemon(), Clock.systemUTC());
     }
 
     Reflex(Sensors sensors, Lights lights, ObjectMapper json, Supplier<Placement> placement, String file,
            ScheduledExecutorService timer, Clock clock) {
+        this(sensors, one(sensors, placement), lights, json, file, timer, clock);
+    }
+
+    Reflex(Sensors sensors, Eyes sources, Lights lights, ObjectMapper json, String file, ScheduledExecutorService timer,
+           Clock clock) {
         this.sensors = sensors;
-        this.placement = placement;
+        this.sources = sources;
         this.lights = lights;
         this.json = json;
         this.file = file.isBlank() ? null : Path.of(file);
         this.timer = timer;
         this.clock = clock;
-        this.trackedAt = clock.instant();
+        this.startedAt = clock.instant();
+        this.living = sources.in(FloorPlan.Room.LIVING_ROOM);
+        this.zones = List.of(
+                new Zone(ROOM, FloorPlan.Room.LIVING_ROOM, true, "someone is in the room"),
+                new Zone(KITCHEN, FloorPlan.Room.KITCHEN, true, "someone is in the kitchen"),
+                new Zone(BEDROOM, FloorPlan.Room.BEDROOM, false, "someone is in the bedroom"));
         load();
-        sensors.watch(this::onReading);
+        sources.watch(this::heard);
+    }
+
+    private static ScheduledExecutorService daemon() {
+        return Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "reflex");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    private static Eyes all(MoreSensors more, Placements placements) {
+        return new Eyes() {
+            @Override
+            public List<Integer> numbers() {
+                return more.numbers();
+            }
+
+            @Override
+            public Reading reading(int number) {
+                return more.reading(number);
+            }
+
+            @Override
+            public Placement placement(int number) {
+                return number == more.followed() ? placements.current() : placements.others().get(number);
+            }
+
+            @Override
+            public Integer in(FloorPlan.Room room) {
+                return more.in(room);
+            }
+
+            @Override
+            public void watch(IntConsumer onReading) {
+                more.watchEach(onReading);
+            }
+        };
+    }
+
+    private static Eyes one(Sensors sensors, Supplier<Placement> placement) {
+        return new Eyes() {
+            @Override
+            public List<Integer> numbers() {
+                return List.of(1);
+            }
+
+            @Override
+            public Reading reading(int number) {
+                return sensors.reading();
+            }
+
+            @Override
+            public Placement placement(int number) {
+                return placement.get();
+            }
+
+            @Override
+            public Integer in(FloorPlan.Room room) {
+                return room == FloorPlan.Room.LIVING_ROOM ? 1 : null;
+            }
+
+            @Override
+            public void watch(IntConsumer onReading) {
+                sensors.watch(() -> onReading.accept(1));
+            }
+        };
     }
 
     /** Seconds a lit room takes to reach a level picked on the page: quick, so the change shows as it is made. */
@@ -756,7 +1172,7 @@ public class Reflex implements Handover {
         }
         synchronized (this) {
             for (Zone z : zones) {
-                if (!z.follows() || z.lastAction == null || !"on".equals(z.lastAction.did()) || !z.allOn()) {
+                if (!z.follows || z.lastAction == null || !"on".equals(z.lastAction.did()) || !z.allOn()) {
                     continue;
                 }
                 if (lights.setByHand(z.name)) {
@@ -811,24 +1227,24 @@ public class Reflex implements Handover {
     @Override
     public synchronized void take() {
         load();
-        // Where people were is not known to this copy: the sensor's next readings are the starting point again.
-        heardSince = null;
-        zones.forEach(z -> z.present = null);
-    }
-
-    /** Whether the sensor's readings are still only the starting point: the first few seconds this copy hears it. */
-    private boolean settling() {
-        return heardSince != null && clock.instant().isBefore(heardSince.plusSeconds(settle));
+        // Where people were is not known to this copy: the sensors' next readings are the starting point again.
+        zones.forEach(z -> {
+            z.heardSince = null;
+            z.who = null;
+            z.lastHere = true;
+        });
     }
 
     public synchronized State state() {
         Map<String, Where> rooms = new LinkedHashMap<>();
+        Map<String, Boolean> auto = new LinkedHashMap<>();
         for (Zone z : zones) {
             rooms.put(z.name, z.where());
+            auto.put(z.name, z.follows);
         }
-        Zone living = zones.getFirst();
-        return new State(follow, kitchen, offAfter, sensorOnline, living.present != null && living.present, living.since,
-                lastAction, living.keptOn, rooms);
+        Zone living = zone(ROOM);
+        return new State(living.follows, zone(KITCHEN).follows, offAfter, !living.quiet, living.present(), living.since,
+                lastAction, living.keptOn, auto, rooms);
     }
 
     /** Called after the state changes, from whichever thread saw it. */
@@ -838,7 +1254,7 @@ public class Reflex implements Handover {
 
     /** Whether each room follows the sensor, and nothing more. */
     public synchronized Following following() {
-        return new Following(follow, kitchen);
+        return new Following(zone(ROOM).follows, zone(KITCHEN).follows);
     }
 
     public void apply(Request r) {
@@ -858,15 +1274,12 @@ public class Reflex implements Handover {
         }
         synchronized (this) {
             List<String> changed = new ArrayList<>();
-            for (Zone z : all ? zones : List.of(zone(room))) {
-                if (z.follows() == r.follow()) {
+            for (String name : all ? ROOMS : List.of(room)) {
+                Zone z = zone(name);
+                if (z.follows == r.follow()) {
                     continue;
                 }
-                if (z.name.equals(KITCHEN)) {
-                    kitchen = r.follow();
-                } else {
-                    follow = r.follow();
-                }
+                z.follows = r.follow();
                 if (!r.follow()) {
                     z.cancelOff();
                 } else {
@@ -909,16 +1322,15 @@ public class Reflex implements Handover {
      * is taken to be as they say and its light follows at once; the sensor carries on from there.
      */
     public void told(FloorPlan.Room room) {
-        Reading r = sensors.reading();
-        List<Reading.Target> targets = r == null || r.tracker() == null ? List.of() : r.tracker().targets();
-        // Someone the tracker holds at the living room's kitchen end, saying "living room", is there: that end lights
-        // the kitchen too, so the kitchen stays on and they are not waived from it.
-        boolean shared = room == FloorPlan.Room.LIVING_ROOM
-                && targets.stream().anyMatch(t -> FloorPlan.atSharedEnd(spot(t)));
         synchronized (this) {
+            Instant now = clock.instant();
+            // Someone a sensor holds at the living room's kitchen end, saying "living room", is there: that end lights
+            // the kitchen too, so the kitchen stays on and they are not waived from it.
+            boolean shared = room == FloorPlan.Room.LIVING_ROOM && eyes.values().stream()
+                    .anyMatch(e -> Arrays.stream(e.slots).anyMatch(s -> s.held && FloorPlan.atSharedEnd(s.spot)));
             for (Zone z : zones) {
                 boolean alsoHere = shared && z.room == FloorPlan.Room.KITCHEN;
-                z.told(z.room == room || alsoHere, alsoHere, targets);
+                z.told(z.room == room || alsoHere, alsoHere, now);
             }
         }
         tell();
@@ -929,54 +1341,31 @@ public class Reflex implements Handover {
         if (r == null || r.tracker() == null) {
             return List.of();
         }
-        return r.tracker().targets().stream().map(t -> FloorPlan.room(spot(t)).name()).toList();
+        return r.tracker().targets().stream().map(t -> FloorPlan.room(placement().floor(t.x(), t.y())).name()).toList();
     }
 
     /** Where the sensor stands now, as this rule reads it. */
     public Placement placement() {
-        return placement.get();
+        return sources.placement(living);
     }
 
-    private void onReading() {
-        Sensors.Summary s = sensors.summary();
-        Reading r = sensors.reading();
-        if (s == null || r == null) {
+    /** A sensor said something: every room is looked at again, as each can be seen by any of them. */
+    private void heard(int number) {
+        Reading r = sources.reading(number);
+        if (r == null || r.tracker() == null || r.range() == null) {
             return;
         }
         synchronized (this) {
-            List<Reading.Target> targets = r.tracker().targets();
-            tracked = targets.size();
-            if (!targets.isEmpty()) {
-                trackedAt = clock.instant();
+            Instant now = clock.instant();
+            Eye eye = eyes.computeIfAbsent(number, Eye::new);
+            eye.take(r, sources.placement(number), roomOf(number), now);
+            boolean changed = false, settled = false;
+            for (Zone z : zones) {
+                changed |= z.look(now);
+                settled |= z.who != null && !z.settling(now);
             }
-            if (stillSomeone(r.range())) {
-                stillAt = clock.instant();
-            }
-            if (body(r)) {
-                bodyAt = clock.instant();
-            }
-            boolean online = s.online();
-            if (online && heardSince == null) {
-                heardSince = clock.instant();
-            }
-            boolean changed = online != sensorOnline;
-            sensorOnline = online;
-            if (!online) {
-                // Nothing more will be heard; keep the lights as they are rather than guess.
-                if (changed) {
-                    zones.forEach(Zone::cancelOff);
-                }
-            } else {
-                boolean back = changed;
-                for (Zone z : zones) {
-                    changed |= z.take(targets, s.present());
-                    if (back) {
-                        z.back();
-                    }
-                }
-                if (!settling()) {
-                    keepReady();
-                }
+            if (settled) {
+                keepReady();
             }
             if (!changed) {
                 return;
@@ -985,26 +1374,13 @@ public class Reflex implements Handover {
         tell();
     }
 
-    /** True when the range radar saw someone still within the hold, and the tracker saw anyone not too long ago. */
-    private boolean stillSeen(int hold) {
-        if (stillAt == null || trackedAt == null) {
-            return false;
+    private FloorPlan.Room roomOf(int number) {
+        for (Zone z : zones) {
+            if (Objects.equals(sources.in(z.room), number)) {
+                return z.room;
+            }
         }
-        Instant now = clock.instant();
-        if (Duration.between(stillAt, now).toSeconds() >= hold) {
-            return false;
-        }
-        if (Duration.between(trackedAt, now).toSeconds() >= STILL_ALONE_MAX) {
-            log.warn("The radar still sees something still, but the tracker has seen nobody for {} s: not trusting it",
-                    STILL_ALONE_MAX);
-            return false;
-        }
-        return true;
-    }
-
-    /** True when the sensors showed a sign of a person within the last {@link #BODY_FOR} seconds. */
-    private boolean bodySeen() {
-        return bodyAt != null && Duration.between(bodyAt, clock.instant()).toSeconds() < BODY_FOR;
+        return null;
     }
 
     /**
@@ -1035,21 +1411,6 @@ public class Reflex implements Handover {
         return false;
     }
 
-    /** True when any gate from 1.5 to 6 m sees something still as strongly as a person sitting there. */
-    static boolean stillSomeone(Reading.Range range) {
-        List<Integer> gates = range.stillGates();
-        if (gates == null) {
-            return false;
-        }
-        for (int i = FIRST_GATE; i <= LAST_GATE && i < gates.size(); i++) {
-            Integer e = gates.get(i);
-            if (e != null && e >= STILL_ENERGY) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private void tell() {
         listeners.forEach(Runnable::run);
     }
@@ -1060,8 +1421,8 @@ public class Reflex implements Handover {
         }
         try {
             JsonNode n = json.readTree(Files.readString(file, StandardCharsets.UTF_8));
-            follow = n.path("follow").asBoolean(true);
-            kitchen = n.path("kitchen").asBoolean(true);
+            zone(ROOM).follows = n.path("follow").asBoolean(true);
+            zone(KITCHEN).follows = n.path("kitchen").asBoolean(true);
             offAfter = Math.max(MIN_OFF_AFTER, Math.min(MAX_OFF_AFTER, n.path("offAfter").asInt(DEFAULT_OFF_AFTER)));
             // What the rule last did in each room, so a deploy's new copy still knows which rooms it lit: the level
             // for the evening reaches only those.
@@ -1106,7 +1467,7 @@ public class Reflex implements Handover {
                     rooms.put(z.name, room);
                 }
             }
-            Files.writeString(file, json.writeValueAsString(Map.of("follow", follow, "kitchen", kitchen, "offAfter", offAfter,
+            Files.writeString(file, json.writeValueAsString(Map.of("follow", zone(ROOM).follows, "kitchen", zone(KITCHEN).follows, "offAfter", offAfter,
                     "rooms", rooms)), StandardCharsets.UTF_8);
         } catch (IOException e) {
             log.warn("Could not keep the policy in {}: {}", file, e.getMessage());

@@ -1,0 +1,218 @@
+package work.osmosis.homecontrol.reflex;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import work.osmosis.homecontrol.placement.Placement;
+import work.osmosis.homecontrol.sensor.LivingSensor;
+import work.osmosis.homecontrol.sensor.Reading;
+
+/**
+ * What one sensor has said lately, as the lights rule reads it: whom its tracker holds, where on the home's floor and
+ * whether they move, and when its range radar last felt someone still. The rule keeps one for each sensor and tells it
+ * every reading.
+ */
+final class Eye {
+
+    /**
+     * Seconds a position counts as moving after it last changed. A tracker repeats the very same position for someone
+     * at rest, but also for an echo left behind where someone walked away; only a walker's position keeps changing.
+     */
+    static final double MOVING_FOR = 1.0;
+    /** Someone is walking who came this far (m) in the last {@link #STEP_WITHIN} ms: not a position wandering about. */
+    static final double STEP = 0.25;
+    static final long STEP_WITHIN = 700;
+    /**
+     * One half of a position (x or y) that jumps this far (m) by itself has most likely lost its other half on the
+     * way: the two come as separate messages, 20 ms apart at most. It waits for the other half, or {@link #HALF_WAIT} ms.
+     */
+    static final double HALF_JUMP = 0.5;
+    static final long HALF_WAIT = 30;
+    /** A slot whose position jumps this far (m) from one reading to the next now holds something else. */
+    static final double OTHER = 1.0;
+    /** How far (m) the tracker is rated to see: a position further off that never changes is an echo, not someone resting. */
+    static final double RATED = 6.0;
+    /** Someone first seen well inside a room, not walking in, is believed once they have come this far (m): echoes hardly move. */
+    static final double COME = 0.5;
+
+    /** One of the tracker's slots, and whom it holds. */
+    static final class Slot {
+        final int n;
+        boolean held;
+        double x, y;
+        /** The spot on the home's floor, as {x, z}. */
+        double[] spot;
+        /** Where on the floor it first saw whom it holds. */
+        double[] from;
+        /** When the position last changed, and whether it has since the slot was taken. */
+        Instant movedAt;
+        boolean moved;
+        /** Since when a jump of one half of the position waits for the other; null while none does. */
+        private Instant half;
+        /** The spots of the last {@link #STEP_WITHIN} ms: when, x and z. */
+        private final List<double[]> path = new ArrayList<>();
+
+        Slot(int n) {
+            this.n = n;
+        }
+
+        /** Whether its position is changing, so it is no echo left behind and no one at rest. */
+        boolean moving(Instant now) {
+            return held && moved && Duration.between(movedAt, now).toMillis() < MOVING_FOR * 1000;
+        }
+
+        /** Whether it is an echo from beyond the tracker's reach: too far, and not changing. */
+        boolean stray(Instant now) {
+            return Math.hypot(x, y) > RATED && !moving(now);
+        }
+
+        /** How far (m) it has come from where it was first seen. */
+        double come() {
+            return Math.hypot(spot[0] - from[0], spot[1] - from[1]);
+        }
+
+        /** Whether it is on its way somewhere, rather than a position wandering a little. */
+        boolean walking(Instant now) {
+            if (!moving(now) || path.isEmpty()) {
+                return false;
+            }
+            double[] then = path.getFirst();
+            return Math.hypot(spot[0] - then[1], spot[1] - then[2]) >= STEP;
+        }
+
+        private void take(Reading.Target t, Placement place, Instant now) {
+            if (t == null) {
+                held = false;
+                half = null;
+                path.clear();
+                return;
+            }
+            if (t.x() == 0 || t.y() == 0) {
+                // Half a position: the other half is on its way (or both are being cleared).
+                return;
+            }
+            boolean news = !held || t.x() != x || t.y() != y;
+            if (held && news) {
+                boolean both = t.x() != x && t.y() != y;
+                if (!both && Math.abs(t.x() - x) + Math.abs(t.y() - y) > HALF_JUMP) {
+                    half = half == null ? now : half;
+                    if (Duration.between(half, now).toMillis() < HALF_WAIT) {
+                        return;
+                    }
+                }
+            }
+            half = null;
+            boolean same = held && Math.hypot(t.x() - x, t.y() - y) < OTHER;
+            if (news) {
+                moved = same;
+                movedAt = now;
+            }
+            held = true;
+            x = t.x();
+            y = t.y();
+            // Placed at every reading: the calibration can move the sensor on the plan at any moment.
+            spot = place.floor(x, y);
+            if (!same) {
+                from = spot;
+                path.clear();
+            }
+            if (news) {
+                path.removeIf(p -> now.toEpochMilli() - p[0] > STEP_WITHIN);
+                path.add(new double[] {now.toEpochMilli(), spot[0], spot[1]});
+            }
+        }
+    }
+
+    final int number;
+    final Slot[] slots = new Slot[LivingSensor.TARGETS];
+    /** Whether the sensor answers, and whether it has a place on the plan too, so it can say where anyone is. */
+    boolean online, usable;
+    /** Whether either radar says someone is there, wherever that is. */
+    boolean someone;
+    /** When its tracker last held anyone. */
+    Instant trackedAt;
+    /** When it last showed a sign of a person ({@link Reflex#body}), not just of something that creeps. */
+    Instant bodyAt;
+    /** When its range radar last felt someone still, faintly (a {@link Reflex#STILL_FAINT}) and for certain. */
+    Instant faintAt, stillAt;
+
+    Eye(int number) {
+        this.number = number;
+        for (int i = 0; i < slots.length; i++) {
+            slots[i] = new Slot(i + 1);
+        }
+    }
+
+    /** Takes a reading; {@code room} is the room it hangs in, whose floor its still echoes are read from. */
+    void take(Reading r, Placement place, FloorPlan.Room room, Instant now) {
+        online = r.online();
+        usable = online && place != null;
+        List<Reading.Target> targets = r.tracker().targets();
+        someone = r.tracker().presence() || r.range().presence();
+        for (Slot s : slots) {
+            s.take(usable ? find(targets, s.n) : null, place, now);
+        }
+        if (!usable) {
+            return;
+        }
+        if (held() > 0) {
+            trackedAt = now;
+        }
+        if (Reflex.body(r)) {
+            bodyAt = now;
+        }
+        List<Integer> gates = r.range().stillGates();
+        int last = lastGate(place, room, r.range().gate());
+        if (strong(gates, last, Reflex.STILL_FAINT) >= 1) {
+            faintAt = now;
+        }
+        if (strong(gates, last, Reflex.STILL_ENERGY) >= Reflex.STILL_GATES) {
+            stillAt = now;
+        }
+    }
+
+    /** How many people its tracker holds. */
+    int held() {
+        int n = 0;
+        for (Slot s : slots) {
+            n += s.held ? 1 : 0;
+        }
+        return n;
+    }
+
+    /** Every slot taken: it may have no slot left for someone else. */
+    boolean full() {
+        return held() >= slots.length;
+    }
+
+    /** Whether it showed a sign of a person within the last {@link Reflex#BODY_FOR} seconds. */
+    boolean body(Instant now) {
+        return bodyAt != null && Duration.between(bodyAt, now).toSeconds() < Reflex.BODY_FOR;
+    }
+
+    /** The furthest gate that still lies in the room, up to {@link Reflex#LAST_GATE}: beyond it is another room. */
+    static int lastGate(Placement place, FloorPlan.Room room, double gate) {
+        double reach = FloorPlan.reach(room, place.x(), place.z());
+        return reach <= 0 || gate <= 0 ? Reflex.LAST_GATE : Math.min(Reflex.LAST_GATE, (int) (reach / gate));
+    }
+
+    /** How many gates from the first one read ({@link Reflex#FIRST_GATE}) to {@code last} show {@code energy} or more. */
+    static int strong(List<Integer> gates, int last, int energy) {
+        int n = 0;
+        for (int i = Reflex.FIRST_GATE; gates != null && i <= last && i < gates.size(); i++) {
+            n += Objects.requireNonNullElse(gates.get(i), 0) >= energy ? 1 : 0;
+        }
+        return n;
+    }
+
+    private static Reading.Target find(List<Reading.Target> targets, int n) {
+        for (Reading.Target t : targets) {
+            if (t.n() == n) {
+                return t;
+            }
+        }
+        return null;
+    }
+}

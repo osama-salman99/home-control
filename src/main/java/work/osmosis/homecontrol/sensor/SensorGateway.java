@@ -23,8 +23,8 @@ public interface SensorGateway {
     }
 
     /**
-     * The numbers of the home's other sensors, lowest first. Nothing that switches a light listens to these: they are
-     * recorded and shown ({@link MoreSensors}) until they have been placed and tried out.
+     * The numbers of the home's other sensors, lowest first ({@link MoreSensors}): each switches the lights of the room
+     * it hangs in, once it has a place on the plan.
      */
     default List<Integer> more() {
         return List.of();

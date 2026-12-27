@@ -48,6 +48,33 @@ class FloorPlanTest {
         assertThat(FloorPlan.clearlyAway(KITCHEN, new double[] {3.0, 4.8})).as("a hair short of it").isFalse();
     }
 
+    /** Walking in needs no margin, but the end the kitchen shares is no way into it. */
+    @Test
+    void someoneWalkingInHasEnteredOncePastTheLine() {
+        assertThat(FloorPlan.enters(KITCHEN, new double[] {2.0, 6.05})).isTrue();
+        assertThat(FloorPlan.enters(KITCHEN, new double[] {3.0, 5.2})).as("a hair past the shared end's line").isFalse();
+        assertThat(FloorPlan.enters(KITCHEN, new double[] {3.0, 5.4})).isTrue();
+        assertThat(FloorPlan.enters(LIVING_ROOM, new double[] {2.0, 5.95})).isTrue();
+        assertThat(FloorPlan.enters(LIVING_ROOM, new double[] {2.0, 6.05})).isFalse();
+    }
+
+    /** Someone taken to be in an area has left it once they are a step out of it, inside the home. */
+    @Test
+    void leavingNeedsAStepOut() {
+        assertThat(FloorPlan.near(LIVING_ROOM, new double[] {2.0, 6.2})).isTrue();
+        assertThat(FloorPlan.gone(LIVING_ROOM, new double[] {2.0, 6.2})).isFalse();
+        assertThat(FloorPlan.gone(LIVING_ROOM, new double[] {2.0, 6.5})).isTrue();
+        assertThat(FloorPlan.gone(BEDROOM, new double[] {5.3, 2.5})).as("in its doorway").isFalse();
+        assertThat(FloorPlan.gone(BEDROOM, new double[] {4.0, 2.5})).isTrue();
+        assertThat(FloorPlan.gone(LIVING_ROOM, new double[] {2.0, 12.0})).as("out of the home is no place at all").isFalse();
+    }
+
+    @Test
+    void anAreaReachesToItsFurthestCorner() {
+        assertThat(FloorPlan.reach(LIVING_ROOM, 0.3, 0.3)).isCloseTo(Math.hypot(5.2, 5.7), org.assertj.core.api.Assertions.within(0.01));
+        assertThat(FloorPlan.reach(NONE, 0.3, 0.3)).isZero();
+    }
+
     @Test
     void againstAnOuterWallIsStillInsideButFurtherOutIsNot() {
         assertThat(room(0.0, 2.0)).as("against the side wall, read inside it").isEqualTo(LIVING_ROOM);

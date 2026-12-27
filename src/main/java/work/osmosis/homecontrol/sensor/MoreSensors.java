@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.IntConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,9 +30,9 @@ import work.osmosis.homecontrol.reflex.FloorPlan;
 
 /**
  * All the home's sensors by number, and the room each one is in. One of them stands in
- * the living room and is the one the lights rule follows ({@link SensorGateway#number()}); the others
- * ({@link SensorGateway#more()}) are only recorded and shown. The room is a label read
- * from the rooms file at start, such as {@code {"1": "LIVING_ROOM", "2": "BEDROOM"}}: it switches nothing and moves nothing.
+ * the living room ({@link SensorGateway#number()}): the followed one, which the air, the charts and the older recordings
+ * go by; the others are {@link SensorGateway#more()}. The room is read from the rooms file at start, such as
+ * {@code {"1": "LIVING_ROOM", "2": "BEDROOM"}}, and the lights rule switches each room by the sensor in it.
  *
  * <p>The followed sensor is recorded in {@code <record-dir>}, whichever number it has, so the living room's recordings
  * go on when another sensor takes its place. Each other one is recorded the same way ({@link Recorder}) in a folder of
@@ -97,6 +98,7 @@ public class MoreSensors implements Handover {
     private final Map<Integer, Footprints> footprints = new TreeMap<>();
     private final Map<Integer, FloorPlan.Room> rooms;
     private final List<Runnable> watchers = new CopyOnWriteArrayList<>();
+    private final List<IntConsumer> each = new CopyOnWriteArrayList<>();
 
     @Autowired
     public MoreSensors(SensorGateway gateway, Sensors followed, History followedHistory, @Value("${home.sensor.rooms-file:}") String file,
@@ -121,8 +123,8 @@ public class MoreSensors implements Handover {
             }
             gateway.watchMore(n -> recorders.get(n).capture());
         }
-        gateway.watchMore(n -> watchers.forEach(Runnable::run));
-        followed.watch(() -> watchers.forEach(Runnable::run));
+        gateway.watchMore(this::heard);
+        followed.watch(() -> heard(gateway.number()));
     }
 
     /** Every sensor, by number. */
@@ -155,6 +157,27 @@ public class MoreSensors implements Handover {
     /** Called after any sensor's reading changes, the followed one's too. */
     public void watch(Runnable onReading) {
         watchers.add(onReading);
+    }
+
+    /** Called after any sensor's reading changes, with its number. */
+    public void watchEach(IntConsumer onReading) {
+        each.add(onReading);
+    }
+
+    private void heard(int number) {
+        each.forEach(l -> l.accept(number));
+        watchers.forEach(Runnable::run);
+    }
+
+    /**
+     * The sensor that hangs in a room, or null for none: the living room's is the followed one, whatever the rooms file
+     * says; with several in another room, the lowest number.
+     */
+    public Integer in(FloorPlan.Room room) {
+        if (room == FloorPlan.Room.LIVING_ROOM) {
+            return gateway.number();
+        }
+        return gateway.more().stream().filter(n -> rooms.get(n) == room).min(Comparator.naturalOrder()).orElse(null);
     }
 
     /** When one sensor saw anyone over the days kept, a letter a minute; null when nothing is recorded for it. */

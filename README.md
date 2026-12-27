@@ -1,17 +1,19 @@
 # home-control
 
-A web app for running a home's Zigbee lights from the phone, with a radar presence sensor that switches rooms on
-and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's home screen.
+A web app for running a home's Zigbee lights from the phone, with radar presence sensors that switch rooms on
+and off by themselves. It is a Spring Boot app (Java 25) that installs on a phone's home screen.
 
 ## What it does
 
 - **Lights.** Every bulb and room your Zigbee2MQTT knows, with power, brightness, warmth, colour and scenes (seven
   whites, a night light and fifteen colour scenes spread over a room's bulbs). A press-and-hold ring offers the
   house's five most used scenes, the same in every room, kept up to date live. Changes show at once and are confirmed by the bulbs' own reports, streamed to the page.
-- **The lights follow the sensor.** With an ESPHome radar sensor (an LD2450 tracker, optionally an LD2412 range
-  radar) and a floor plan, the living room and the kitchen switch on when someone walks in and off a few seconds
-  after the last person leaves. Each room has its own "follow the sensor" switch. Someone sitting still is held by
-  the range radar, and a reading just past an inner wall is not taken for an arrival.
+- **The lights follow the sensors.** With ESPHome radar sensors (an LD2450 tracker, optionally an LD2412 range radar)
+  and a floor plan, the living room and the kitchen switch on when someone walks in and off a few seconds after the
+  last person leaves. Each room goes by the sensor that hangs in it, on the very message that has someone walk over its
+  line; the other rooms' sensors confirm it or say the person is really next door, and stand in while it does not
+  answer. A room without a sensor goes by what the others see of it. Each room has its own "follow the sensor" switch.
+  Someone sitting still is held by their own room's range radar, and an echo that never moves is not taken for an arrival.
 - **Time of day.** A room the sensor switches on comes on at the level for the part of the day: full by day, less
   in the evening, just enough to find your way at night. Day follows the sun when the home's location is known,
   otherwise the clock.
@@ -117,8 +119,8 @@ the same way (upper case, dots and dashes as underscores).
 | `HOME_MQTT_PASSWORD` | *(empty)* | Its password. |
 | `HOME_MQTT_BASE_TOPIC` | `zigbee2mqtt` | Zigbee2MQTT's base topic (the `<base>` above). |
 | `HOME_SENSOR_TOPIC` | `sensor/` | The radar sensor's ESPHome topic prefix. |
-| `HOME_MORE_SENSOR_TOPICS` | *(empty)* | Further radar sensors' prefixes, comma-separated: sensors 2, 3 and so on. They are recorded and shown, and switch no lights yet. Each sensor's room is set in `data/sensor-rooms.json`, read once at start-up: `{"1": "LIVING_ROOM", "2": "BEDROOM", "3": "KITCHEN"}`. |
-| `HOME_LIVING_ROOM_SENSOR` | `1` | The number of the sensor that hangs in the living room. The lights rule, the floor plan and the air warning go by it, and its recordings are kept in `data/sensor`, whichever number it has. |
+| `HOME_MORE_SENSOR_TOPICS` | *(empty)* | Further radar sensors' prefixes, comma-separated: sensors 2, 3 and so on. Each switches the lights of the room it hangs in, once it has a place on the plan. Each sensor's room is set in `data/sensor-rooms.json`, read once at start-up: `{"1": "LIVING_ROOM", "2": "BEDROOM", "3": "KITCHEN"}`. |
+| `HOME_LIVING_ROOM_SENSOR` | `1` | The number of the sensor that hangs in the living room. The air warning goes by it, and its recordings are kept in `data/sensor`, whichever number it has. |
 | `HOME_PRICE_PER_KWH` | `0.30` | What a kWh costs, for the energy card. |
 | `HOME_SHARED_WITH` | *(empty)* | One other site (its origin) that may read the sensors and the lights with the visitor's login, such as a floor-plan app. Empty: none. |
 | `HOME_ALERTS_NTFY_URL` | *(empty)* | An ntfy topic's full address, used when the phone has no push sign-up. Empty: no ntfy. Anyone who knows a topic's name can read it, so pick a long random one. |

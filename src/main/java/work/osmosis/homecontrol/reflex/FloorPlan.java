@@ -123,6 +123,58 @@ public final class FloorPlan {
         return !(area == Room.KITCHEN && r == Room.LIVING_ROOM && spot[1] > sharedFrom() - MARGIN);
     }
 
+    /**
+     * Whether someone walking in at a spot has entered an area: past its line at all, with no margin, as a walker does
+     * not wander back. The shared end is no way into the kitchen, so there the margin stays.
+     */
+    static boolean enters(Room area, double[] spot) {
+        return room(spot) == area || area == Room.KITCHEN && counts(area, new double[] {spot[0], spot[1] - MARGIN});
+    }
+
+    /**
+     * Whether a spot is on an area's floor or so close to it that someone taken to be in the area still is: a step
+     * past its line, in the bedroom's doorway, or read inside the bathroom's wall from standing against it.
+     */
+    static boolean near(Room area, double[] spot) {
+        if (counts(area, spot)) {
+            return true;
+        }
+        Home.Plan p = plan();
+        if (p == null) {
+            return false;
+        }
+        if (area != Room.KITCHEN && inDoorway(p, spot)) {
+            return true;
+        }
+        double x = spot[0], z = spot[1];
+        return counts(area, new double[] {x, z - MARGIN}) || counts(area, new double[] {x, z + MARGIN})
+                || counts(area, new double[] {x - (area == Room.KITCHEN ? SLACK : MARGIN), z}) || counts(area, new double[] {x + MARGIN, z});
+    }
+
+    /** Whether someone seen at a spot has left an area: they are in the home, and not {@link #near} it. */
+    static boolean gone(Room area, double[] spot) {
+        Home.Plan p = plan();
+        return p != null && spot[0] >= p.inner()[0] - SLACK && spot[0] <= p.inner()[2] + SLACK
+                && spot[1] >= p.inner()[1] - SLACK && spot[1] <= p.inner()[3] + SLACK && !near(area, spot);
+    }
+
+    private static boolean inDoorway(Home.Plan p, double[] spot) {
+        double[] door = p.door();
+        return door != null && Math.abs(spot[0] - p.bedroomWall()) < DOOR_NEAR && spot[1] > door[0] && spot[1] < door[1];
+    }
+
+    /** How far the furthest corner of an area is from a spot on the floor, in metres; 0 with no plan or no area. */
+    static double reach(Room area, double x, double z) {
+        Home.Plan p = plan();
+        if (p == null || area == null || area == Room.NONE) {
+            return 0;
+        }
+        double x0 = area == Room.BEDROOM ? p.bedroomWall() : p.inner()[0], z0 = area == Room.KITCHEN ? p.bedroomEnd() : p.inner()[1];
+        double x1 = area == Room.BEDROOM ? p.inner()[2] : area == Room.KITCHEN ? p.bathroomWall() : p.bedroomWall();
+        double z1 = area == Room.KITCHEN ? p.inner()[3] : p.bedroomEnd();
+        return Math.hypot(Math.max(Math.abs(x - x0), Math.abs(x - x1)), Math.max(Math.abs(z - z0), Math.abs(z - z1)));
+    }
+
     static Room room(double x, double z, double margin) {
         Home.Plan p = plan();
         if (p == null) {
