@@ -29,9 +29,10 @@ import work.osmosis.homecontrol.sensor.Reading;
  * ({@link #JOIN}): little for a sensor close by, more sideways and further out. It stays theirs until it is further off
  * than that ({@link #SPLIT}) for {@link #LASTS} while both still move.
  * <li><b>Two people.</b> Two targets of one sensor are two people, unless one is a ghost. Someone more than were counted
- * has to last {@link #LASTS} first; someone lost for less than {@link #KEPT} is still there.
+ * has to last {@link #LASTS} first, and one who turned up right beside someone be {@link #APART} from everybody too; someone lost for less than {@link #KEPT} is still there.
  * <li><b>Ghosts.</b> Someone the closest sensor should see and misses for {@link #MISSED} is a ghost of another's, unless it
- * has seen them beside someone else before ({@link #KNOWN}). A target that stands dead still where someone was, while
+ * has seen them beside someone else before ({@link #KNOWN}) or its range radar feels them. One who parted from someone and
+ * then stands dead still for {@link #LEFT} while others move is one too, until it moves again. A target that stands dead still where someone was, while
  * they are seen walking on, was left behind and stays theirs. One from beyond a tracker's reach never makes one person more.
  * <li><b>Someone who goes still.</b> The trackers lose them, but they stay where they were while the range radar there
  * still feels them ({@link Resting}).
@@ -79,6 +80,14 @@ public class People {
     static final long MISSED = 3000;
     /** How long (ms) the closest sensor must have seen someone beside another before they are known, and never taken for a ghost. */
     static final long KNOWN = 5000;
+    /**
+     * How long (ms) a target that parted from someone may stand dead still while others move before it is taken for one left
+     * behind. It parted from someone when it was first seen this close (m) to them, or last moved this close to them.
+     */
+    static final long LEFT = 1500;
+    static final double NEARBY = 2.0, CLOSE = 0.8;
+    /** How far (m) one who parted from someone must be from everybody else to count: any closer a tracker reads one body twice. */
+    static final double APART = 1.2;
     /** The tracker's rated reach (m), and how far to either side it sees (degrees). */
     static final double REACH = 6;
     static final double SIDE = 60;
@@ -185,8 +194,10 @@ public class People {
     /** Someone: the targets taken to be them, and where they last were. */
     private static final class Body {
         final List<Track> tracks = new ArrayList<>();
-        long since, seen, apart = -1, near = -1, missed = -1, beside = -1;
+        long since, seen, born, apart = -1, near = -1, missed = -1, beside = -1;
         boolean counted, ghost, known;
+        /** Whether they were first seen beside someone else, whether they last moved right beside someone, and whether that is a target left behind. */
+        boolean offshoot, close, left;
         double x, z;
         double[] spread;
         Pose pose = new Pose();
@@ -203,6 +214,7 @@ public class People {
 
         Body(long t) {
             since = t;
+            born = t;
             seen = t;
         }
 
@@ -221,7 +233,7 @@ public class People {
         }
 
         boolean doubtful() {
-            return ghost || !tracks.isEmpty() && tracks.stream().allMatch(k -> k.far);
+            return ghost || left || !tracks.isEmpty() && tracks.stream().allMatch(k -> k.far);
         }
 
         /**
@@ -443,6 +455,7 @@ public class People {
             }
             if (twice || t - b.apart >= LASTS) {
                 Body c = new Body(twice ? t : b.apart);
+                c.offshoot = true;
                 b.tracks.remove(out);
                 c.add(out);
                 c.place(t);
@@ -486,6 +499,7 @@ public class People {
                     Body b = new Body(t);
                     b.add(k);
                     b.place(t);
+                    b.offshoot = bodies.stream().anyMatch(o -> o.counted && Math.hypot(o.x - b.x, o.z - b.z) <= NEARBY);
                     bodies.add(b);
                     loose.remove(k);
                 }
@@ -506,6 +520,8 @@ public class People {
                     Body keep = a.counted || !b.counted ? a : b, gone = keep == a ? b : a;
                     List.copyOf(gone.tracks).forEach(keep::add);
                     keep.since = Math.min(keep.since, gone.since);
+                    keep.born = Math.min(keep.born, gone.born);
+                    keep.offshoot &= gone.offshoot;
                     keep.place(t);
                     bodies.remove(gone);
                     if (gone == a) {
@@ -545,8 +561,9 @@ public class People {
     }
 
     /**
-     * Doubts whoever the closest sensor to them has not seen for {@link #MISSED}, though it should. Someone real can be hidden
-     * from it too, behind another person: so not once it has seen them beside someone else.
+     * Doubts whoever the closest sensor to them has not seen for {@link #MISSED}, though it should, nor feels with its range
+     * radar. Someone real can be hidden from it too, behind another person: so not once it has seen them beside someone else.
+     * And doubts who parted from someone and stopped dead: a tracker often reads one person twice, and one half stays behind.
      */
     private void miss(Map<Integer, Placement> on, long t) {
         boolean some = bodies.stream().filter(b -> b.counted && !b.doubtful() && !b.tracks.isEmpty()).count() > 1;
@@ -561,13 +578,28 @@ public class People {
                 b.beside = t;
             }
             b.known |= b.beside >= 0 && t - b.beside >= KNOWN;
-            if (b.known || n == null || b.tracks.stream().anyMatch(k -> k.sensor == n) || tracks.values().stream().filter(k -> k.sensor == n).count() == SLOTS) {
+            if (b.known || n == null || b.tracks.stream().anyMatch(k -> k.sensor == n) || felt(n, on.get(n), b)
+                    || tracks.values().stream().filter(k -> k.sensor == n).count() == SLOTS) {
                 b.missed = -1;
             } else if (b.missed < 0) {
                 b.missed = t;
             }
             b.ghost = b.missed >= 0 && t - b.missed >= MISSED;
         }
+        for (Body b : bodies) {
+            if (!b.tracks.isEmpty() && b.moved() == t) {
+                // Judged as it last moves, not after: by then whoever left it there is a step further.
+                b.close = bodies.stream().anyMatch(o -> o != b && o.counted && !o.tracks.isEmpty() && Math.hypot(o.x - b.x, o.z - b.z) <= CLOSE);
+            }
+            b.left = (b.close || b.offshoot) && !b.known && !b.tracks.isEmpty() && !b.live(t) && (b.left || t - b.moved() >= LEFT
+                    && bodies.stream().anyMatch(o -> o.counted && !o.doubtful() && (b.close || o.born < b.born) && o.live(t)));
+        }
+    }
+
+    /** Whether a sensor's range radar feels someone as far away as they are, and nobody else seen is about as far from it. */
+    private boolean felt(int n, Placement place, Body b) {
+        return resting.feels(n, place, b.x, b.z) && bodies.stream().noneMatch(o -> o != b && o.counted && !o.tracks.isEmpty()
+                && Resting.within(place, b.x, b.z, o.x, o.z));
     }
 
     /** The closest sensor that covers where someone is, or null. */
@@ -582,7 +614,8 @@ public class People {
             if (!b.tracks.isEmpty()) {
                 b.seen = t;
             }
-            if (b.doubtful()) {
+            if (b.doubtful() || !b.counted && b.offshoot && bodies.stream()
+                    .anyMatch(o -> o.counted && !o.doubtful() && Math.hypot(o.x - b.x, o.z - b.z) < APART)) {
                 b.since = t;
             }
         }

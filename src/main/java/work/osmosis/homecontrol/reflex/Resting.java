@@ -286,7 +286,15 @@ final class Resting {
     }
 
     private boolean felt(int n, Placement p, Rest r) {
-        double gate = last.get(n).gate(), far = away(p, r.x, r.z);
+        return feels(n, p, r.x, r.z);
+    }
+
+    /** Whether a sensor's range radar feels someone as far away as a spot. */
+    boolean feels(int n, Placement p, double x, double z) {
+        if (!levels.containsKey(n)) {
+            return false;
+        }
+        double gate = last.get(n).gate(), far = away(p, x, z);
         double[] level = levels.get(n);
         int to = Math.clamp((int) ((far + FURTHER) / gate), FIRST, level.length - 1);
         for (int g = Math.clamp((int) ((far - NEARER) / gate), FIRST, to); g <= to; g++) {
@@ -299,7 +307,11 @@ final class Resting {
 
     /** Whether someone seen is at such a distance from the sensor that what it feels may be them. */
     private static boolean within(Placement p, Rest r, Seen s) {
-        double d = away(p, s.x(), s.z()) - away(p, r.x, r.z);
+        return within(p, r.x, r.z, s.x(), s.z());
+    }
+
+    static boolean within(Placement p, double x, double z, double ox, double oz) {
+        double d = away(p, ox, oz) - away(p, x, z);
         return d >= -NEARER - NEARER && d <= FURTHER + NEARER;
     }
 

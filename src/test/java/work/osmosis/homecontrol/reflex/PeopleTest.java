@@ -142,6 +142,85 @@ class PeopleTest {
         });
     }
 
+    /** The tracker splits one person in two, a step and a half apart, and the second half stays behind dead still. */
+    @Test
+    void aTargetThatSplitOffSomeoneAndStoppedIsNobodyWhileTheyMove() {
+        sees(2);
+        sees(3);
+        pass(3, () -> sees(1, 2.0 + sway(), 2.0));
+        double[] x = {3.0};
+        pass(2.4, () -> sees(1, 2.0 + sway(), 2.0, x[0] += 0.06, 2.0));
+        assertThat(people.now()).as("it may be someone who came in").hasSize(2);
+        pass(2.2, () -> sees(1, 2.0 + sway(), 2.0, x[0], 2.0));
+        pass(20, () -> {
+            sees(1, 2.0 + sway(), 2.0, x[0], 2.0);
+            assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.x()).isCloseTo(2.0, org.assertj.core.data.Offset.offset(0.1)));
+        });
+        // It moves after all: someone, at once.
+        pass(0.4, () -> sees(1, 2.0 + sway(), 2.0, x[0] + sway(), 2.0));
+        assertThat(people.now()).hasSize(2);
+    }
+
+    /** The two halves come together, and the first one, the older, is left behind as the other walks on. */
+    @Test
+    void aTargetSomeoneWalkedAwayFromIsNobody() {
+        sees(2);
+        sees(3);
+        pass(3, () -> sees(1, 2.0 + sway(), 2.0));
+        double[] z = {3.4};
+        pass(2, () -> sees(1, 2.0 + sway(), 2.0, 2.0 + sway(), z[0]));
+        assertThat(people.now()).hasSize(2);
+        pass(1.2, () -> sees(1, 2.0 + sway(), 2.0, 2.0, z[0] -= 0.15));
+        pass(3, () -> sees(1, 2.0, 2.0, 2.0, z[0] += 0.2));
+        pass(20, () -> {
+            sees(1, 2.0, 2.0);
+            sees(3, 2.0 + sway(), z[0]);
+            assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.z()).isGreaterThan(5));
+        });
+    }
+
+    /** A tracker cannot tell two bodies less than a metre apart from one it reads twice. */
+    @Test
+    void someoneNewDoesNotCountUntilTheyAreAMetreFromEverybody() {
+        sees(2);
+        sees(3);
+        pass(3, () -> sees(1, 2.0 + sway(), 2.0));
+        pass(8, () -> {
+            sees(1, 2.0 + sway(), 2.0, 2.7 + sway(), 2.0);
+            assertThat(people.now()).hasSize(1);
+        });
+        pass(2, () -> sees(1, 2.0 + sway(), 2.0, 3.4 + sway(), 2.0));
+        assertThat(people.now()).hasSize(2);
+        pass(8, () -> {
+            sees(1, 2.0 + sway(), 2.0, 2.7 + sway(), 2.0);
+            assertThat(people.now()).as("two known people sitting down side by side stay two").hasSize(2);
+        });
+    }
+
+    /** The bedroom's own tracker lost them, and one next door still sees them through the wall. */
+    @Test
+    void someoneTheClosestTrackerMissesIsNoGhostWhileItsRangeRadarFeelsThem() {
+        double[] x = {1.0, 0.1};
+        Runnable both = () -> {
+            x[1] = x[0] > 3 ? -0.1 : x[0] < 1 ? 0.1 : x[1];
+            x[0] += x[1];
+            sees(3, x[0], 8.0);
+            sees(1, 5.8, 1.6 + sway());
+        };
+        sees(2);
+        pass(3, both);
+        pass(30, () -> {
+            both.run();
+            feels(2, 5.8, 1.6, 40);
+            assertThat(people.areas()).containsExactly("BEDROOM", "KITCHEN");
+        });
+        pass(20, () -> {
+            both.run();
+            feels(2, 5.8, 1.6, 4);
+        });
+        assertThat(people.areas()).as("felt by nothing: a ghost").containsExactly("KITCHEN");
+    }
+
     @Test
     void aTargetLeftBehindIsNobodyButSomeoneRestingIs() {
         pass(3, () -> {
