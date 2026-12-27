@@ -135,7 +135,7 @@ public class Feedback {
         this(sensors, presence, reflex, lights, history, json, file, asks, () -> home(home.sensors(), more.live(), people.now()), at -> {
             Map<Integer, Reading> then = recordings.at(at);
             return home(home.sensors(then), then.entrySet().stream()
-                    .map(e -> new MoreSensors.Live(e.getKey(), MoreSensors.Seen.of(e.getValue()))).toList(), pastPeople.at(at, then));
+                    .map(e -> new MoreSensors.Live(e.getKey(), MoreSensors.Seen.of(e.getValue()))).toList(), pastPeople.at(at));
         });
     }
 

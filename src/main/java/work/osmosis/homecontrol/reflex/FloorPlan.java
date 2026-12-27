@@ -69,6 +69,12 @@ public final class FloorPlan {
         return p.sharedFrom() == null ? p.bedroomEnd() + 1 : p.sharedFrom();
     }
 
+    /** Whether a spot is further outside the outer walls than someone against one can be read. */
+    static boolean outside(double x, double z) {
+        Home.Plan p = plan();
+        return p != null && (x < p.inner()[0] - SLACK || x > p.inner()[2] + SLACK || z < p.inner()[1] - SLACK || z > p.inner()[3] + SLACK);
+    }
+
     /** The area a spot is in. */
     public static Room room(double[] spot) {
         return room(spot[0], spot[1], 0);
@@ -147,9 +153,7 @@ public final class FloorPlan {
 
     /** Whether someone seen at a spot has left an area: they are in the home, and not {@link #near} it. */
     static boolean gone(Room area, double[] spot) {
-        Home.Plan p = plan();
-        return p != null && spot[0] >= p.inner()[0] - SLACK && spot[0] <= p.inner()[2] + SLACK
-                && spot[1] >= p.inner()[1] - SLACK && spot[1] <= p.inner()[3] + SLACK && !near(area, spot);
+        return planned() && !outside(spot[0], spot[1]) && !near(area, spot);
     }
 
     private static boolean inDoorway(Home.Plan p, double[] spot) {

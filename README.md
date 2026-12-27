@@ -44,7 +44,8 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   through its own place and followed from reading to reading, so one person held by several sensors counts once and a
   ghost target counts as nobody. Someone more counts after a second and a half, or half a second in another part of the
   home. The trackers lose whoever goes still; they stay where they were for as long as a range radar there feels them
-  (`Resting`), so someone asleep or on the couch is still on the plan. A sensor that stops answering is named on the plan
+  (`Resting`), so someone asleep or on the couch is still on the plan, after a restart too: the last half hour of the
+  recordings tells who was there (`StillThere`). A sensor that stops answering is named on the plan
   by its room.
 - **For a 3D planner.** One other site (`HOME_SHARED_WITH`) may read the home with the visitor's own login
   (`home-control:view`), and change nothing. The bulbs are at `/api/planner/lights` and, as a stream,
@@ -53,14 +54,17 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
     at most five a second.
   - `GET /api/planner/sensors/frames?at=<ms>&seconds=<0-30>`: the same moments from the recordings, five a second
     (0 seconds gives the one at that time), none past now. Anything else asked for is a 400.
-    Each recorded moment is read by itself, so who is there may differ a little from what was shown live.
+    The half hour before is gone through first (about a tenth of a second), so who is there and how they are is as it
+    was shown live, but for someone whom no tracker had seen for longer than that.
   - `GET /api/planner/sensors/history`: when any sensor saw anyone, one letter a minute.
 
-  A moment is `{"at", "people": [{"x", "z", "room", "sensors"}], "sensors": [{"number", "room", "online", "place":
+  A moment is `{"at", "people": [{"x", "z", "room", "sensors", "posture"}], "sensors": [{"number", "room", "online", "place":
   {"x", "z", "height", "facing", "lean", "offset", "bearing"}, "range": {"gate", "moveGates", "stillGates"}}]}`, in metres on the home's
   floor and degrees; `offset` (metres to add to a tracker's distance) and `bearing` (what to multiply its direction by)
   put a raw reading right, and `people` has them in already. Someone two sensors see is one person with both numbers; for someone
-  resting `sensors` are those whose range radar feels them. `place` is null for a sensor that has
+  resting `sensors` are those whose range radar feels them. `posture` is `LYING` for someone calm on a bed, `SITTING` on a
+  sofa or chair, else `STANDING`; it goes by where they are and for how long, as a radar cannot tell sitting from lying, and
+  is null when the home file names no furniture. `place` is null for a sensor that has
   none, `range` while a sensor is off.
 - **Energy.** Each bulb's draw is estimated from how it is set and its model's figures, added up per day, and
   shown with a cost per kWh. Good to about a quarter either way: nothing measures it.
@@ -157,6 +161,7 @@ Everything about your home lives in one JSON file, read once at start-up; edit i
 | `otherSensors` | Where the other sensors hang, by number: `{"2": {"x", "z", "height", "facing"}}`, until they have been calibrated. |
 | `sensorSpots` | Where every sensor hangs, by number, measured by hand: `{"1": {"x", "z", "height"}, …}` in metres. The one place that says so: it wins over every other, nothing the app works out changes it, and after moving a sensor you change it here and restart. Missing for a sensor: the spot it already has stands. |
 | `stand` | The dots of the calibration walk: `[[x, z], …]` in floor metres, in walking order. Pick eight to twelve on free floor that together every sensor sees, at least three or four each; a doorway is a good one. Missing: the middle of each area. |
+| `furniture` | What there is to sit and lie on, to tell how someone is: `[{"kind", "name", "at": [x, z], "size": [along x, along z], "turn": degrees}]`, with `kind` one of `BED`, `SOFA` and `CHAIR`, `at` the middle and `turn` optional. A piece that makes no sense is left out. Missing: nobody's posture is known. |
 | `rest` | Where someone sits and lies down, visited at the end of a walk for fifteen seconds each: `[{"pose": "SIT", "at": [x, z], "name": "the couch"}, {"pose": "LIE", …}]`. What the sensors say there is kept with the walk, not used to place them. |
 
 The plan is in metres from the corner at the window wall: `x` across, `z` into the home. The lights rule knows three

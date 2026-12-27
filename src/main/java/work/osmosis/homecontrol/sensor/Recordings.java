@@ -35,6 +35,12 @@ public class Recordings {
         return f.isEmpty() ? null : f.getFirst().reading();
     }
 
+    /** One sensor at {@code at} and then every {@code step} ms, {@code count} times in all ({@link History#sampled}). */
+    public List<History.Frame> sampled(int number, long at, int count, long step) {
+        History h = histories.get(number);
+        return h == null ? List.of() : h.sampled(at, count, step);
+    }
+
     /** Every sensor's reading at {@code at}, by number; null for one nothing was recorded of then. */
     public Map<Integer, Reading> at(long at) {
         Map<Integer, Reading> out = new TreeMap<>();

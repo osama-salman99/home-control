@@ -11,7 +11,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Reads the home file ({@code home.file}, {@code data/home.json} next to the jar) once at start-up and puts it in
@@ -55,8 +57,17 @@ public class HomeFile {
         }
     }
 
-    /** A home from its JSON. */
+    /** A home from its JSON. Furniture only tells how someone holds themselves, so a list that cannot be read is as none. */
     public static Home parse(String json) {
-        return JSON.readValue(json, Home.class);
+        JsonNode tree = JSON.readTree(json);
+        if (tree instanceof ObjectNode home && home.has("furniture")) {
+            try {
+                JSON.treeToValue(home.get("furniture"), Home.Furniture[].class);
+            } catch (JacksonException e) {
+                log.warn("Could not read the home file's furniture: {}", e.getMessage());
+                home.remove("furniture");
+            }
+        }
+        return JSON.treeToValue(tree, Home.class);
     }
 }

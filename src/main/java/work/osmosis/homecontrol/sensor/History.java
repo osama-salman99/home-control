@@ -39,7 +39,7 @@ public class History {
     static final long MINUTE = 60_000;
     private static final long HOUR = 3_600_000;
     /** Five readings a second, as the live stream sends them. */
-    static final long FRAME_MS = 200;
+    public static final long FRAME_MS = 200;
     public static final int MAX_SECONDS = 30;
     /** A finished hour that went quiet for longer than this had stopped early (the app was down): nothing to show. */
     private static final long QUIET_MS = 60_000;
@@ -171,6 +171,7 @@ public class History {
         long now = clock.get().toEpochMilli();
         TreeMap<Long, Path> files = null;
         Hour h = null;
+        long until = 0;
         int next = 0;
         float[] v = null;
         long heard = 0;
@@ -179,12 +180,15 @@ public class History {
             if (t > now) {
                 break;
             }
-            if (h == null || !h.covers(t)) {
+            if (h == null || t >= until || !h.covers(t)) {
                 if (files == null) {
                     // Any moment of the year kept, not only the days shown: what the shadow model learns from.
                     files = files(Instant.ofEpochMilli(at).minus(Duration.ofDays(1)));
                 }
                 h = load(files, t);
+                // Every restart of the app begins a new file, also within the hour.
+                Long after = files.higherKey(t);
+                until = after == null ? Long.MAX_VALUE : after;
                 if (h == null) {
                     out.add(new Frame(t, null));
                     continue;

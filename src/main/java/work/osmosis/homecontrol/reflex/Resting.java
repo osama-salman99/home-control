@@ -73,6 +73,7 @@ final class Resting {
         int id;
         final double x, z;
         final long still;
+        final Pose pose;
         final Set<Integer> others = new HashSet<>();
         /** The sensors that saw them last, those that felt them last, and whether they do now. */
         final Set<Integer> saw;
@@ -88,11 +89,12 @@ final class Resting {
         /** Who was seen there last. */
         int up;
 
-        Rest(int id, double x, double z, Set<Integer> saw, long still, long t) {
+        Rest(int id, double x, double z, Set<Integer> saw, Pose pose, long still, long t) {
             this.id = id;
             this.x = x;
             this.z = z;
             this.saw = saw;
+            this.pose = pose;
             this.still = still;
             this.lost = t;
             this.felt = t;
@@ -130,6 +132,16 @@ final class Resting {
         last.clear();
     }
 
+    /** Nothing was heard for this long (ms): that nobody was felt meanwhile says nothing. */
+    void missed(long gap) {
+        rests.forEach(r -> r.felt += gap);
+    }
+
+    /** Goes on with the numbers after another's. */
+    void after(Resting other) {
+        ids = Math.max(ids, other.ids);
+    }
+
     /** When the trackers last lost anyone who may still rest. */
     long lost() {
         return rests.stream().mapToLong(r -> r.lost).max().orElse(NEVER);
@@ -162,12 +174,12 @@ final class Resting {
         return e == null ? 0 : Math.min(MOST, e);
     }
 
-    /** Whoever the trackers lost: since when they were still, when they were last seen, and who else was about then. */
-    void lost(Seen who, Set<Integer> saw, long still, long seen, List<Seen> about) {
+    /** Whoever the trackers lost: since when they were still, when they last moved and were last seen, and who else was about then. */
+    void lost(Seen who, Set<Integer> saw, Pose pose, long still, long stirred, long seen, List<Seen> about) {
         int id = who.id();
         double x = who.x(), z = who.z();
-        Rest r = new Rest(id, x, z, saw, still, seen);
-        about.stream().filter(s -> s.id() != id && seen - Math.max(s.since(), who.since()) >= TOGETHER).forEach(s -> r.others.add(s.id()));
+        Rest r = new Rest(id, x, z, saw, pose, still, seen);
+        about.stream().filter(s -> s.id() != id && stirred - Math.max(s.since(), who.since()) >= TOGETHER).forEach(s -> r.others.add(s.id()));
         // One that did not count any more was them before they were seen here again.
         rests.removeIf(o -> o.id == id || !r.others.contains(o.id) && Math.hypot(o.x - x, o.z - z) <= BACK);
         // Two spots only felt do not vouch for each other: that takes company.

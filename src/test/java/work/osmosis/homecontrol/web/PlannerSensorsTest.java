@@ -93,7 +93,7 @@ class PlannerSensorsTest {
                 Map.of(1, Room.LIVING_ROOM, 2, Room.BEDROOM), readings, places);
         assertThat(json.readTree(json.writeValueAsString(m))).isEqualTo(json.readTree("""
                 {"at": 1234,
-                 "people": [{"x": 3.1, "z": 3.1, "room": "LIVING_ROOM", "sensors": [1, 2]}],
+                 "people": [{"x": 3.1, "z": 3.1, "room": "LIVING_ROOM", "sensors": [1, 2], "posture": "STANDING"}],
                  "sensors": [
                   {"number": 1, "room": "LIVING_ROOM", "online": true,
                    "place": {"x": 1.0, "z": 2.5, "height": 1.5, "facing": 10.0, "lean": 0.0, "offset": 0.0, "bearing": 1.0},

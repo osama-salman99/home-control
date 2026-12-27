@@ -19,10 +19,11 @@ import work.osmosis.homecontrol.placement.Placement;
  * @param stand the spots to stand on in a calibration walk, {x, z} each, in walking order, or null for the areas' names
  * @param sensorSpots where each sensor hangs, by number, measured by hand: the only place that says so. Nothing the app
  *     works out ever changes it, and it wins over every other place kept ({@link #spot}). Null when not given
+ * @param furniture where someone may sit or lie, to tell how they are ({@link #rests}), or null
  * @param rest where someone sits and lies down, visited at the end of a walk, or null
  */
 public record Home(String zone, Location location, Plan plan, Placement sensor, Map<Integer, Placement> otherSensors,
-                   List<double[]> stand, List<Rest> rest, Map<Integer, Spot> sensorSpots) {
+                   List<double[]> stand, List<Rest> rest, Map<Integer, Spot> sensorSpots, List<Furniture> furniture) {
 
     /** Where a sensor hangs: floor metres, and how high (m). */
     public record Spot(Double x, Double z, Double height) {
@@ -39,6 +40,41 @@ public record Home(String zone, Location location, Plan plan, Placement sensor, 
 
     /** Somewhere to sit or lie down: {@code pose} SIT or LIE, the spot as {x, z}, and what it is called ("the couch"). */
     public record Rest(String pose, double[] at, String name) {
+    }
+
+    /**
+     * A piece of furniture on the floor plan: {@code kind} BED, SOFA or CHAIR (any other is left alone), its middle as {x, z}, its
+     * size as {along x, along z} before it is turned {@code turn} degrees, all in metres of the plan.
+     */
+    public record Furniture(String kind, String name, double[] at, double[] size, double turn) {
+        private boolean whole() {
+            return kind != null && List.of("BED", "SOFA", "CHAIR").contains(kind) && pair(at) && pair(size) && size[0] > 0 && size[1] > 0
+                    && Double.isFinite(turn);
+        }
+
+        private static boolean pair(double[] p) {
+            return p != null && p.length == 2 && Double.isFinite(p[0]) && Double.isFinite(p[1]);
+        }
+
+        public boolean bed() {
+            return "BED".equals(kind);
+        }
+
+        public boolean chair() {
+            return "CHAIR".equals(kind);
+        }
+
+        /** How far (m) a spot is from it: 0 on it. */
+        public double off(double x, double z) {
+            double a = Math.toRadians(turn), dx = x - at[0], dz = z - at[1];
+            double u = Math.abs(dx * Math.cos(a) + dz * Math.sin(a)), v = Math.abs(dz * Math.cos(a) - dx * Math.sin(a));
+            return Math.hypot(Math.max(0, u - size[0] / 2), Math.max(0, v - size[1] / 2));
+        }
+    }
+
+    /** What there is to sit and lie on; a piece that makes no sense is left out. */
+    public List<Furniture> rests() {
+        return furniture == null ? List.of() : furniture.stream().filter(f -> f != null && f.whole()).toList();
     }
 
     /** Where the home is: enough to tell day from night by the sun. */
@@ -75,7 +111,7 @@ public record Home(String zone, Location location, Plan plan, Placement sensor, 
     public record Area(String id, String name, double[] at, double[] icon) {
     }
 
-    private static final Home NONE = new Home(null, null, null, null, null, null, null, null);
+    private static final Home NONE = new Home(null, null, null, null, null, null, null, null, null);
     private static volatile Home current = NONE;
 
     /** The home in force. */

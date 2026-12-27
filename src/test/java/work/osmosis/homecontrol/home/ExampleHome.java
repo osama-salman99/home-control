@@ -44,7 +44,7 @@ public class ExampleHome implements BeforeAllCallback, BeforeEachCallback {
     public static void hanging(Map<Integer, Placement> sensors) {
         Map<Integer, Home.Spot> spots = new TreeMap<>();
         sensors.forEach((n, p) -> spots.put(n, new Home.Spot(p.x(), p.z(), p.height())));
-        Home.use(new Home(HOME.zone(), HOME.location(), HOME.plan(), HOME.sensor(), HOME.otherSensors(), HOME.stand(), HOME.rest(), spots));
+        Home.use(new Home(HOME.zone(), HOME.location(), HOME.plan(), HOME.sensor(), HOME.otherSensors(), HOME.stand(), HOME.rest(), spots, HOME.furniture()));
     }
 
     private static String read(String resource) {

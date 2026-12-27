@@ -82,6 +82,8 @@ public class People {
     /** The tracker's rated reach (m), and how far to either side it sees (degrees). */
     static final double REACH = 6;
     static final double SIDE = 60;
+    /** After this long (ms) without a word from any sensor nobody is taken to have gone meanwhile, and after this long nothing is known. */
+    static final long SILENT = 5000, FORGOTTEN = 600_000;
     /** How many targets it can hold. */
     static final int SLOTS = 3;
 
@@ -92,12 +94,16 @@ public class People {
      * @param sure   whether the sensor closest to them sees or feels them, or two see them
      * @param id     theirs for as long as they are followed, resting or not, and nobody else's
      * @param vx     how fast (m/s) they go to the right, and {@code vz} away from the window wall; 0 while they stand still
+     * @param posture how they are, from where they are and for how long ({@link Pose}); null when that cannot be told
      * @param held   whether no tracker sees them any more: they went still, and {@code sensors} are those that feel them there, or did last
      * @param stillFor for how long (seconds) they have been in this one spot
      */
     public record Person(double x, double z, FloorPlan.Room room, List<Integer> sensors, boolean moving, boolean sure,
-                         boolean held, long stillFor, int id, double vx, double vz) {
+                         boolean held, long stillFor, int id, double vx, double vz, Posture posture) {
     }
+
+    /** What someone is doing with their body, as far as can be told. */
+    public enum Posture { STANDING, SITTING, LYING }
 
     private record At(long t, double x, double z) {
     }
@@ -183,6 +189,7 @@ public class People {
         boolean counted, ghost, known;
         double x, z;
         double[] spread;
+        Pose pose = new Pose();
         /** Who they are to {@link Resting}, since when they are shown, and whether they were and walked when last seen. */
         int id;
         Set<Integer> by = Set.of();
@@ -191,6 +198,8 @@ public class People {
         /** The spot they are in, and since when. */
         double spotX = Double.NaN, spotZ;
         long still;
+        /** When they last moved at all. */
+        long stirred;
 
         Body(long t) {
             since = t;
@@ -237,6 +246,7 @@ public class People {
                 }
             }
             walked = walks;
+            stirred = last.changed;
             by = tracks.stream().map(k -> k.sensor).collect(Collectors.toSet());
             if (!(Math.hypot(x - spotX, z - spotZ) <= SPOT)) {
                 spotX = x;
@@ -251,7 +261,7 @@ public class People {
     private final IntFunction<Placement> places;
     private final Map<Integer, Track> tracks = new HashMap<>();
     private final List<Body> bodies = new ArrayList<>();
-    private final Resting resting = new Resting();
+    private Resting resting = new Resting();
     private long time = Long.MIN_VALUE;
     /** What the last look took in and gave, so asking again before anything new was heard changes nothing. */
     private List<Target> heard;
@@ -289,6 +299,21 @@ public class People {
         return new People(() -> readings.keySet().stream().sorted().toList(), readings::get, places::get).now();
     }
 
+    /** Goes on from what another one of these knows, that went through the last while's recordings: who rests cannot be seen. */
+    synchronized void goOnFrom(People other) {
+        if (other.time == Long.MIN_VALUE || other.time < time - FORGOTTEN) {
+            return;
+        }
+        tracks.clear();
+        tracks.putAll(other.tracks);
+        bodies.clear();
+        bodies.addAll(other.bodies);
+        other.resting.after(resting);
+        resting = other.resting;
+        time = other.time;
+        heard = null;
+    }
+
     /** Everyone seen now, in a steady order: by area, then from the window wall inwards. */
     public List<Person> now() {
         List<Target> targets = new ArrayList<>();
@@ -311,8 +336,20 @@ public class People {
             r.tracker().targets().forEach(g -> targets.add(new Target(n, g.n(), g.x(), g.y(), p)));
         }
         synchronized (this) {
-            if (on.isEmpty() || t < time - WINDOW) {
-                // Nobody to hear, or the server's clock was set back: nothing known before still holds.
+            if (on.isEmpty()) {
+                // Nobody to hear, as while the app connects: nobody is known now, and what was is kept for when there is.
+                heard = null;
+                known = List.of();
+                return known;
+            }
+            if (time != Long.MIN_VALUE && t - time > SILENT) {
+                // Nobody left meanwhile that anyone could have told: whoever was there gets their time to be seen or felt again.
+                long gap = t - time;
+                bodies.forEach(b -> b.seen += gap);
+                resting.missed(gap);
+            }
+            if (time == Long.MIN_VALUE || t < time - WINDOW || t - time > FORGOTTEN) {
+                // The start, or the server's clock was set back, or too long ago: nothing known before still holds.
                 tracks.clear();
                 bodies.clear();
                 resting.clear();
@@ -556,7 +593,7 @@ public class People {
             if (b.tracks.isEmpty() && (moved || !b.counted || t - b.seen >= Math.min(KEPT, b.seen - b.since))) {
                 bodies.remove(b);
                 if (b.shown >= 0 && !b.walked) {
-                    resting.lost(new Resting.Seen(b.id, b.x, b.z, b.shown), b.by, b.still, b.seen, bodies.stream().filter(o -> o.shown >= 0)
+                    resting.lost(new Resting.Seen(b.id, b.x, b.z, b.shown), b.by, b.pose, b.still, b.stirred, b.seen, bodies.stream().filter(o -> o.shown >= 0)
                             .map(o -> new Resting.Seen(o.id, o.x, o.z, o.shown)).toList());
                 }
             }
@@ -592,7 +629,7 @@ public class People {
         List<Person> out = new ArrayList<>();
         for (Resting.Rest r : rests) {
             out.add(new Person(round(r.x), round(r.z), FloorPlan.room(new double[] {r.x, r.z}), r.by, false,
-                    r.now, true, (t - r.still) / 1000, r.id, 0, 0));
+                    r.now, true, (t - r.still) / 1000, r.id, 0, 0, r.pose.at(t, r.x, r.z, false)));
         }
         for (Body b : bodies) {
             if (!some.contains(b)) {
@@ -612,7 +649,7 @@ public class People {
             double[] v = b.tracks.stream().max(Comparator.comparingLong(k -> k.changed)).map(k -> k.pace(t)).orElse(new double[2]);
             boolean moving = by.stream().anyMatch(k -> k.live(t) && k.walks(t));
             out.add(new Person(round(b.x), round(b.z), FloorPlan.room(at), sensors, moving, sensors.size() > 1 || sensors.contains(closest),
-                    false, (t - b.still) / 1000, b.id, round(v[0]), round(v[1])));
+                    false, (t - b.still) / 1000, b.id, round(v[0]), round(v[1]), b.pose.at(t, b.x, b.z, moving)));
         }
         out.sort(Comparator.comparing((Person p) -> p.room().ordinal()).thenComparingDouble(Person::z).thenComparingDouble(Person::x));
         return out;
@@ -632,6 +669,7 @@ public class People {
             b.id = r.id;
             if (Math.hypot(b.x - r.x, b.z - r.z) <= SPOT) {
                 b.still = Math.min(b.still, r.still);
+                b.pose = r.pose;
             }
         });
     }

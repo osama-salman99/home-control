@@ -143,9 +143,10 @@ class FeedbackTest {
         String recorded = dir.resolve("sensor").toString();
         MoreSensors more = new MoreSensors(radar, sensors, history, rooms.toString(), "", 1, 7, work.osmosis.homecontrol.handover.Standby.alone());
         Placements placements = new Placements(json, placed.toString());
+        Recordings recordings = new Recordings(radar, history, recorded, 7);
         Feedback feedback = new Feedback(sensors, presence, reflex, bulbs, history, json, file.toString(), null, more, new HomePresence(more),
-                new work.osmosis.homecontrol.reflex.People(more, placements), new Recordings(radar, history, recorded, 7),
-                new work.osmosis.homecontrol.reflex.PastPeople(more, placements));
+                new work.osmosis.homecontrol.reflex.People(more, placements), recordings,
+                new work.osmosis.homecontrol.reflex.PastPeople(recordings, more, placements));
         feedback.spot(new Feedback.Spot(7.0, 3.0, at));
         return json.readTree(Files.readAllLines(file, StandardCharsets.UTF_8).get(0)).path("home");
     }
@@ -187,6 +188,35 @@ class FeedbackTest {
         // Now the bedroom is empty: what is kept is what was seen then.
         LivingSensorTest.say(radar.second, "status", "online");
         seesSomeoneInTheBedroom(homeOfAMark(dir, at));
+    }
+
+    /** Twenty minutes after the tracker lost them, only what went before tells that someone lies there. */
+    @Test
+    void whoWasAsleepAtAnEarlierMomentIsKnownFromWhatWentBefore(@TempDir Path dir) throws Exception {
+        long end = System.currentTimeMillis() - 60_000;
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong(end - 1_200_000);
+        LivingSensor then = new LivingSensor(() -> Instant.ofEpochMilli(clock.get()));
+        Recorder recorder = new Recorder(then::reading, dir.resolve("sensor-2"), java.time.Duration.ofDays(7), () -> Instant.ofEpochMilli(clock.get()));
+        someoneAhead(then);
+        for (int i = 0; clock.get() < end; i++) {
+            LivingSensorTest.say(then, "sensor/ld2450_target-1_y/state", i < 60 ? i % 2 == 0 ? "2000" : "2020" : "unknown");
+            LivingSensorTest.say(then, "sensor/ld2412_g02_still_energy/state", i % 2 == 0 ? "60" : "61");
+            recorder.capture();
+            clock.addAndGet(500);
+        }
+        recorder.stop();
+        Files.writeString(dir.resolve("placement.json"), "{\"placement\":{\"x\":1,\"z\":2.5,\"height\":1,\"facing\":0},\"since\":0,"
+                + "\"others\":{\"2\":{\"x\":7,\"z\":1,\"height\":1,\"facing\":90}}}");
+        MoreSensors more = new MoreSensors(radar, sensors, history, "", "", 1, 7, work.osmosis.homecontrol.handover.Standby.alone());
+        work.osmosis.homecontrol.reflex.PastPeople past = new work.osmosis.homecontrol.reflex.PastPeople(
+                new Recordings(radar, history, dir.resolve("sensor").toString(), 7), more, new Placements(json, dir.resolve("placement.json").toString()));
+        assertThat(past.at(end - 1000)).singleElement().satisfies(p -> {
+            assertThat(p.held()).isTrue();
+            assertThat(p.room()).isEqualTo(FloorPlan.Room.BEDROOM);
+            assertThat(p.posture()).isEqualTo(work.osmosis.homecontrol.reflex.People.Posture.LYING);
+        });
+        assertThat(past.frames(end - 1000, 0)).hasSize(1);
+        assertThat(past.frames(end - 3000, 2)).hasSize(11).allSatisfy(m -> assertThat(m.people()).hasSize(1));
     }
 
     @Test

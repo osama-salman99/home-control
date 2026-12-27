@@ -2,13 +2,10 @@ package work.osmosis.homecontrol.web;
 
 import eu.osmosis.auth.core.RequiresPrivilege;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -30,6 +27,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import work.osmosis.homecontrol.placement.Placement;
 import work.osmosis.homecontrol.placement.Placements;
 import work.osmosis.homecontrol.reflex.FloorPlan;
+import work.osmosis.homecontrol.reflex.PastPeople;
 import work.osmosis.homecontrol.reflex.People;
 import work.osmosis.homecontrol.sensor.History;
 import work.osmosis.homecontrol.sensor.MoreSensors;
@@ -57,8 +55,8 @@ public class PlannerSensors {
     /** How far a planner's clock may run ahead before the moment it asks for is refused. */
     private static final long AHEAD_MS = 60_000;
 
-    /** One person on the home's floor (m), the area they are in, and the sensors that see them. */
-    public record Someone(double x, double z, FloorPlan.Room room, List<Integer> sensors) {
+    /** One person on the home's floor (m), the area they are in, the sensors that see or feel them, and how they are (null: unknown). */
+    public record Someone(double x, double z, FloorPlan.Room room, List<Integer> sensors, People.Posture posture) {
     }
 
     /** What the range radar feels per band of {@code gate} metres, nearest first; an entry is null while it isn't reported. */
@@ -90,8 +88,8 @@ public class PlannerSensors {
     private final MoreSensors sensors;
     private final People people;
     private final Placements placements;
+    private final PastPeople past;
     private final Access access;
-    private final Map<Integer, History> recordings = new TreeMap<>();
     private final long recordedMs;
     /** Each sensor's room: read once, as it never changes while the app runs. */
     private volatile Map<Integer, FloorPlan.Room> rooms;
@@ -109,32 +107,20 @@ public class PlannerSensors {
         return t;
     });
 
-    public PlannerSensors(MoreSensors sensors, People people, Placements placements, History followed, Access access,
-                          @Value("${home.sensor.record-dir:}") String recordDir, @Value("${home.sensor.keep-days:7}") int keepDays,
+    public PlannerSensors(MoreSensors sensors, People people, Placements placements, PastPeople past, Access access,
                           @Value("${home.sensor.record-keep-days:365}") int recordKeepDays,
                           @Value("${home.events.recheck-seconds:5}") long recheckSeconds) {
         this.sensors = sensors;
         this.people = people;
         this.placements = placements;
+        this.past = past;
         this.access = access;
         this.recordedMs = Duration.ofDays(recordKeepDays + 1L).toMillis();
-        for (int n : sensors.numbers()) {
-            recordings.put(n, n == sensors.followed() ? followed : new History(folder(recordDir, n), keepDays));
-        }
         sensors.watch(() -> changed.set(true));
         placements.watch(() -> changed.set(true));
         timer.scheduleAtFixedRate(this::broadcast, EVERY_MS, EVERY_MS, TimeUnit.MILLISECONDS);
         timer.scheduleAtFixedRate(this::heartbeat, HEARTBEAT_SECONDS, HEARTBEAT_SECONDS, TimeUnit.SECONDS);
         rechecker.scheduleWithFixedDelay(this::recheck, recheckSeconds, recheckSeconds, TimeUnit.SECONDS);
-    }
-
-    /** Where {@link MoreSensors} records another sensor than the followed one. */
-    private static String folder(String recordDir, int number) {
-        if (recordDir.isBlank()) {
-            return "";
-        }
-        Path dir = Path.of(recordDir);
-        return dir.resolveSibling(dir.getFileName() + "-" + number).toString();
     }
 
     @CrossOrigin(origins = "${home.sensor.shared-with}", allowCredentials = "true")
@@ -154,8 +140,8 @@ public class PlannerSensors {
     }
 
     /**
-     * The home at {@code at} (milliseconds since 1970), then five times a second for {@code seconds}, up to now. A
-     * sensor with nothing recorded at a moment is off in it.
+     * The home at {@code at} (milliseconds since 1970), then five times a second for {@code seconds}, up to now, with
+     * what went before taken into account ({@link PastPeople}). A sensor with nothing recorded at a moment is off in it.
      */
     @CrossOrigin(origins = "${home.sensor.shared-with}", allowCredentials = "true")
     @GetMapping("/api/planner/sensors/frames")
@@ -167,17 +153,8 @@ public class PlannerSensors {
         if (at < now - recordedMs || at > now + AHEAD_MS) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "at is a moment in the recordings, in milliseconds since 1970");
         }
-        Map<Long, Map<Integer, Reading>> then = new HashMap<>();
-        recordings.forEach((n, h) -> h.frames(at, seconds)
-                .forEach(f -> then.computeIfAbsent(f.at(), t -> new HashMap<>()).put(n, f.reading())));
-        Map<Integer, Placement> places = new HashMap<>(placements.others());
-        List<Moment> out = new ArrayList<>();
-        for (long t = at; t <= Math.min(now, at + seconds * 1000L); t += EVERY_MS) {
-            Map<Integer, Reading> readings = then.getOrDefault(t, Map.of());
-            places.put(sensors.followed(), placements.at(t));
-            out.add(moment(t, People.seen(readings, places), sensors.numbers(), rooms(), readings, places));
-        }
-        return out;
+        return past.frames(at, seconds).stream()
+                .map(m -> moment(m.at(), m.people(), sensors.numbers(), rooms(), m.readings(), m.places())).toList();
     }
 
     /** When any sensor saw anyone, one letter a minute for the days kept, as {@code /api/sensors/history}. */
@@ -206,7 +183,7 @@ public class PlannerSensors {
 
     static Moment moment(long at, List<People.Person> people, List<Integer> numbers, Map<Integer, FloorPlan.Room> rooms,
                          Map<Integer, Reading> readings, Map<Integer, Placement> places) {
-        return new Moment(at, people.stream().map(p -> new Someone(p.x(), p.z(), p.room(), p.sensors())).toList(),
+        return new Moment(at, people.stream().map(p -> new Someone(p.x(), p.z(), p.room(), p.sensors(), p.posture())).toList(),
                 numbers.stream().map(n -> {
                     Reading r = readings.get(n);
                     boolean online = r != null && r.online();

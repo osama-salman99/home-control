@@ -502,4 +502,145 @@ class PeopleTest {
             assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.x()).isCloseTo(5.0, org.assertj.core.data.Offset.offset(0.05)));
         });
     }
+
+    private People.Posture posture() {
+        return people.now().getFirst().posture();
+    }
+
+    @Test
+    void someoneStillOnTheBedLiesAndStandsAgainOnceTheyAreUp() {
+        sees(1);
+        sees(3);
+        double[] x = {4.5};
+        pass(2, () -> {
+            sees(2, x[0] += 0.3, 2.5);
+            assertThat(people.now()).allSatisfy(p -> assertThat(p.posture()).isEqualTo(People.Posture.STANDING));
+        });
+        pass(5, () -> sees(2, 7.5 + sway(), 2.5));
+        assertThat(posture()).isEqualTo(People.Posture.LYING);
+        // The tracker loses them; what is felt keeps them, lying as before.
+        pass(36, () -> feels(2, 7.5, 2.5, 60));
+        sees(2);
+        pass(60, () -> {
+            feels(2, 7.5, 2.5, 60);
+            assertThat(posture()).isEqualTo(People.Posture.LYING);
+        });
+        double[] z = {2.5};
+        pass(4, () -> sees(2, 7.5, z[0] += 0.15));
+        assertThat(posture()).isEqualTo(People.Posture.STANDING);
+    }
+
+    @Test
+    void someoneOnTheCouchSitsHoweverMuchTheSensorIsOut() {
+        sees(2);
+        sees(3);
+        sees(1, 2.5, 2.2);
+        pass(4, () -> sees(1, 2.5 + sway(), 2.2));
+        assertThat(posture()).isEqualTo(People.Posture.SITTING);
+        // Read up to 0.6 m beside it, now and then.
+        pass(30, () -> {
+            sees(1, now % 6000 < 1000 ? 3.0 : 2.5 + sway(), 2.2);
+            assertThat(posture()).isEqualTo(People.Posture.SITTING);
+        });
+    }
+
+    @Test
+    void aChairTakesLongerAsPeopleAlsoStandBesideOne() {
+        sees(1);
+        sees(2);
+        sees(3, 2.0, 7.1);
+        pass(10, () -> sees(3, 2.0 + sway(), 7.1));
+        assertThat(posture()).isEqualTo(People.Posture.STANDING);
+        pass(10, () -> sees(3, 2.0 + sway(), 7.1));
+        assertThat(posture()).isEqualTo(People.Posture.SITTING);
+    }
+
+    @Test
+    void someoneStandingStillElsewhereStands() {
+        sees(1);
+        sees(2);
+        sees(3, 3.2, 8.2);
+        pass(120, () -> {
+            sees(3, 3.2 + sway(), 8.2);
+            assertThat(posture()).isEqualTo(People.Posture.STANDING);
+        });
+    }
+
+    @Test
+    void withNoFurnitureNobodyCanTellHowTheyAre() {
+        work.osmosis.homecontrol.home.Home h = work.osmosis.homecontrol.home.ExampleHome.HOME;
+        work.osmosis.homecontrol.home.Home.use(new work.osmosis.homecontrol.home.Home(h.zone(), h.location(), h.plan(), h.sensor(),
+                h.otherSensors(), h.stand(), h.rest(), h.sensorSpots(), null));
+        sees(1);
+        sees(2, 7.5, 2.5);
+        sees(3);
+        pass(5, () -> sees(2, 7.5 + sway(), 2.5));
+        assertThat(posture()).isNull();
+    }
+
+    @Test
+    void someoneAsleepIsKeptWhileNoSensorAnswersForAWhile() {
+        goesToSleep();
+        int id = people.now().getFirst().id();
+        // What is felt comes and goes, and it is just gone when the sensors fall silent.
+        pass(15, () -> feels(2, 7.5, 2.5, 4));
+        Map<Integer, Reading> online = Map.copyOf(says);
+        says.replaceAll((n, r) -> new Reading(false, r.heardAt(), r.tracker(), r.range(), null));
+        assertThat(people.now()).isEmpty();
+        now += 120_000;
+        says.putAll(online);
+        pass(10, () -> feels(2, 7.5, 2.5, 4));
+        pass(20, () -> {
+            feels(2, 7.5, 2.5, 60);
+            assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.id()).isEqualTo(id));
+        });
+        // Who left meanwhile is let go as always.
+        pass(60, () -> feels(2, 7.5, 2.5, 4));
+        assertThat(people.now()).isEmpty();
+    }
+
+    @Test
+    void afterALongSilenceNobodyIsKnown() {
+        goesToSleep();
+        now += 700_000;
+        pass(1, () -> feels(2, 7.5, 2.5, 60));
+        assertThat(people.now()).isEmpty();
+    }
+
+    @Test
+    void anotherOneGoesOnFromWhatThisOneKnows() {
+        goesToSleep();
+        People next = new People(() -> List.of(1, 2, 3), says::get, hangs::get);
+        assertThat(next.now()).isEmpty();
+        next.goOnFrom(people);
+        now += 1000;
+        feels(2, 7.5, 2.5, 60);
+        assertThat(next.now()).singleElement().satisfies(p -> {
+            assertThat(p.held()).isTrue();
+            assertThat(p.room()).isEqualTo(BEDROOM);
+            assertThat(p.posture()).isEqualTo(People.Posture.LYING);
+        });
+    }
+
+    @Test
+    void theSpotSomebodyLeftIsNoSecondPersonForStandingFrozenWhileTheyGoOn() {
+        for (int n = 1; n <= 3; n++) {
+            sees(n);
+            feels(n, 2.0, 7.0, 4);
+        }
+        pass(5, () -> sees(3, 2.0 + sway(), 7.0));
+        // A new target goes on from there, and the first one stays, dead still, until the tracker drops it.
+        pass(36, () -> {
+            sees(3, 2.02, 7.0, 3.6 + sway(), 6.9);
+            feels(3, 2.0, 7.0, 60);
+        });
+        assertThat(people.now()).as("the tracker shows two").hasSize(2);
+        double[] t = hangs.get(3).sees(3.6, 6.9);
+        pass(20, () -> {
+            says.put(3, new Reading(true, Instant.ofEpochMilli(now), new Reading.Tracker(true, false, false,
+                    List.of(new Reading.Target(2, t[0] + sway(), t[1], 0, 0.36))), says.get(3).range(), null));
+            feels(3, 2.0, 7.0, 60);
+        });
+        assertThat(people.now()).hasSize(1);
+    }
 }

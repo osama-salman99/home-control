@@ -77,4 +77,22 @@ class HomeTest {
         assertThat(Presets.of("washer").get(0).program()).isNotNull();
         assertThat(Presets.of("dryer")).isEmpty();
     }
+
+    @Test
+    void furnitureIsReadPieceByPieceAndNeverSpoilsTheRest() {
+        Home h = HomeFile.parse("""
+                {"zone": "America/Chicago", "furniture": [
+                  {"kind": "BED", "at": [2, 3], "size": [2.0, 1.0], "turn": 90, "colour": "blue"},
+                  {"kind": "PIANO", "at": [2, 3], "size": [2, 1]}, {"kind": "SOFA", "at": [2], "size": [2, 1]}, {"kind": "SOFA", "at": [2, 3]}, null]}""");
+        assertThat(h.rests()).singleElement().satisfies(bed -> {
+            assertThat(bed.bed()).isTrue();
+            // Turned a quarter: a metre along x and two along z.
+            assertThat(bed.off(2.5, 4.0)).isCloseTo(0, org.assertj.core.data.Offset.offset(1e-9));
+            assertThat(bed.off(3.0, 3.0)).isCloseTo(0.5, org.assertj.core.data.Offset.offset(1e-9));
+        });
+        assertThat(HomeFile.parse("{\"zone\": \"America/Chicago\"}").rests()).isEmpty();
+        Home broken = HomeFile.parse("{\"zone\": \"America/Chicago\", \"furniture\": {\"bed\": \"yes\"}}");
+        assertThat(broken.rests()).isEmpty();
+        assertThat(broken.zone()).isEqualTo("America/Chicago");
+    }
 }

@@ -316,4 +316,20 @@ class HistoryTest {
         assertThat(h.heldMax(History.Air.LIGHT, at -> at >= split)).isEqualTo(30f);
         assertThat(h.heldMax(History.Air.LIGHT)).isEqualTo(200f);
     }
+
+    @Test
+    void playingOnGoesFromOneFileToTheNextWhenTheAppRestartedWithinTheHour(@TempDir Path dir) throws Exception {
+        Recorder before = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(before, 0, "sensor/co2/state", "600");
+        hear(before, 1000, "sensor/co2/state", "610");
+        before.stop();
+        Recorder after = new Recorder(sensor::reading, dir, Duration.ofDays(7), now::get);
+        hear(after, 100_000, "sensor/co2/state", "620");
+        hear(after, 100_000, "sensor/co2/state", "630");
+        after.flush();
+        now.set(now.get().plusSeconds(1));
+
+        assertThat(history(dir).sampled(T0 + 500, 5, 50_200)).extracting(f -> f.reading() == null ? null : f.reading().air().co2())
+                .containsExactly(600.0, 610.0, null, 620.0, 630.0);
+    }
 }
