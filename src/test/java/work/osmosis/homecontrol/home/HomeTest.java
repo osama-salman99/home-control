@@ -46,6 +46,16 @@ class HomeTest {
     }
 
     @Test
+    void whereASensorHangsIsReadWholeOrNotAtAll() {
+        Home h = HomeFile.parse("""
+                {"sensorSpots": {"1": {"x": 1, "z": 2, "height": 2.2}, "2": {"x": 5, "z": 0.3}, "3": null}}""");
+        assertThat(h.spot(1)).isEqualTo(new Home.Spot(1.0, 2.0, 2.2));
+        assertThat(h.spot(2)).as("no height").isNull();
+        assertThat(h.spot(3)).isNull();
+        assertThat(ExampleHome.HOME.spot(1)).as("a file without them").isNull();
+    }
+
+    @Test
     void aBrokenOrMissingFileChangesNothing(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("home.json");
         Files.writeString(file, "{\"zone\": \"Not/AZone\"}");

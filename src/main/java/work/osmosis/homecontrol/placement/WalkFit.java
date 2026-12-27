@@ -10,13 +10,16 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * Works out where the sensors hang and which way they face from a walk past known spots. All of them are fitted
+ * Works out which way the sensors face and how their trackers read from a walk past known spots. All of them are fitted
  * together: each must put the person on the dot they stood on, and wherever two of them saw the same person on the way
- * between dots they must agree, so a sensor that saw few dots is held in place by the others.
+ * between dots they must agree, so a sensor that saw few dots is helped by the others.
+ *
+ * <p>Where a sensor hangs is never fitted: it was measured by hand and moves only when someone moves it. What is fitted
+ * is its facing, how far it leans, and how its tracker reads: distances come out a little short, by about as much for
+ * every sensor of the kind, and people to the side come out too far to the side, by an amount of each sensor's own.
  *
  * <p>Nobody stands exactly on a dot and a tracker reads a body some decimetres off, so the spot stood on is itself
- * fitted, near its dot, and a reading far from everything else counts for little. Where a sensor hung before is a hint,
- * not a rule: its spot and height are measured by hand to a few decimetres, its facing hardly at all.
+ * fitted, near its dot, and a reading far from everything else counts for little.
  */
 final class WalkFit {
 
@@ -37,8 +40,9 @@ final class WalkFit {
     /**
      * The way of fitting, one higher each time it improves: the last walk is then fitted again by itself ({@link Walk}).
      * 2: what a sensor reads from beyond its {@link #REACH} is left out.
+     * 3: the sensors stay where they hang, and how their trackers read is fitted instead.
      */
-    static final int VERSION = 2;
+    static final int VERSION = 3;
     /**
      * How far a tracker is rated to see (m, from the sensor itself). What it reads from further away is not to be
      * trusted: on a real walk one held a frozen ghost nearly 7 m off for half a minute while the person stood on two
@@ -48,55 +52,50 @@ final class WalkFit {
 
     /** How far off a tracker reads, standing on a dot and walking (m). */
     private static final double READ = 0.25, WALKING = 0.5;
-    /** How far a sensor may be from where it was said to hang (m), its height (m), its facing and its lean (degrees). */
-    private static final double PLACE = 0.3, HEIGHT = 0.25, FACING = 40, LEAN = 8;
-    /** The same for one that has clearly been moved. */
-    private static final double PLACE_MOVED = 3;
-    /** Off by more than this on average (m) from where it was said to hang, whichever way it faces, it was moved. */
-    private static final double LOST = 0.8;
+    /** How far a sensor may face from where it was said to and lean from level (degrees). */
+    private static final double FACING = 40, LEAN = 3;
+    /** How far off a tracker may read: distances (m), and directions as a share. */
+    private static final double OFFSET = 0.3, BEARING = 0.2;
     /** All the shared moments together count for at most this many, so a long walk does not outweigh the dots. */
     private static final double PAIRS = 24;
     private static final int ROUNDS = 60;
     /**
-     * The same hints for a nightly correction ({@link #nudge}), which has no dots to go by: a sensor stays within a
-     * hand's width of where the walk put it, and a day's shared moments count for this many.
+     * The same hints for a nightly correction ({@link #nudge}), which has no dots to go by: a sensor stays about as the
+     * walk found it, and a day's shared moments count for this many.
      */
-    private static final double NUDGE_PLACE = 0.1, NUDGE_HEIGHT = 0.05, NUDGE_FACING = 4, NUDGE_LEAN = 2, NUDGE_PAIRS = 200;
+    private static final double NUDGE_FACING = 4, NUDGE_LEAN = 2, NUDGE_OFFSET = 0.05, NUDGE_BEARING = 0.05, NUDGE_PAIRS = 200;
+    /** What is fitted of each sensor: its facing, its lean and its bearing. The offset is one for all of them. */
+    private static final int OWN = 3;
 
     private final List<Dot> dots;
     private final List<Sight> sights;
     private final List<Pair> pairs;
     private final Map<Integer, Placement> first;
-    private final double[] inner;
     /** Whether this is a nightly correction: no dots, every sensor free, and each held close to where it is. */
     private final boolean nudging;
 
     /**
      * @param dots  where the person was asked to stand
-     * @param first where each sensor was said to hang, by number
-     * @param inner the inside of the outer walls, {x0, z0, x1, z1}: a sensor that was moved hangs somewhere in there
+     * @param first where each sensor hangs and how it was said to face, by number
      */
-    WalkFit(List<Dot> dots, List<Sight> sights, List<Pair> pairs, Map<Integer, Placement> first, double[] inner) {
-        this(dots, sights, pairs, first, inner, false);
+    WalkFit(List<Dot> dots, List<Sight> sights, List<Pair> pairs, Map<Integer, Placement> first) {
+        this(dots, sights, pairs, first, false);
     }
 
-    private WalkFit(List<Dot> dots, List<Sight> sights, List<Pair> pairs, Map<Integer, Placement> first, double[] inner,
-                    boolean nudging) {
+    private WalkFit(List<Dot> dots, List<Sight> sights, List<Pair> pairs, Map<Integer, Placement> first, boolean nudging) {
         this.dots = dots;
         this.sights = sights;
         this.pairs = pairs;
         this.first = new TreeMap<>(first);
-        this.inner = inner;
         this.nudging = nudging;
     }
 
     /**
-     * A small correction with nobody walking: the places that make the sensors agree best on the moments two of them
-     * saw the same person, each held close to where it is now. Shared moments say how the sensors stand to each other,
-     * not where the walls are, so this can only keep a calibration from drifting; it cannot make one.
+     * A small correction with nobody walking: what makes the sensors agree best on the moments two of them saw the
+     * same person, each held close to how it is now. It keeps a calibration from drifting; it cannot make one.
      */
     static Map<Integer, Placement> nudge(List<Pair> pairs, Map<Integer, Placement> at) {
-        return new WalkFit(List.of(), List.of(), pairs, at, null, true).fit(Set.of(), -1);
+        return new WalkFit(List.of(), List.of(), pairs, at, true).fit(Set.of(), -1);
     }
 
     /** Whether a tracker's reading is of something near enough for it to be trusted. */
@@ -104,37 +103,24 @@ final class WalkFit {
         return Math.hypot(x, y) <= REACH;
     }
 
-    /** The place of every sensor; those in {@code kept} stay where they were, and {@code without} is left out (-1 for none). */
+    /** How every sensor hangs; those in {@code kept} stay as they were, and {@code without} is left out (-1 for none). */
     Map<Integer, Placement> fit(Set<Integer> kept, int without) {
         List<Sight> use = sights.stream().filter(s -> s.dot() != without && first.containsKey(s.sensor())).toList();
         Map<Integer, Placement> at = new TreeMap<>(first);
-        Map<Integer, Double> loose = new HashMap<>();
-        for (int n : first.keySet()) {
-            loose.put(n, PLACE);
+        first.forEach((n, p) -> {
             List<Sight> own = use.stream().filter(s -> s.sensor() == n).toList();
-            if (kept.contains(n) || own.isEmpty()) {
-                continue;
+            if (!kept.contains(n) && !own.isEmpty()) {
+                at.put(n, turned(own, p));
             }
-            Placement p = first.get(n);
-            Placement turned = best(own, List.of(new double[] {p.x(), p.z()}), p);
-            // Four dots or more tell where a sensor hangs even when it is not where it was said to be.
-            if (own.size() >= 4 && off(turned, own) > LOST && inner != null) {
-                Placement moved = best(own, walls(), p);
-                if (off(moved, own) < off(turned, own) / 2) {
-                    turned = moved;
-                    loose.put(n, PLACE_MOVED);
-                }
-            }
-            at.put(n, turned);
-        }
+        });
         List<Integer> free = at.keySet().stream().filter(n -> !kept.contains(n) && (nudging
                 ? pairs.stream().anyMatch(p -> p.a() == n || p.b() == n) : use.stream().anyMatch(s -> s.sensor() == n))).toList();
         if (free.isEmpty()) {
             return at;
         }
-        // Which of the tracker's slots is the person is settled by where the sensors are thought to hang, so again after each fit.
+        // Which of the tracker's slots is the person is settled by how the sensors are thought to hang, so again after each fit.
         for (int round = 0; round < 3; round++) {
-            solve(at, free, use, loose);
+            solve(at, free, use);
         }
         return at;
     }
@@ -158,54 +144,42 @@ final class WalkFit {
         return s.seen().stream().min(Comparator.comparingDouble(t -> away(p, t, dot))).orElseThrow();
     }
 
-    /** The best of a coarse look: every spot given, facing every way, as high as it was said to hang. */
-    private Placement best(List<Sight> own, List<double[]> spots, Placement said) {
+    /** The best of a coarse look every way round. */
+    private Placement turned(List<Sight> own, Placement said) {
         Placement best = said;
         double least = Double.MAX_VALUE;
-        for (double[] at : spots) {
-            for (int turn = 0; turn < 360; turn += 10) {
-                Placement p = new Placement(at[0], at[1], said.height(), said.facing() + turn);
-                double cost = own.stream().mapToDouble(s -> Math.min(1.5, miss(p, s))).sum()
-                        + 0.02 * Math.abs(Math.IEEEremainder(turn, 360)) / FACING;
-                if (cost < least) {
-                    least = cost;
-                    best = p;
-                }
+        for (int turn = 0; turn < 360; turn += 10) {
+            Placement p = turn == 0 ? said
+                    : new Placement(said.x(), said.z(), said.height(), said.facing() + turn, said.lean(), said.offset(), said.bearing());
+            double cost = own.stream().mapToDouble(s -> Math.min(1.5, miss(p, s))).sum()
+                    + 0.02 * Math.abs(Math.IEEEremainder(turn, 360)) / FACING;
+            if (cost < least) {
+                least = cost;
+                best = p;
             }
         }
         return best;
     }
 
-    private List<double[]> walls() {
-        List<double[]> out = new ArrayList<>();
-        for (double x = inner[0] + 0.1; x < inner[2]; x += 0.4) {
-            for (double z = inner[1] + 0.1; z < inner[3]; z += 0.4) {
-                out.add(new double[] {x, z});
-            }
-        }
-        return out;
-    }
-
     /** One least-squares fit (Levenberg-Marquardt) of the free sensors and the spots stood on, from where {@code at} has them. */
-    private void solve(Map<Integer, Placement> at, List<Integer> free, List<Sight> use, Map<Integer, Double> loose) {
+    private void solve(Map<Integer, Placement> at, List<Integer> free, List<Sight> use) {
         List<double[]> picked = use.stream().map(s -> nearest(at.get(s.sensor()), s)).toList();
-        int base = free.size() * 5;
+        int base = free.size() * OWN + 1;
         double[] v = new double[base + dots.size() * 2];
         for (int i = 0; i < free.size(); i++) {
             Placement p = at.get(free.get(i));
-            // In units of about the same size, so one step suits all: metres, and tenths of a radian.
-            v[i * 5] = p.x();
-            v[i * 5 + 1] = p.z();
-            v[i * 5 + 2] = p.height();
-            v[i * 5 + 3] = Math.toRadians(p.facing());
-            v[i * 5 + 4] = Math.toRadians(p.lean());
+            // In units of about the same size, so one step suits all: tenths of a radian, and tenths.
+            v[i * OWN] = Math.toRadians(p.facing());
+            v[i * OWN + 1] = Math.toRadians(p.lean());
+            v[i * OWN + 2] = p.bearing();
+            v[base - 1] += (p.offset() - from(free.get(i))) / free.size();
         }
         for (int d = 0; d < dots.size(); d++) {
             v[base + d * 2] = dots.get(d).x();
             v[base + d * 2 + 1] = dots.get(d).z();
         }
         double share = pairs.isEmpty() ? 0 : Math.sqrt(Math.min(1, (nudging ? NUDGE_PAIRS : PAIRS) / pairs.size()));
-        double[] r = residuals(v, at, free, use, picked, loose, share);
+        double[] r = residuals(v, at, free, use, picked, share);
         double cost = sum(r), damp = 1e-2;
         for (int round = 0; round < ROUNDS; round++) {
             int n = v.length;
@@ -213,9 +187,9 @@ final class WalkFit {
             for (int k = 0; k < n; k++) {
                 double keep = v[k], h = 1e-5;
                 v[k] = keep + h;
-                double[] up = residuals(v, at, free, use, picked, loose, share);
+                double[] up = residuals(v, at, free, use, picked, share);
                 v[k] = keep - h;
-                double[] down = residuals(v, at, free, use, picked, loose, share);
+                double[] down = residuals(v, at, free, use, picked, share);
                 v[k] = keep;
                 for (int i = 0; i < up.length; i++) {
                     up[i] = (up[i] - down[i]) / (2 * h);
@@ -245,7 +219,7 @@ final class WalkFit {
                 for (int k = 0; k < n; k++) {
                     w[k] += step[k];
                 }
-                double[] next = residuals(w, at, free, use, picked, loose, share);
+                double[] next = residuals(w, at, free, use, picked, share);
                 double c = sum(next);
                 if (c < cost) {
                     gained = cost - c;
@@ -263,22 +237,28 @@ final class WalkFit {
             }
         }
         for (int i = 0; i < free.size(); i++) {
-            at.put(free.get(i), placement(v, i));
+            at.put(free.get(i), placement(v, i, free, base));
         }
     }
 
-    private static Placement placement(double[] v, int i) {
-        return new Placement(v[i * 5], v[i * 5 + 1], v[i * 5 + 2], Math.IEEEremainder(Math.toDegrees(v[i * 5 + 3]), 360),
-                Math.toDegrees(v[i * 5 + 4]));
+    /** What the common offset is counted from: none for a walk, for a nightly correction what the sensor has. */
+    private double from(int n) {
+        return nudging ? first.get(n).offset() : 0;
     }
 
-    private double[] residuals(double[] v, Map<Integer, Placement> at, List<Integer> free, List<Sight> use, List<double[]> picked,
-                               Map<Integer, Double> loose, double share) {
+    /** The sensor where it hangs, facing and reading as fitted. */
+    private Placement placement(double[] v, int i, List<Integer> free, int base) {
+        Placement said = first.get(free.get(i));
+        return new Placement(said.x(), said.z(), said.height(), Math.IEEEremainder(Math.toDegrees(v[i * OWN]), 360),
+                Math.toDegrees(v[i * OWN + 1]), from(free.get(i)) + v[base - 1], Math.max(0.1, v[i * OWN + 2]));
+    }
+
+    private double[] residuals(double[] v, Map<Integer, Placement> at, List<Integer> free, List<Sight> use, List<double[]> picked, double share) {
+        int base = free.size() * OWN + 1, k = 0;
         Map<Integer, Placement> now = new HashMap<>(at);
         for (int i = 0; i < free.size(); i++) {
-            now.put(free.get(i), placement(v, i));
+            now.put(free.get(i), placement(v, i, free, base));
         }
-        int base = free.size() * 5, k = 0;
         double[] r = new double[use.size() * 2 + dots.size() * 2 + pairs.size() * 2 + base];
         for (int s = 0; s < use.size(); s++) {
             double[] f = now.get(use.get(s).sensor()).floor(picked.get(s)[0], picked.get(s)[1]);
@@ -301,14 +281,12 @@ final class WalkFit {
         }
         for (int i = 0; i < free.size(); i++) {
             Placement p = now.get(free.get(i)), said = first.get(free.get(i));
-            double place = nudging ? NUDGE_PLACE : loose.get(free.get(i));
-            r[k++] = (p.x() - said.x()) / place;
-            r[k++] = (p.z() - said.z()) / place;
-            r[k++] = (p.height() - said.height()) / (nudging ? NUDGE_HEIGHT : HEIGHT);
-            r[k++] = place > PLACE ? 0 : Math.IEEEremainder(p.facing() - said.facing(), 360) / (nudging ? NUDGE_FACING : FACING);
-            // A walk starts from level; a nightly correction from the lean the walk found.
+            r[k++] = Math.IEEEremainder(p.facing() - said.facing(), 360) / (nudging ? NUDGE_FACING : FACING);
+            // A walk starts from a level sensor that reads right; a nightly correction from what the walk found.
             r[k++] = nudging ? (p.lean() - said.lean()) / NUDGE_LEAN : p.lean() / LEAN;
+            r[k++] = nudging ? (p.bearing() - said.bearing()) / NUDGE_BEARING : (p.bearing() - 1) / BEARING;
         }
+        r[k] = v[base - 1] / (nudging ? NUDGE_OFFSET : OFFSET);
         return r;
     }
 

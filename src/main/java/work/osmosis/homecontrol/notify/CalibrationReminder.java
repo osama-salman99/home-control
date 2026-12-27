@@ -7,9 +7,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,7 +31,8 @@ import work.osmosis.homecontrol.placement.SelfCheck;
  * a walk takes two minutes. One reminder {@link #EVERY} after the last walk, by day, and another a month later if
  * nobody walked. A home that was never calibrated is not reminded: the page says so where the walk starts.
  *
- * <p>Sooner when the nightly look finds the sensors have come to disagree ({@link SelfCheck#wantsWalk}): then at the
+ * <p>Sooner when the nightly look finds the sensors have come to disagree ({@link SelfCheck#wantsWalk}), or the last walk
+ * found one that stays far off however it is aimed: the phone is told which seems to have been moved or turned, at the
  * next daytime hour, and again every {@link #AGAIN} while it stays so and nobody walks.
  *
  * <p>When it reminded is kept in a small file next to the jar, so a restart does not remind again.
@@ -52,6 +55,8 @@ public class CalibrationReminder implements Handover {
 
     private final Placements placements;
     private final BooleanSupplier disagree;
+    /** The sensors that seem to have been moved or turned. */
+    private final Supplier<List<Integer>> moved;
     private final WebPush push;
     private final Ntfy ntfy;
     private final Path file;
@@ -64,13 +69,14 @@ public class CalibrationReminder implements Handover {
     @Autowired
     public CalibrationReminder(Placements placements, SelfCheck selfCheck, WebPush push, Ntfy ntfy,
                                @Value("${home.sensor.reminder-file:data/calibration-reminder.json}") String file, Standby standby) {
-        this(placements, selfCheck::wantsWalk, push, ntfy, file.isBlank() ? null : Path.of(file), Instant::now);
+        this(placements, selfCheck::wantsWalk, () -> moved(placements, selfCheck), push, ntfy, file.isBlank() ? null : Path.of(file), Instant::now);
         this.standby = standby;
     }
 
-    CalibrationReminder(Placements placements, BooleanSupplier disagree, WebPush push, Ntfy ntfy, Path file, Supplier<Instant> clock) {
+    CalibrationReminder(Placements placements, BooleanSupplier disagree, Supplier<List<Integer>> moved, WebPush push, Ntfy ntfy, Path file, Supplier<Instant> clock) {
         this.placements = placements;
         this.disagree = disagree;
+        this.moved = moved;
         this.push = push;
         this.ntfy = ntfy;
         this.file = file;
@@ -108,7 +114,7 @@ public class CalibrationReminder implements Handover {
             return null;
         }
         long since = now.toEpochMilli() - Math.max(walked, reminded);
-        Why why = disagree.getAsBoolean() && now.toEpochMilli() - reminded >= AGAIN.toMillis() ? Why.APART
+        Why why = (disagree.getAsBoolean() || !moved.get().isEmpty()) && now.toEpochMilli() - reminded >= AGAIN.toMillis() ? Why.APART
                 : since >= EVERY.toMillis() ? Why.MONTH : null;
         if (why != null) {
             reminded = now.toEpochMilli();
@@ -117,13 +123,24 @@ public class CalibrationReminder implements Handover {
         return why;
     }
 
+    /** The sensors that seem to have been moved or turned: by the last walk, else by the nightly look. */
+    public static List<Integer> moved(Placements placements, SelfCheck selfCheck) {
+        List<Integer> walk = placements.state().moved();
+        return walk != null && !walk.isEmpty() ? walk : selfCheck.moved();
+    }
+
+    static String title(List<Integer> moved) {
+        return moved.isEmpty() ? "A sensor seems to have moved or turned"
+                : "Sensor " + moved.stream().map(String::valueOf).collect(Collectors.joining(" or ")) + " seems to have moved or turned";
+    }
+
     private void tell(Why why) {
         boolean apart = why == Why.APART;
         log.info(apart ? "The sensors have come to disagree; reminding the phone to calibrate"
                 : "The sensors were last calibrated a month ago; reminding the phone");
         // The ntfy topic is public to anyone who guesses its name, so it says nothing about the home.
-        if (!push.send(apart ? "The sensors disagree" : "Time to calibrate the sensors",
-                apart ? "A two-minute walk puts them right." : "A two-minute walk keeps them accurate.", URL, TAG)
+        if (!push.send(apart ? title(moved.get()) : "Time to calibrate the sensors",
+                apart ? "If it was only turned, a two-minute walk puts it right." : "A two-minute walk keeps them accurate.", URL, TAG)
                 && !ntfy.send("Home Control", "Open the app to see a reminder.", SiteAddress.url())) {
             log.warn("Could not remind the phone to calibrate the sensors");
         }

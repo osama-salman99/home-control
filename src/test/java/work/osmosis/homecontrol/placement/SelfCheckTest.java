@@ -10,9 +10,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.home.ExampleHome;
 import work.osmosis.homecontrol.sensor.MoreSensors;
 
 /** The nightly look: three pretend sensors in the example home, someone walking about for a few hours each evening. */
@@ -38,7 +40,13 @@ class SelfCheckTest {
     double[] stays;
 
     SelfCheckTest() {
+        hang();
         placements.walked(now.minus(Duration.ofDays(3)).toEpochMilli(), WALKED.get(1), 8, 0.2, Map.of(2, WALKED.get(2), 3, WALKED.get(3)));
+    }
+
+    @BeforeEach
+    void hang() {
+        ExampleHome.hanging(WALKED);
     }
 
     SelfCheck check() {
@@ -122,18 +130,17 @@ class SelfCheckTest {
         assertThat(turned(placements.others().get(2), hangs.get(2))).as("%s", placements.others()).isLessThan(2.5);
         // The others were right and are still about where the walk put them.
         assertThat(turned(placements.current(), WALKED.get(1))).isLessThan(2);
-        assertThat(Math.hypot(placements.current().x() - 0.4, placements.current().z() - 0.4)).isLessThan(0.15);
         assertThat(c.wantsWalk()).isFalse();
         assertThat(placements.state().walked()).as("no walk was done").isEqualTo(c.state().walk());
         assertThat(placements.state().recalibrations().getFirst().why()).isIn("nightly self-check", "calibration walk");
     }
 
     @Test
-    void aSensorMovedFarWantsAWalk() {
+    void aSensorTurnedFarWantsAWalkAndIsNamed() {
         SelfCheck c = check();
         night(c);
         Placement w = WALKED.get(3);
-        hangs.put(3, new Placement(w.x() + 0.3, w.z(), w.height(), w.facing() + 30, w.lean()));
+        hangs.put(3, new Placement(w.x(), w.z(), w.height(), w.facing() + 30, w.lean()));
         night(c);
         assertThat(c.wantsWalk()).as("one bad night could be guests").isFalse();
         for (int i = 0; i < 4 && !c.wantsWalk(); i++) {
@@ -141,10 +148,12 @@ class SelfCheckTest {
         }
         assertThat(c.wantsWalk()).as("%s", c.state()).isTrue();
         assertThat(turned(placements.others().get(3), w)).as("never further than the nights may go").isLessThanOrEqualTo(SelfCheck.FAR_TURN + 0.01);
+        assertThat(c.moved()).as("%s", c.state()).containsExactly(3);
         // Kept across a restart, and over once the walk is done.
         assertThat(check().wantsWalk()).isTrue();
         placements.walked(now.toEpochMilli(), null, 0, 0, Map.of(3, hangs.get(3)));
         assertThat(c.wantsWalk()).isFalse();
+        assertThat(c.moved()).isEmpty();
         SelfCheck.Night after = night(c);
         assertThat(c.wantsWalk()).isFalse();
         assertThat(after.all()).isLessThan(0.25);

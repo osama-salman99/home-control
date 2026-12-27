@@ -19,13 +19,13 @@ const REACH = 6;                       // metres the tracker reaches
 const SAME_M = 1.2;                    // two sensors seeing someone this near each other see the same person
 // Where a sensor is, in metres from the plan's top-left corner: +x to the right, +z down, y up, and the way it faces.
 // Home Control keeps them all, as the calibration walk placed them (/api/sensor/placement), with how far each leans
-// sideways, in degrees with its right side dipped. Until that answers, the living room's is at the server's neutral first spot
+// sideways, in degrees with its right side dipped, and what its tracker reads wrong (offset, bearing). Until that answers, the living room's is at the server's neutral first spot
 // (Placement.FIRST): the top-left corner, two metres up, facing diagonally across the floor.
 // The radars measure straight-line distance from up there; a body's middle is about a metre off the floor (drop).
 function placed(p) {
   const facing = p.facing * Math.PI / 180;
   const ahead = { x: Math.cos(facing), z: Math.sin(facing) };
-  return { x: p.x, z: p.z, height: p.height, facing, ahead, right: { x: -ahead.z, z: ahead.x }, drop: Math.max(0, p.height - 1), lean: (p.lean || 0) * Math.PI / 180 };
+  return { x: p.x, z: p.z, height: p.height, facing, ahead, right: { x: -ahead.z, z: ahead.x }, drop: Math.max(0, p.height - 1), lean: (p.lean || 0) * Math.PI / 180, offset: p.offset || 0, bearing: p.bearing || 1 };
 }
 let placement = null;
 // Every sensor with a known place: its number, its room's name and colour, where it hangs (place) and where it hung at
@@ -37,7 +37,7 @@ const TONES = { LIVING_ROOM: ['--living', '#FF6F5E'], BEDROOM: ['--bedroom', '#A
 function placedAt(t, now) {
   const moves = placement ? placement.recalibrations : [];
   const after = moves.find((m) => m.movedAt <= t);
-  if (after) { return placed(after.to); }
+  if (after) { return after === moves[0] ? now : placed(after.to); }
   return moves.length ? placed(moves[moves.length - 1].from) : now;
 }
 
@@ -102,7 +102,10 @@ function across(r, p) { return Math.sqrt(Math.max(0, r * r - p.drop * p.drop)); 
 
 // A tracker position (x to its right, y ahead) put on the home's floor, kept off the outer walls.
 function toFloor(x, y, p) {
-  // As Placement.floor on the server: a sensor that leans puts part of the depth below it into the sideways reading.
+  // As Placement.floor on the server: first the distance and the direction as they really are, then a sensor that leans puts part of the depth below it into the sideways reading.
+  const r = Math.hypot(x, y) + p.offset, a = Math.atan2(x, y) * p.bearing;
+  x = r * Math.sin(a);
+  y = r * Math.cos(a);
   const right = (x - p.drop * Math.sin(p.lean)) / Math.cos(p.lean);
   const ahead = Math.sqrt(Math.max(0, x * x + y * y - right * right - p.drop * p.drop));
   const inside = (v, lo, hi) => Math.min(Math.max(v, lo + WALL_GAP), hi - WALL_GAP);
@@ -270,12 +273,12 @@ function build(host, sayEl) {
     const P = e.place;
     const tone = TONES[e.room];
     const colour = new THREE.Color(tone ? css(tone[0], tone[1]) : colours.soft);
-    const far = across(REACH, P);
+    const far = across(REACH + P.offset, P), half = TRACKER_HALF * P.bearing;
     const fanShape = new THREE.Shape();
     fanShape.moveTo(P.x, P.z);
     const fanEdge = [];
     for (let i = 0; i <= FAN_N; i++) {
-      const a = -TRACKER_HALF + 2 * TRACKER_HALF * i / FAN_N;
+      const a = -half + 2 * half * i / FAN_N;
       const p = alongFloor(P, a, Math.min(far, reach(P, a)));
       fanShape.lineTo(p.x, p.z);
       fanEdge.push(new THREE.Vector3(p.x, 0.006, p.z));
@@ -291,7 +294,7 @@ function build(host, sayEl) {
     for (let r = 1; r < far; r++) {
       let prev = null;
       for (let i = 0; i <= FAN_N; i++) {
-        const a = -TRACKER_HALF + 2 * TRACKER_HALF * i / FAN_N;
+        const a = -half + 2 * half * i / FAN_N;
         if (r <= reach(P, a)) {
           const p = alongFloor(P, a, r);
           if (prev) { arcs.push(prev.x, 0.006, prev.z, p.x, 0.006, p.z); }

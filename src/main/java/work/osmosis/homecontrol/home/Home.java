@@ -17,10 +17,25 @@ import work.osmosis.homecontrol.placement.Placement;
  * @param sensor where the living room's sensor stood before it was ever placed again, or null
  * @param otherSensors where the home's other sensors first hung, by number, or null
  * @param stand the spots to stand on in a calibration walk, {x, z} each, in walking order, or null for the areas' names
+ * @param sensorSpots where each sensor hangs, by number, measured by hand: the only place that says so. Nothing the app
+ *     works out ever changes it, and it wins over every other place kept ({@link #spot}). Null when not given
  * @param rest where someone sits and lies down, visited at the end of a walk, or null
  */
 public record Home(String zone, Location location, Plan plan, Placement sensor, Map<Integer, Placement> otherSensors,
-                   List<double[]> stand, List<Rest> rest) {
+                   List<double[]> stand, List<Rest> rest, Map<Integer, Spot> sensorSpots) {
+
+    /** Where a sensor hangs: floor metres, and how high (m). */
+    public record Spot(Double x, Double z, Double height) {
+        private boolean whole() {
+            return x != null && z != null && height != null && Double.isFinite(x) && Double.isFinite(z) && Double.isFinite(height);
+        }
+    }
+
+    /** Where a sensor hangs as the home file says; null when it does not, or says it only in part. */
+    public Spot spot(int sensor) {
+        Spot s = sensorSpots == null ? null : sensorSpots.get(sensor);
+        return s != null && s.whole() ? s : null;
+    }
 
     /** Somewhere to sit or lie down: {@code pose} SIT or LIE, the spot as {x, z}, and what it is called ("the couch"). */
     public record Rest(String pose, double[] at, String name) {
@@ -60,7 +75,7 @@ public record Home(String zone, Location location, Plan plan, Placement sensor, 
     public record Area(String id, String name, double[] at, double[] icon) {
     }
 
-    private static final Home NONE = new Home(null, null, null, null, null, null, null);
+    private static final Home NONE = new Home(null, null, null, null, null, null, null, null);
     private static volatile Home current = NONE;
 
     /** The home in force. */

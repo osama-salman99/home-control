@@ -10,22 +10,37 @@ import org.assertj.core.data.Offset;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.home.ExampleHome;
 
 class PlacementTest {
 
     /** Where the example home says the sensor first stood. */
     static final Placement START = new Placement(1.0, 2.5, 1.5, 10);
     static final Placement MOVED = new Placement(5.0, 5.5, 2.5, -135);
+    /** The first one, faced another way by a walk. */
+    static final Placement AIMED = new Placement(1.0, 2.5, 1.5, -135, 2, 0.2, 0.8);
     static final long T0 = Instant.parse("2026-10-01T10:00:00Z").toEpochMilli();
     static final long HOUR = 3_600_000;
 
     @Test
     void theTrackerAndTheFloorAgreeAlsoForOneThatLeans() {
-        for (Placement p : new Placement[] {MOVED, new Placement(5.0, 5.5, 2.5, -135, 9), new Placement(5.0, 5.5, 2.5, -135, -12)}) {
+        for (Placement p : new Placement[] {MOVED, new Placement(5.0, 5.5, 2.5, -135, 9), new Placement(5.0, 5.5, 2.5, -135, -12),
+                new Placement(5.0, 5.5, 2.5, -135, -3, 0.2, 0.75)}) {
             double[] t = p.sees(3.5, 2.5), f = p.floor(t[0], t[1]);
             assertThat(f[0]).as("%s", p).isCloseTo(3.5, Offset.offset(1e-9));
             assertThat(f[1]).as("%s", p).isCloseTo(2.5, Offset.offset(1e-9));
         }
+    }
+
+    @Test
+    void whatTheTrackerReadsWrongIsPutRightFirst() {
+        // On the floor's own level, so distances are what they are: 3 m ahead read as 2.8, 45 degrees read as 60.
+        Placement p = new Placement(0, 0, 1, 0, 0, 0.2, 0.75);
+        assertThat(p.floor(0, 2.8)[0]).isCloseTo(3, Offset.offset(1e-9));
+        double[] side = p.floor(2.8 * Math.sin(Math.toRadians(60)), 2.8 * Math.cos(Math.toRadians(60)));
+        assertThat(side[0]).isCloseTo(3 * Math.sqrt(0.5), Offset.offset(1e-9));
+        assertThat(side[1]).isCloseTo(3 * Math.sqrt(0.5), Offset.offset(1e-9));
+        assertThat(p.sees(-2, 0.5)[1]).as("behind it stays behind it").isNegative();
     }
 
     @Test
@@ -42,26 +57,27 @@ class PlacementTest {
         Placements a = new Placements(new ObjectMapper(), file);
         assertThat(a.current()).isEqualTo(START);
         Placement second = new Placement(4, 0.3, 2.3, 120, 8);
-        a.walked(T0, MOVED, 6, 0.123, Map.of(2, second));
+        ExampleHome.hanging(Map.of(2, second));
+        a.walked(T0, AIMED, 6, 0.123, Map.of(2, second));
 
         Placements b = new Placements(new ObjectMapper(), file);
-        assertThat(b.current()).isEqualTo(MOVED);
+        assertThat(b.current()).isEqualTo(AIMED);
         assertThat(b.others()).containsEntry(2, second);
         assertThat(b.state().walked()).isEqualTo(T0);
         assertThat(b.state().recalibrations()).singleElement().satisfies(r -> {
             assertThat(r.spots()).isEqualTo(6);
             assertThat(r.error()).isEqualTo(0.12);
         });
-        // Moved across the room: what it saw before the walk was seen from where it hung then.
+        // Turned right round: what it saw before the walk was seen facing as it did then.
         assertThat(b.at(T0 - 1)).isEqualTo(START);
-        assertThat(b.at(T0)).isEqualTo(MOVED);
+        assertThat(b.at(T0)).isEqualTo(AIMED);
     }
 
     @Test
     void aSmallCorrectionHoldsFromWhenItWasHungThere() {
         Placements p = new Placements(new ObjectMapper(), "");
-        p.walked(T0, MOVED, 6, 0.1, Map.of());
-        Placement finer = new Placement(5.1, 5.4, 2.4, -130, 4);
+        p.walked(T0, AIMED, 6, 0.1, Map.of());
+        Placement finer = new Placement(1.0, 2.5, 1.5, -130, 4, 0.2, 0.8);
         p.walked(T0 + HOUR, finer, 6, 0.1, Map.of());
         assertThat(p.at(T0 + 1)).isEqualTo(finer);
         assertThat(p.at(T0 - 1)).isEqualTo(START);
@@ -73,6 +89,7 @@ class PlacementTest {
         Placements p = new Placements(new ObjectMapper(), "");
         boolean[] told = {false};
         p.watch(() -> told[0] = true);
+        ExampleHome.hanging(Map.of(3, MOVED));
         p.walked(T0, null, 1, 0, Map.of(3, MOVED));
         assertThat(p.current()).isEqualTo(START);
         assertThat(p.state().recalibrations()).isEmpty();

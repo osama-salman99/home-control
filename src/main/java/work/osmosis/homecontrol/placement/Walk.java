@@ -38,15 +38,17 @@ import work.osmosis.homecontrol.sensor.MoreSensors;
 import work.osmosis.homecontrol.sensor.Reading;
 
 /**
- * The calibration walk: how every sensor in the home is placed. The page shows one dot after another on the floor
+ * The calibration walk: how every sensor in the home is aimed. The page shows one dot after another on the floor
  * plan; the person stands on each, says so, and stays a few seconds while every sensor is read. With the last dot all
- * sensors are placed together ({@link WalkFit}), from the dots and from every moment on the way that two of them saw the
+ * sensors are fitted together ({@link WalkFit}), from the dots and from every moment on the way that two of them saw the
  * same person. Last come the spots to sit and to lie down on: what the sensors say there is only kept, to learn to
  * tell sitting and lying from standing.
  *
- * <p>A sensor is only given its new place when that place would have done better on dots it was not told about: each
- * dot is left out in turn, the sensors are placed by the others, and the left-out dot says how far off that is. One
- * that saw too few dots, or that does no better, stays where it was. What a sensor reads from beyond its reach
+ * <p>Where a sensor hangs is said by hand and never changed here; a walk only finds how it faces, leans and reads. A
+ * sensor is only given that when it would have done better on dots it was not told about: each dot is left out in turn,
+ * the sensors are fitted to the others, and the left-out dot says how far off that is. One that saw too few dots, or
+ * that does no better, stays as it was. One that stays far off however it is aimed seems to have been moved or turned
+ * since it was last said where it hangs: the person is told, and nothing is changed. What a sensor reads from beyond its reach
  * ({@link WalkFit#REACH}) counts nowhere. Nothing here switches a light.
  *
  * <p>The walk is kept in memory by the copy that has the house and is over after ten quiet minutes. What it heard is
@@ -81,10 +83,11 @@ public class Walk implements Handover {
     }
 
     /**
-     * What came of a sensor: given its new place; kept where it was because that was as good; kept because the walk
-     * could not tell where it hangs; kept because it saw too few dots; or it saw nobody at all.
+     * What came of a sensor: aimed anew; kept as it was because that was as good; kept because the walk could not tell;
+     * kept because it seems to have been moved or turned; kept because it saw too few dots; it saw nobody at all; or
+     * nobody ever said where it hangs.
      */
-    public enum Outcome { PLACED, KEPT, UNSURE, FEW, UNSEEN }
+    public enum Outcome { PLACED, KEPT, UNSURE, MOVED, FEW, UNSEEN, UNKNOWN }
 
     /**
      * What came of one sensor: how many dots it saw, and how far off (m) it was before and is now, each on dots it was
@@ -132,6 +135,20 @@ public class Walk implements Handover {
             return List.copyOf(all);
         }
 
+        /** The same walk with each sensor where it is known to hang now, facing as it was said to before the walk. */
+        Saved where(IntFunction<Placement> known) {
+            Map<Integer, Placement> there = new TreeMap<>(others);
+            there.put(living, placement);
+            for (int n : all()) {
+                Placement now = known.apply(n), was = there.get(n);
+                if (now != null) {
+                    there.put(n, was == null ? now : was.at(now.x(), now.z(), now.height()));
+                }
+            }
+            Placement mine = there.remove(living);
+            return new Saved(at, living, mine, there, sensors, dots, windows, heard, fitter, found);
+        }
+
         Saved fittedNow(List<Found> found) {
             return new Saved(at, living, placement, others, all(), dots, windows, heard, WalkFit.VERSION, found);
         }
@@ -142,6 +159,11 @@ public class Walk implements Handover {
         /** A walk that told nothing (nobody seen, too few dots) is no calibration. */
         boolean told() {
             return found.stream().anyMatch(f -> f.outcome() == Outcome.PLACED || f.outcome() == Outcome.KEPT);
+        }
+
+        /** The sensors that seem to have been moved or turned. */
+        List<Integer> moved() {
+            return found.stream().filter(f -> f.outcome() == Outcome.MOVED).map(Found::sensor).toList();
         }
 
         Found of(int sensor) {
@@ -177,6 +199,12 @@ public class Walk implements Handover {
     static final double BETTER = 0.03;
     /** A place that still puts someone further than this (m) from the dots is no place to trust. */
     static final double GOOD = 0.75;
+    /**
+     * A sensor still this far off (m) on dots it was not told about, however it is aimed, seems to have been moved. One
+     * that hangs where it is said to comes out near 0.35 on a real walk. It takes a dot more than aiming does.
+     */
+    static final double LOST = 0.5;
+    static final int LOST_LEAST = 4;
 
     private final Placements placements;
     private final Supplier<List<Integer>> numbers;
@@ -472,12 +500,12 @@ public class Walk implements Handover {
         Saved s;
         synchronized (this) {
             s = new Saved(clock.getAsLong(), living, placements.current(), placements.others(), numbers.get(), List.copyOf(dots),
-                    new TreeMap<>(windows), List.copyOf(heard), WalkFit.VERSION, null);
+                    new TreeMap<>(windows), List.copyOf(heard), WalkFit.VERSION, null).where(placements::known);
         }
         // Before the fitting, so what was heard is kept even if that fails.
         Path file = dir == null ? null : dir.resolve("walk-" + s.at() + ".json");
         write(file, s);
-        Fitted f = fitted(s, FloorPlan.inner());
+        Fitted f = fitted(s);
         if (f.told()) {
             Found own = f.of(living);
             boolean moved = own != null && own.placed();
@@ -485,6 +513,7 @@ public class Walk implements Handover {
             others.remove(living);
             placements.walked(s.at(), moved ? f.placed().get(living) : null, own == null ? 0 : own.dots(), moved ? own.after() : 0, others);
         }
+        placements.seemMoved(f.moved());
         write(file, s.fittedNow(f.found()));
         return f.found();
     }
@@ -519,7 +548,9 @@ public class Walk implements Handover {
                 log.warn("The last calibration walk cannot be fitted again: {} is not complete, or another sensor is the living room's now", file);
                 return;
             }
-            Fitted f = fitted(s, FloorPlan.inner());
+            // Where the sensors hang is not the walk's to say: that is known by hand, also since the walk.
+            s = s.where(placements::known);
+            Fitted f = fitted(s);
             synchronized (this) {
                 if (released || walking()) {
                     // The other copy has the house, or a new walk began: this one is looked at again after it.
@@ -529,6 +560,7 @@ public class Walk implements Handover {
                 if (f.told()) {
                     apply(s, f);
                 }
+                placements.seemMoved(f.moved());
                 if (stage == Stage.DONE) {
                     found = f.found();
                 }
@@ -541,9 +573,8 @@ public class Walk implements Handover {
     }
 
     /**
-     * Puts every sensor where the walk would have left it had it been fitted this way at once. One that gets no new
-     * place now goes back to where it hung before the walk: the place the older fit gave it did not hold up.
-     * (One nobody had ever placed before has nowhere to go back to, and stays.)
+     * Leaves every sensor as the walk would have left it had it been fitted this way at once. One that is not aimed anew
+     * goes back to how it was said to face before the walk: what the older fit made of it did not hold up.
      */
     private void apply(Saved s, Fitted f) {
         Map<Integer, Placement> to = new TreeMap<>(s.others());
@@ -577,11 +608,9 @@ public class Walk implements Handover {
     }
 
     /**
-     * What a walk says of where the sensors hang, from what it heard and where they were said to hang before it.
-     *
-     * @param inner the inside of the outer walls, or null with no plan
+     * What a walk says of how the sensors face, lean and read, from what it heard and where they hang.
      */
-    static Fitted fitted(Saved walk, double[] inner) {
+    static Fitted fitted(Saved walk) {
         List<WalkFit.Dot> spots = new ArrayList<>();
         List<WalkFit.Sight> sights = new ArrayList<>();
         List<Integer> all = walk.all();
@@ -603,58 +632,86 @@ public class Walk implements Handover {
         Map<Integer, Placement> was = new TreeMap<>(walk.others());
         was.put(walk.living(), walk.placement());
         was.keySet().retainAll(all);
-        // A sensor nobody ever said the place of is looked for from the middle of the flat.
-        for (int n : all) {
-            was.computeIfAbsent(n, k -> inner == null ? Placement.FIRST
-                    : new Placement((inner[0] + inner[2]) / 2, (inner[1] + inner[3]) / 2, 2.2, 0));
-        }
-        WalkFit fit = new WalkFit(spots, sights, pairs, was, inner);
-        Set<Integer> kept = new HashSet<>();
+        // One nobody ever said the place of cannot be aimed, and says nothing of the others.
+        List<Integer> hung = List.copyOf(was.keySet());
+        WalkFit fit = new WalkFit(spots, sights, pairs, was);
+        Set<Integer> moved = new TreeSet<>(), kept = new HashSet<>();
         Map<Integer, List<WalkFit.Sight>> own = new TreeMap<>();
-        for (int n : all) {
+        for (int n : hung) {
             own.put(n, sights.stream().filter(s -> s.sensor() == n).toList());
             if (own.get(n).size() < LEAST) {
                 kept.add(n);
             }
         }
         Map<Integer, Double> before = new TreeMap<>(), after = new TreeMap<>();
-        own.forEach((n, l) -> before.put(n, fit.off(was.get(n), l)));
-        // Leaving out each dot in turn, and once more without the sensors that did no better.
-        for (int round = 0; round < 2; round++) {
-            Map<Integer, double[]> sum = new TreeMap<>();
-            for (int d = 0; d < spots.size(); d++) {
-                int left = d;
-                Map<Integer, Placement> p = fit.fit(kept, d);
-                own.forEach((n, l) -> l.stream().filter(s -> s.dot() == left).forEach(s -> {
-                    double[] t = sum.computeIfAbsent(n, k -> new double[2]);
-                    t[0] += fit.miss(p.get(n), s);
-                    t[1]++;
-                }));
+        for (int n : hung) {
+            before.put(n, fit.off(was.get(n), own.get(n)));
+        }
+        after.putAll(without(fit, kept, own, spots.size()));
+        // The one furthest off first, and the others again without it: where one was moved, it pulls the others along.
+        for (Integer lost; (lost = lost(after, own, kept)) != null; ) {
+            moved.add(lost);
+            kept.add(lost);
+            fit = new WalkFit(spots, sights.stream().filter(s -> !moved.contains(s.sensor())).toList(),
+                    pairs.stream().filter(p -> !moved.contains(p.a()) && !moved.contains(p.b())).toList(), was);
+            after.putAll(without(fit, kept, own, spots.size()));
+        }
+        // And once more without the sensors that did no better.
+        Set<Integer> worse = new HashSet<>();
+        for (int n : hung) {
+            if (!kept.contains(n) && (after.get(n) > before.get(n) - BETTER || after.get(n) > GOOD)) {
+                worse.add(n);
             }
-            sum.forEach((n, t) -> after.put(n, t[0] / t[1]));
-            Set<Integer> worse = new HashSet<>();
-            for (int n : all) {
+        }
+        if (!worse.isEmpty()) {
+            kept.addAll(worse);
+            after.putAll(without(fit, kept, own, spots.size()));
+            for (int n : hung) {
                 if (!kept.contains(n) && (after.get(n) > before.get(n) - BETTER || after.get(n) > GOOD)) {
-                    worse.add(n);
+                    kept.add(n);
                 }
             }
-            if (worse.isEmpty()) {
-                break;
-            }
-            kept.addAll(worse);
         }
         Map<Integer, Placement> now = fit.fit(kept, -1);
         List<Found> out = new ArrayList<>();
         for (int n : all) {
+            if (!hung.contains(n)) {
+                out.add(new Found(n, (int) sights.stream().filter(s -> s.sensor() == n).count(), null, null, Outcome.UNKNOWN));
+                continue;
+            }
             boolean placed = !kept.contains(n);
             int seen = own.get(n).size();
             Outcome outcome = seen == 0 ? Outcome.UNSEEN : seen < LEAST ? Outcome.FEW : placed ? Outcome.PLACED
+                    : moved.contains(n) ? Outcome.MOVED
                     : before.get(n) <= GOOD ? Outcome.KEPT : Outcome.UNSURE;
             out.add(new Found(n, seen, seen == 0 ? null : before.get(n), seen == 0 ? null : placed ? after.get(n) : before.get(n), outcome));
         }
         now.keySet().removeAll(kept);
         log.info("The calibration walk found {}, from {} dots and {} shared moments", out, spots.size(), pairs.size());
         return new Fitted(out, now);
+    }
+
+    /** How far off (m) each sensor that is free is on dots it was not told about: each dot left out in turn. */
+    private static Map<Integer, Double> without(WalkFit fit, Set<Integer> kept, Map<Integer, List<WalkFit.Sight>> own, int dots) {
+        Map<Integer, double[]> sum = new TreeMap<>();
+        for (int d = 0; d < dots; d++) {
+            int left = d;
+            Map<Integer, Placement> p = fit.fit(kept, d);
+            own.forEach((n, l) -> l.stream().filter(s -> s.dot() == left && !kept.contains(n)).forEach(s -> {
+                double[] t = sum.computeIfAbsent(n, k -> new double[2]);
+                t[0] += fit.miss(p.get(n), s);
+                t[1]++;
+            }));
+        }
+        Map<Integer, Double> out = new TreeMap<>();
+        sum.forEach((n, t) -> out.put(n, t[0] / t[1]));
+        return out;
+    }
+
+    /** The free sensor furthest off, when that is so far that it seems to have been moved; else null. */
+    private static Integer lost(Map<Integer, Double> after, Map<Integer, List<WalkFit.Sight>> own, Set<Integer> kept) {
+        return after.entrySet().stream().filter(e -> !kept.contains(e.getKey())).max(Map.Entry.comparingByValue())
+                .filter(e -> e.getValue() > LOST && own.get(e.getKey()).size() >= LOST_LEAST).map(Map.Entry::getKey).orElse(null);
     }
 
     /** The moments two sensors each held just one person, one a second for each two; none read from beyond a sensor's reach. */

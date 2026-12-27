@@ -11,8 +11,11 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  *
  * @param height the sensor's height above the floor, in metres; the tracker's targets are taken to be a metre up
  * @param lean   how far it leans sideways, in degrees: 0 hangs level, positive has its right side dipped
+ * @param offset how much further away someone is than the tracker says, in metres: 0 for one that reads right
+ * @param bearing how far to the side someone is for each degree the tracker says: 1 for one that reads right, less
+ *               for one that puts people too far to the side
  */
-public record Placement(double x, double z, double height, double facing, double lean) {
+public record Placement(double x, double z, double height, double facing, double lean, double offset, double bearing) {
 
     /**
      * Where a sensor stands that nobody has placed: in the plan's top-left corner, two metres up, facing diagonally
@@ -26,11 +29,23 @@ public record Placement(double x, double z, double height, double facing, double
         this(x, z, height, facing, 0);
     }
 
-    /** As kept in a file, where one from before the lean was measured has none. */
+    /** A sensor whose tracker reads distances and directions right. */
+    public Placement(double x, double z, double height, double facing, double lean) {
+        this(x, z, height, facing, lean, 0, 1);
+    }
+
+    /** As kept in a file, where one from before the lean, or how the tracker reads, was measured has none. */
     @JsonCreator
     static Placement of(@JsonProperty("x") double x, @JsonProperty("z") double z, @JsonProperty("height") double height,
-                        @JsonProperty("facing") double facing, @JsonProperty("lean") Double lean) {
-        return new Placement(x, z, height, facing, lean == null ? 0 : lean);
+                        @JsonProperty("facing") double facing, @JsonProperty("lean") Double lean,
+                        @JsonProperty("offset") Double offset, @JsonProperty("bearing") Double bearing) {
+        return new Placement(x, z, height, facing, lean == null ? 0 : lean, offset == null ? 0 : offset,
+                bearing == null || bearing <= 0 ? 1 : bearing);
+    }
+
+    /** The same sensor, aimed and read the same way, hanging there. */
+    Placement at(double x, double z, double height) {
+        return new Placement(x, z, height, facing, lean, offset, bearing);
     }
 
     /** Where the living room's sensor first stood: the home file's spot, else {@link #FIRST}. */
@@ -51,11 +66,17 @@ public record Placement(double x, double z, double height, double facing, double
     }
 
     /**
-     * A tracker position on the home's floor, as {x, z}. The tracker's x is measured along its own side to side line,
+     * A tracker position on the home's floor, as {x, z}; {@code toFloor} in sensor-view.js does the same. First what the
+     * tracker reads wrong is put right: its distance by the offset, its direction by the bearing. The tracker's x is measured along its own side to side line,
      * so a sensor that leans also puts part of a person's depth below it into x; what is left of the distance after
      * that and the depth is how far ahead they are.
      */
     public double[] floor(double tx, double ty) {
+        if (offset != 0 || bearing != 1) {
+            double r = Math.hypot(tx, ty) + offset, a = Math.atan2(tx, ty) * bearing;
+            tx = r * Math.sin(a);
+            ty = r * Math.cos(a);
+        }
         double d = drop(), roll = Math.toRadians(lean);
         double right = (tx - d * Math.sin(roll)) / Math.cos(roll);
         return onFloor(Math.sqrt(Math.max(0, tx * tx + ty * ty - right * right - d * d)), right);
@@ -67,7 +88,13 @@ public record Placement(double x, double z, double height, double facing, double
         double dx = fx - x, dz = fz - z, ahead = dx * ax + dz * az, right = -dx * az + dz * ax;
         double tx = right * Math.cos(roll) + d * Math.sin(roll);
         double y = Math.sqrt(Math.max(0, ahead * ahead + right * right + d * d - tx * tx));
-        return new double[] {tx, ahead < 0 ? -y : y};
+        double ty = ahead < 0 ? -y : y;
+        if (offset == 0 && bearing == 1) {
+            return new double[] {tx, ty};
+        }
+        // Someone behind it stays behind it.
+        double r = Math.max(0, Math.hypot(tx, ty) - offset), a = Math.clamp(Math.atan2(tx, ty) / bearing, -Math.PI, Math.PI);
+        return new double[] {r * Math.sin(a), r * Math.cos(a)};
     }
 
     /** A point {@code ahead} metres in front of the sensor along the floor and {@code right} to its right, as {x, z}. */

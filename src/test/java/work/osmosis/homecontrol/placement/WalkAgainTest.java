@@ -16,8 +16,8 @@ import tools.jackson.databind.node.ObjectNode;
 /** The last walk, fitted again when a release brings a better way of fitting: a pretend walk through the example home. */
 class WalkAgainTest {
 
-    /** Where an older fit is made to have put the sensors: well off. */
-    static final Placement OFF_LIVING = new Placement(1.5, 2.0, 1.9, 60), OFF_OTHER = new Placement(4.6, 0.9, 2.0, 90);
+    /** How an older fit is made to have left the sensors: well off. */
+    static final Placement OFF_LIVING = new Placement(1.0, 2.5, 1.5, 60), OFF_OTHER = new Placement(5.1, 0.4, 2.3, 90);
 
     @TempDir
     Path dir;
@@ -30,6 +30,7 @@ class WalkAgainTest {
 
     @BeforeEach
     void walkOnce() throws Exception {
+        home.hang();
         Walk w = home.walk(dir);
         w.start();
         while (w.view().stage() != Walk.Stage.DONE) {
@@ -88,7 +89,7 @@ class WalkAgainTest {
         assertThat(n.path("found")).hasSize(2);
         assertThat(n.path("heard").size()).isGreaterThan(100);
         // A nightly correction since, and another start: left alone.
-        Placement nudged = new Placement(1.15, 2.4, 1.6, 25, 6);
+        Placement nudged = new Placement(1.0, 2.5, 1.5, 25, 3, 0.15, 0.9);
         p.nudged(home.now, nudged, 400, 0.2, Map.of());
         settle(w);
         settle(started(p));
@@ -107,7 +108,7 @@ class WalkAgainTest {
     }
 
     @Test
-    void aSensorTheNewFitDoesNotPlaceGoesBackToWhereItHungBefore() throws Exception {
+    void aSensorTheNewFitDoesNotPlaceGoesBackToHowItFacedBefore() throws Exception {
         older();
         // Everything the second sensor said came from beyond its reach.
         ObjectNode n = (ObjectNode) json.readTree(Files.readString(file));
@@ -116,7 +117,7 @@ class WalkAgainTest {
                 ((ObjectNode) h).set("people", json.valueToTree(new double[][] {{1, -2.4, 6.4}}));
             }
         });
-        Placement said = new Placement(5.0, 0.3, 2.2, 125);
+        Placement said = new Placement(5.1, 0.4, 2.3, 125);
         n.set("others", json.valueToTree(Map.of("2", said)));
         Files.writeString(file, json.writeValueAsString(n));
         Placements p = places(OFF_LIVING, OFF_OTHER);

@@ -139,7 +139,7 @@ export function walk({ root, sub, flat, sensors, places, post, start, done, chan
     box.innerHTML = view.found.slice().sort((a, b) => order.indexOf(a.sensor) - order.indexOf(b.sensor)).map((f) =>
       '<div class="wk-one" data-room="' + esc(roomOf(f.sensor)) + '"><div class="wk-line"><i class="wk-who"></i><b>' + esc(nameOf(f.sensor)) + '</b><span>' +
       (f.outcome === 'UNSEEN' ? 'Saw nobody' : f.outcome === 'PLACED' ? 'Off by <s>' + cm(f.before) + '</s> <strong>' + cm(f.after) + '</strong>'
-        : f.outcome === 'FEW' ? 'Saw too few dots' : f.outcome === 'KEPT' ? 'Already right, ' + cm(f.before) : 'Couldn\u2019t tell, left as it was') + '</span></div>' +
+        : f.outcome === 'FEW' ? 'Saw too few dots' : f.outcome === 'MOVED' ? 'Seems to have moved or turned' : f.outcome === 'UNKNOWN' ? 'Its place isn\u2019t known yet' : f.outcome === 'KEPT' ? 'Already right, ' + cm(f.before) : 'Couldn\u2019t tell, left as it was') + '</span></div>' +
       (f.outcome === 'PLACED' ? '<div class="wk-bars">' + bar(f.before, 'was') + bar(f.after, 'now') + '</div>' : f.outcome === 'KEPT' ? '<div class="wk-bars">' + bar(f.before, 'now') + '</div>' : '') + '</div>').join('') +
       '<button type="button" class="wk-soft wk-again">Walk again</button>';
     box.querySelector('.wk-again').addEventListener('click', () => { box.innerHTML = ''; send('start'); });

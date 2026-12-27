@@ -11,15 +11,17 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.home.ExampleHome;
 import work.osmosis.homecontrol.sensor.Reading;
 
-/** A walk through the example home, whose home file names the dots, with pretend sensors that hang a little elsewhere than it says. */
+/** A walk through the example home, whose home file names the dots, with pretend sensors that face, lean and read a little otherwise than it says. */
 class WalkTest {
 
-    static final Placement LIVING = new Placement(1.1, 2.4, 1.6, 24, 6), OTHER = new Placement(5.1, 0.4, 2.3, 118, 8);
+    static final Placement LIVING = new Placement(1.0, 2.5, 1.5, 24, 2, 0.15, 0.9), OTHER = new Placement(5.1, 0.4, 2.3, 118, 2, 0.15, 0.85);
 
     final Placements placements = new Placements(new ObjectMapper(), "");
     final Random random = new Random(3);
@@ -30,6 +32,11 @@ class WalkTest {
     /** Whether the second sensor holds a frozen ghost far off whenever it does not see the person. */
     boolean ghost;
     final Map<Integer, Placement> hangs = new HashMap<>(Map.of(1, LIVING, 2, OTHER));
+
+    @BeforeEach
+    void hang() {
+        ExampleHome.hanging(Map.of(1, LIVING, 2, OTHER));
+    }
 
     Walk walk(Path dir) {
         return new Walk(placements, () -> List.of(1, 2), this::reading, 1, () -> now, dir, null);
@@ -138,7 +145,7 @@ class WalkTest {
         }
         // The dots walked before the release count like the ones after it.
         assertThat(next.view().found()).as("%s", next.view()).hasSize(2).allSatisfy(f -> {
-            assertThat(f.dots()).as("%s", f).isGreaterThanOrEqualTo(6);
+            assertThat(f.dots()).as("%s", f).isGreaterThanOrEqualTo(5);
             assertThat(f.placed()).as("%s", f).isTrue();
             assertThat(f.after()).as("%s", f).isLessThan(0.3);
         });
@@ -245,7 +252,7 @@ class WalkTest {
         while (w.view().stage() != Walk.Stage.DONE) {
             stand(w, false);
         }
-        assertThat(w.view().found().get(1).outcome()).as("%s", w.view().found()).isEqualTo(Walk.Outcome.UNSURE);
+        assertThat(w.view().found().get(1).outcome()).as("%s", w.view().found()).isEqualTo(Walk.Outcome.MOVED);
         assertThat(placements.others().get(2)).isEqualTo(was);
         assertThat(w.view().found().get(0).placed()).isTrue();
     }

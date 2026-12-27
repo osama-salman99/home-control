@@ -57,12 +57,6 @@ public final class FloorPlan {
         return plan() != null;
     }
 
-    /** The inside faces of the outer walls, {x0, z0, x1, z1}, or null with no plan. */
-    public static double[] inner() {
-        Home.Plan p = plan();
-        return p == null ? null : p.inner().clone();
-    }
-
     /**
      * Where the living room's end begins that the kitchen's rule counts as its own too, or past the bedroom's end
      * (nowhere) when the plan names none.

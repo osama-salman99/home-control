@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,9 +24,11 @@ class CalibrationReminderTest {
     Instant now = Instant.parse("2026-10-30T10:00:00Z");
     /** Whether the nightly look says the sensors have come to disagree. */
     boolean disagree;
+    /** The sensors the last walk found to have been moved or turned. */
+    List<Integer> moved = List.of();
 
     CalibrationReminder reminder() {
-        return new CalibrationReminder(placements, () -> disagree, mock(WebPush.class), mock(Ntfy.class), dir.resolve("reminder.json"), () -> now);
+        return new CalibrationReminder(placements, () -> disagree, () -> moved, mock(WebPush.class), mock(Ntfy.class), dir.resolve("reminder.json"), () -> now);
     }
 
     void walked() {
@@ -80,6 +83,19 @@ class CalibrationReminderTest {
         walked();
         now = now.plus(Duration.ofDays(8));
         assertThat(r.due()).isNull();
+    }
+
+    @Test
+    void aSensorThatSeemsMovedIsSaidByItsNumber() {
+        CalibrationReminder r = reminder();
+        walked();
+        now = now.plus(Duration.ofDays(1));
+        assertThat(r.due()).isNull();
+        moved = List.of(2);
+        assertThat(r.due()).isEqualTo(CalibrationReminder.Why.APART);
+        assertThat(CalibrationReminder.title(moved)).isEqualTo("Sensor 2 seems to have moved or turned");
+        assertThat(CalibrationReminder.title(List.of(1, 2))).isEqualTo("Sensor 1 or 2 seems to have moved or turned");
+        assertThat(CalibrationReminder.title(List.of())).isEqualTo("A sensor seems to have moved or turned");
     }
 
     @Test

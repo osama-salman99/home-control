@@ -20,15 +20,17 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
 - **The sensor view.** The floor plan drawn to scale, in 3D, with each tracked person, the range radar's arc and a
   day of recordings to scroll back through.
 - **The calibration walk.** The page shows one dot after another on the floor plan; you stand on each for six seconds
-  and every sensor is read. All sensors are then placed together: where each hangs, which way it faces and how far it
-  leans, also using every moment two of them saw you on the way. A place that does no better than the old one is not used,
-  and what a sensor reads from beyond its rated six metres is left out. When a release brings a better way of placing
-  them, the last walk is worked out again by itself, once, so nobody has to walk for it.
+  and every sensor is read. All sensors are then fitted together: which way each faces, how far it leans, and what its
+  tracker reads wrong (distances a little short, people to the side too far to the side), also using every moment two of
+  them saw you on the way. What does no better than before is not used, and what a sensor reads from beyond its rated six
+  metres is left out. Where a sensor hangs is never worked out or changed: you say it, in the home file's `sensorSpots`.
+  One that stays far off however it is aimed is reported as "seems to have moved or turned". When a release brings a
+  better way of fitting them, the last walk is worked out again by itself, once, so nobody has to walk for it.
   A month after the last walk the phone is reminded to walk again.
 - Between walks the app checks itself each night: it looks through the day's recordings for the moments two sensors
-  held the same person and at how far apart they put them. A small drift is corrected, a step a night and only when
-  the correction also does better on moments it was not worked out from; a big one (a sensor knocked or moved) asks
-  for a walk on the phone.
+  held the same person and at how far apart they put them. A small drift in how they face, lean and read is corrected, a step
+  a night and only when the correction also does better on moments it was not worked out from; at a big one the phone is
+  told which sensor seems to have moved or turned, and offered a walk.
 - The floor plan shows who is where from every sensor at once: each sensor's sightings are put on the home's floor
   through its own place and followed from reading to reading, so one person held by several sensors counts once and a
   ghost target counts as nobody. Someone more counts after a second and a half. A sensor that stops answering is named
@@ -44,8 +46,9 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   - `GET /api/planner/sensors/history`: when any sensor saw anyone, one letter a minute.
 
   A moment is `{"at", "people": [{"x", "z", "room", "sensors"}], "sensors": [{"number", "room", "online", "place":
-  {"x", "z", "height", "facing", "lean"}, "range": {"gate", "moveGates", "stillGates"}}]}`, in metres on the home's
-  floor and degrees. Someone two sensors see is one person with both numbers. `place` is null for a sensor that has
+  {"x", "z", "height", "facing", "lean", "offset", "bearing"}, "range": {"gate", "moveGates", "stillGates"}}]}`, in metres on the home's
+  floor and degrees; `offset` (metres to add to a tracker's distance) and `bearing` (what to multiply its direction by)
+  put a raw reading right, and `people` has them in already. Someone two sensors see is one person with both numbers. `place` is null for a sensor that has
   none, `range` while a sensor is off.
 - **Energy.** Each bulb's draw is estimated from how it is set and its model's figures, added up per day, and
   shown with a cost per kWh. Good to about a quarter either way: nothing measures it.
@@ -138,8 +141,9 @@ Everything about your home lives in one JSON file, read once at start-up; edit i
 | `zone` | The home's time zone, e.g. `Europe/Madrid`. Missing: the server's. |
 | `location` | `{"latitude", "longitude"}`, to about a kilometre, for sunrise and sunset. Missing: day is 07:00 to 19:00. |
 | `plan` | The floor plan (below). Missing: the page lists the rooms, and the sensor rule follows nobody. |
-| `sensor` | `{"x", "z", "height", "facing"}`: where the sensor first stood, in floor metres, its height in metres and its facing in degrees. Missing: a corner of the plan, 2 m up. Once a calibration walk has placed it, `data/sensor-placement.json` wins. |
-| `otherSensors` | Where the other sensors hang, by number: `{"2": {"x", "z", "height", "facing"}}`, until a calibration walk has placed them. |
+| `sensor` | `{"x", "z", "height", "facing"}`: where the sensor first stood, in floor metres, its height in metres and its facing in degrees. Missing: a corner of the plan, 2 m up. Once it has been calibrated, `data/sensor-placement.json` wins. |
+| `otherSensors` | Where the other sensors hang, by number: `{"2": {"x", "z", "height", "facing"}}`, until they have been calibrated. |
+| `sensorSpots` | Where every sensor hangs, by number, measured by hand: `{"1": {"x", "z", "height"}, …}` in metres. The one place that says so: it wins over every other, nothing the app works out changes it, and after moving a sensor you change it here and restart. Missing for a sensor: the spot it already has stands. |
 | `stand` | The dots of the calibration walk: `[[x, z], …]` in floor metres, in walking order. Pick eight to twelve on free floor that together every sensor sees, at least three or four each; a doorway is a good one. Missing: the middle of each area. |
 | `rest` | Where someone sits and lies down, visited at the end of a walk for fifteen seconds each: `[{"pose": "SIT", "at": [x, z], "name": "the couch"}, {"pose": "LIE", …}]`. What the sensors say there is kept with the walk, not used to place them. |
 

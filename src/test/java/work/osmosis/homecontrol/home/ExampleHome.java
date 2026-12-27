@@ -5,11 +5,13 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.junit.jupiter.api.extension.BeforeAllCallback;
 import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import tools.jackson.core.type.TypeReference;
 import work.osmosis.homecontrol.laundry.Presets;
+import work.osmosis.homecontrol.placement.Placement;
 
 /**
  * Every test runs in a made-up home ({@code example/home.json} and {@code example/laundry-presets.json} in the test
@@ -36,6 +38,13 @@ public class ExampleHome implements BeforeAllCallback, BeforeEachCallback {
     public static void useIt() {
         Home.use(HOME);
         Presets.use(PRESETS);
+    }
+
+    /** Puts the example home in force with these sensors hanging where they do, as its home file would say. */
+    public static void hanging(Map<Integer, Placement> sensors) {
+        Map<Integer, Home.Spot> spots = new TreeMap<>();
+        sensors.forEach((n, p) -> spots.put(n, new Home.Spot(p.x(), p.z(), p.height())));
+        Home.use(new Home(HOME.zone(), HOME.location(), HOME.plan(), HOME.sensor(), HOME.otherSensors(), HOME.stand(), HOME.rest(), spots));
     }
 
     private static String read(String resource) {

@@ -6,6 +6,7 @@ import java.util.Map;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import work.osmosis.homecontrol.notify.CalibrationReminder;
 import work.osmosis.homecontrol.placement.Placement;
 import work.osmosis.homecontrol.placement.Placements;
 import work.osmosis.homecontrol.placement.SelfCheck;
@@ -14,7 +15,7 @@ import work.osmosis.homecontrol.sensor.Sensors;
 /**
  * Where the sensors hang, for the sensor view to draw them there, and every time the living room's was placed again;
  * the one other site allowed to read the sensor reads it too, to draw the person where they were. The calibration walk
- * ({@link SensorWalk}) is what places them.
+ * ({@link SensorWalk}) is what aims them.
  */
 @RestController
 @RequiresPrivilege(Access.VIEW)
@@ -33,9 +34,11 @@ public class SensorPlacement {
 
     /**
      * The nightly look ({@link SelfCheck}): how far apart (m) two sensors put the same person last night, null until a
-     * night has had enough to go by, and whether the sensors disagree so much that a walk is wanted.
+     * night has had enough to go by, whether the sensors disagree so much that a walk is wanted, and which of them seem to
+     * have been moved or turned, by that look or by the last walk. Only said: where a sensor hangs is changed by hand,
+     * in the home file, and nothing here takes a new place for one.
      */
-    public record Check(Double apart, boolean wantsWalk) {
+    public record Check(Double apart, boolean wantsWalk, List<Integer> moved) {
     }
 
     private final Placements placements;
@@ -59,6 +62,7 @@ public class SensorPlacement {
         // Only the nights since the walk the places are from.
         boolean mine = c.walk() != null && c.walk().equals(placements.state().walked());
         Double apart = mine ? c.nights().stream().map(SelfCheck.Night::all).filter(java.util.Objects::nonNull).findFirst().orElse(null) : null;
-        return new Check(apart, selfCheck.wantsWalk());
+        List<Integer> moved = CalibrationReminder.moved(placements, selfCheck);
+        return new Check(apart, selfCheck.wantsWalk() || !moved.isEmpty(), moved);
     }
 }

@@ -26,6 +26,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.home.ExampleHome;
 import work.osmosis.homecontrol.placement.Placement;
 import work.osmosis.homecontrol.placement.Placements;
 import work.osmosis.homecontrol.reflex.FloorPlan.Room;
@@ -95,10 +96,10 @@ class PlannerSensorsTest {
                  "people": [{"x": 3.1, "z": 3.1, "room": "LIVING_ROOM", "sensors": [1, 2]}],
                  "sensors": [
                   {"number": 1, "room": "LIVING_ROOM", "online": true,
-                   "place": {"x": 1.0, "z": 2.5, "height": 1.5, "facing": 10.0, "lean": 0.0},
+                   "place": {"x": 1.0, "z": 2.5, "height": 1.5, "facing": 10.0, "lean": 0.0, "offset": 0.0, "bearing": 1.0},
                    "range": {"gate": 0.75, "moveGates": [1, 70], "stillGates": [2, 5]}},
                   {"number": 2, "room": "BEDROOM", "online": true,
-                   "place": {"x": 5.0, "z": 5.0, "height": 2.0, "facing": 200.0, "lean": 3.0},
+                   "place": {"x": 5.0, "z": 5.0, "height": 2.0, "facing": 200.0, "lean": 3.0, "offset": 0.0, "bearing": 1.0},
                    "range": {"gate": 0.75, "moveGates": [1, 70], "stillGates": [2, 5]}},
                   {"number": 3, "room": null, "online": false, "place": null, "range": null}]}
                 """));
@@ -146,7 +147,9 @@ class PlannerSensorsTest {
 
     @Test
     void theLivingRoomsSensorIsWhereItHungThen() throws Exception {
-        Placement was = placements.current(), now = new Placement(8, 1, 2, 100), second = new Placement(5, 5, 2, 200);
+        Placement was = placements.current(), now = new Placement(was.x(), was.z(), was.height(), 100, 2, 0.2, 0.8);
+        Placement second = new Placement(5, 5, 2, 200);
+        ExampleHome.hanging(Map.of(2, second));
         placements.walked(System.currentTimeMillis(), now, 8, 0.1, Map.of(2, second));
         JsonNode then = frames(System.currentTimeMillis() - DAY, 0).get(0).path("sensors");
         assertThat(json.treeToValue(then.get(0).path("place"), Placement.class)).isEqualTo(was);

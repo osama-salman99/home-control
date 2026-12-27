@@ -31,15 +31,14 @@ import work.osmosis.homecontrol.sensor.MoreSensors;
  * moments two sensors each held exactly one person, close enough together to be the same one, and looks at how far
  * apart the two put them. That says how well the sensors agree, with nobody doing anything for it.
  *
- * <p>Two things come of it. A small correction: the places that make the sensors agree best ({@link WalkFit#nudge}),
- * worked out from half of the moments and used only when they also do better on the other half, a step of at most a
- * hand's width and a few degrees a night, and never further from where the walk put a sensor than a walk's own error.
- * And a call for a walk: when the sensors disagree far more than they did after the walk two nights running, or would
- * need a bigger correction than this may make, a sensor has been knocked or moved, and only a walk puts that right
- * ({@link #wantsWalk}).
+ * <p>Two things come of it. A small correction of how the sensors face, lean and read, never of where they hang: what
+ * makes them agree best ({@link WalkFit#nudge}), worked out from half of the moments and used only when it also does
+ * better on the other half, a few degrees a night at most, and never far from what the walk found. And a word to the
+ * person: when the sensors disagree far more than they did after the walk two nights running, or would need a bigger
+ * correction than this may make, one of them seems to have been moved or turned ({@link #wantsWalk}, {@link #moved}).
+ * A walk aims it again; if it was moved, only the person can say where it hangs now.
  *
- * <p>Shared moments say how the sensors stand to each other, not where the walls are: this holds a calibration, it
- * cannot make one, so it does nothing until a walk has been done.
+ * <p>This holds a calibration, it cannot make one, so it does nothing until a walk has been done.
  */
 @Service
 public class SelfCheck implements Handover {
@@ -61,10 +60,11 @@ public class SelfCheck implements Handover {
     /**
      * What is kept: the walk this belongs to, how far apart the sensors were on the first night after it, the last
      * nights, newest first, whether a walk is wanted, and which way of fitting made the walk's places (null: the first).
-     * Last, how far apart each two sensors were on the first night after the walk that they shared enough moments.
+     * Last, how far apart each two sensors were on the first night after the walk that they shared enough moments; and
+     * the sensors that seem to have been moved or turned when a walk is wanted (null or none: it cannot tell which).
      */
     public record State(Long walk, Double first, List<Night> nights, boolean wantsWalk, Integer fitter,
-                        Map<String, Double> firstApart) {
+                        Map<String, Double> firstApart, List<Integer> moved) {
         /** Whether this is about the places the sensors have now: of the same walk, fitted the same way. */
         boolean of(Placements.State p) {
             return walk != null && walk.equals(p.walked()) && Objects.equals(fitter, p.fitter());
@@ -87,10 +87,10 @@ public class SelfCheck implements Handover {
     static final int FIT_MOST = 2000;
     /** A correction must do better on the moments it was not worked out from by this much (m) and this share. */
     static final double GAIN = 0.02, GAIN_SHARE = 0.05;
-    /** The most one night may move a sensor (m), turn it and lean it (degrees), and raise it (m). */
-    static final double STEP_PLACE = 0.1, STEP_TURN = 3, STEP_LEAN = 1.5, STEP_HEIGHT = 0.05;
-    /** The furthest the nights together may take a sensor from where the walk put it; needing more wants a walk. */
-    static final double FAR_PLACE = 0.4, FAR_TURN = 12, FAR_LEAN = 6, FAR_HEIGHT = 0.15;
+    /** The most one night may turn a sensor and lean it (degrees), and change how it reads distances (m) and directions. */
+    static final double STEP_TURN = 3, STEP_LEAN = 1.5, STEP_OFFSET = 0.03, STEP_BEARING = 0.03;
+    /** The furthest the nights together may take a sensor from what the walk found; needing more wants a walk. */
+    static final double FAR_TURN = 12, FAR_LEAN = 6, FAR_OFFSET = 0.15, FAR_BEARING = 0.15;
     /** A walk is wanted when the sensors are this many times further apart than after the walk, and by this much (m). */
     static final double WORSE = 2, WORSE_BY = 0.25;
     /** The same for just two of them (m): more, for they share fewer moments, and people in two rooms weigh heavier. */
@@ -106,7 +106,7 @@ public class SelfCheck implements Handover {
     private final Supplier<Instant> clock;
     private final ObjectMapper json = new ObjectMapper();
     private Standby standby = Standby.alone();
-    private State state = new State(null, null, List.of(), false, null, null);
+    private State state = new State(null, null, List.of(), false, null, null, null);
 
     @Autowired
     public SelfCheck(Placements placements, MoreSensors sensors, Standby standby,
@@ -136,6 +136,11 @@ public class SelfCheck implements Handover {
     /** Whether the sensors have come to disagree so much that only a walk puts it right; over once one is done. */
     public synchronized boolean wantsWalk() {
         return state.wantsWalk() && state.of(placements.state());
+    }
+
+    /** The sensors that seem to have been moved or turned, while a walk is wanted; none when it cannot tell which. */
+    public synchronized List<Integer> moved() {
+        return wantsWalk() && state.moved() != null ? state.moved() : List.of();
     }
 
     /** Each hour: in the small hours, once a night. */
@@ -169,13 +174,17 @@ public class SelfCheck implements Handover {
             return null;
         }
         // A new walk, or the last one fitted again, starts afresh: how far apart the sensors were before says nothing now.
-        State s = state.of(places) ? state : new State(walk, null, List.of(), false, places.fitter(), null);
+        State s = state.of(places) ? state : new State(walk, null, List.of(), false, places.fitter(), null, null);
         Map<Integer, Placement> at = placements.all(living);
         // Only what was recorded since the walk: before it the sensors hung, or were taken to hang, elsewhere.
         List<Shared> shared = gather(Math.max(now - 24L * HOUR * 1000, walk), now, at);
         Map<String, Double> apart = apart(shared, at);
         Double all = shared.size() < LEAST ? null : middle(shared.stream().map(p -> off(p.pair(), at)).toList());
-        boolean corrected = false, far = false;
+        Map<String, Double> known = s.firstApart() == null ? Map.of() : s.firstApart();
+        // Far worse all at once is no drift: one was moved or turned, or there were guests. The others must not follow it.
+        boolean bad = worse(all, apart, s.first(), known);
+        boolean corrected = false;
+        List<Integer> far = List.of();
         if (all != null) {
             List<Shared> near = shared.stream().filter(p -> off(p.pair(), at) < NEAR).toList();
             // Alternate minutes: neighbouring seconds are the same step of the same walk across the room.
@@ -186,7 +195,7 @@ public class SelfCheck implements Handover {
                 double before = mean(test, at), after = mean(test, next);
                 if (after < before - Math.max(GAIN, GAIN_SHARE * before)) {
                     far = tooFar(next);
-                    if (!far) {
+                    if (far.isEmpty() && !bad && !s.wantsWalk()) {
                         Map<Integer, Placement> others = new TreeMap<>(next);
                         others.remove(living);
                         others.entrySet().removeIf(e -> e.getValue().equals(at.get(e.getKey())));
@@ -198,21 +207,24 @@ public class SelfCheck implements Handover {
                 }
             }
         }
-        Map<String, Double> pairs = new TreeMap<>(apart);
-        if (s.firstApart() != null) {
-            pairs.putAll(s.firstApart());
-        }
+        Map<String, Double> pairs = bad ? new TreeMap<>() : new TreeMap<>(apart);
+        pairs.putAll(known);
         Double first = s.first() != null ? s.first() : all == null ? null : Double.valueOf(round(all));
         List<Night> nights = new ArrayList<>(KEEP);
         Night night = new Night(now, shared.size(), apart, all == null ? null : round(all), corrected);
         nights.add(night);
         s.nights().stream().limit(KEEP - 1).forEach(nights::add);
         // Two nights running, so one evening with guests walking about in two rooms calls for nothing.
-        boolean wants = far || (nights.size() >= 2 && worse(nights.get(0), first, pairs) && worse(nights.get(1), first, pairs));
-        if (wants && !s.wantsWalk()) {
-            log.info("The sensors have come to disagree ({} m apart, {} after the walk): a calibration walk is wanted", night.all(), first);
+        boolean wants = !far.isEmpty() || (nights.size() >= 2 && bad && worse(nights.get(1).all(), nights.get(1).apart(), first, pairs));
+        List<Integer> moved = wants ? odd(night, first, pairs) : List.of();
+        if (moved.isEmpty() && far.size() <= 2) {
+            moved = far;
         }
-        state = new State(walk, first, List.copyOf(nights), wants, places.fitter(), Map.copyOf(pairs));
+        if (wants && !s.wantsWalk()) {
+            log.info("The sensors have come to disagree ({} m apart, {} after the walk); {} seem to have been moved or turned", night.all(), first,
+                    moved.isEmpty() ? "it cannot tell which" : moved);
+        }
+        state = new State(walk, first, List.copyOf(nights), wants, places.fitter(), Map.copyOf(pairs), moved);
         save();
         return night;
     }
@@ -221,12 +233,32 @@ public class SelfCheck implements Handover {
      * Whether the sensors were much further apart than after the walk: over all of them together, or just two of them.
      * One moved sensor may share so few moments with the others that it does not show in all of them together.
      */
-    private static boolean worse(Night n, Double first, Map<String, Double> pairs) {
-        return n.all() != null && first != null && (n.all() > Math.max(first * WORSE, first + WORSE_BY)
-                || n.apart().entrySet().stream().anyMatch(e -> {
+    private static boolean worse(Double all, Map<String, Double> apart, Double first, Map<String, Double> pairs) {
+        return all != null && first != null && (all > Math.max(first * WORSE, first + WORSE_BY)
+                || apart.entrySet().stream().anyMatch(e -> {
                     double was = pairs.getOrDefault(e.getKey(), e.getValue());
                     return e.getValue() > Math.max(was * WORSE, was + PAIR_WORSE_BY);
                 }));
+    }
+
+    /**
+     * The sensors that are in the most pairs that came apart and the fewest that did not: one when it can tell, two
+     * when it is one of those, none when it could be any. Two that
+     * shared too little before are taken to have been as far apart as all of them together.
+     */
+    private static List<Integer> odd(Night n, Double first, Map<String, Double> pairs) {
+        Map<Integer, Integer> score = new TreeMap<>();
+        n.apart().forEach((two, now) -> {
+            double was = pairs.getOrDefault(two, first == null ? now : first);
+            int bad = now > Math.max(was * WORSE, was + WORSE_BY) ? 1 : -1;
+            for (String one : two.split("-")) {
+                score.merge(Integer.valueOf(one), bad, Integer::sum);
+            }
+        });
+        int most = score.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        List<Integer> out = most <= 0 ? List.of()
+                : score.entrySet().stream().filter(e -> e.getValue() == most).map(Map.Entry::getKey).toList();
+        return out.size() > 2 ? List.of() : out;
     }
 
     /**
@@ -299,36 +331,33 @@ public class SelfCheck implements Handover {
         return out;
     }
 
-    /** {@code to}, with no sensor taken further from {@code from} than one night may. */
+    /** {@code to}, with no sensor taken further from {@code from} than one night may; each stays where it hangs. */
     static Map<Integer, Placement> stepped(Map<Integer, Placement> from, Map<Integer, Placement> to) {
         Map<Integer, Placement> out = new TreeMap<>();
         to.forEach((n, p) -> {
             Placement was = from.get(n);
-            double dx = p.x() - was.x(), dz = p.z() - was.z(), d = Math.hypot(dx, dz), k = d > STEP_PLACE ? STEP_PLACE / d : 1;
             double turn = Math.clamp(Math.IEEEremainder(p.facing() - was.facing(), 360), -STEP_TURN, STEP_TURN);
-            out.put(n, new Placement(was.x() + dx * k, was.z() + dz * k,
-                    was.height() + Math.clamp(p.height() - was.height(), -STEP_HEIGHT, STEP_HEIGHT),
+            out.put(n, new Placement(was.x(), was.z(), was.height(),
                     turn == 0 ? was.facing() : Math.IEEEremainder(was.facing() + turn, 360),
-                    was.lean() + Math.clamp(p.lean() - was.lean(), -STEP_LEAN, STEP_LEAN)));
+                    was.lean() + Math.clamp(p.lean() - was.lean(), -STEP_LEAN, STEP_LEAN),
+                    was.offset() + Math.clamp(p.offset() - was.offset(), -STEP_OFFSET, STEP_OFFSET),
+                    was.bearing() + Math.clamp(p.bearing() - was.bearing(), -STEP_BEARING, STEP_BEARING)));
         });
         return out;
     }
 
-    /** Whether these places are further from where the walk put the sensors than nightly corrections may go. */
-    private boolean tooFar(Map<Integer, Placement> next) {
+    /** The sensors this would take further from what the walk found than nightly corrections may go. */
+    private List<Integer> tooFar(Map<Integer, Placement> next) {
         Map<Integer, Placement> walked = placements.state().walkedAt();
         if (walked == null) {
-            return false;
+            return List.of();
         }
-        for (Map.Entry<Integer, Placement> e : next.entrySet()) {
+        return next.entrySet().stream().filter(e -> {
             Placement w = walked.get(e.getKey() == living ? 0 : e.getKey()), p = e.getValue();
-            if (w != null && (Math.hypot(p.x() - w.x(), p.z() - w.z()) > FAR_PLACE
-                    || Math.abs(Math.IEEEremainder(p.facing() - w.facing(), 360)) > FAR_TURN
-                    || Math.abs(p.lean() - w.lean()) > FAR_LEAN || Math.abs(p.height() - w.height()) > FAR_HEIGHT)) {
-                return true;
-            }
-        }
-        return false;
+            return w != null && (Math.abs(Math.IEEEremainder(p.facing() - w.facing(), 360)) > FAR_TURN
+                    || Math.abs(p.lean() - w.lean()) > FAR_LEAN || Math.abs(p.offset() - w.offset()) > FAR_OFFSET
+                    || Math.abs(p.bearing() - w.bearing()) > FAR_BEARING);
+        }).map(Map.Entry::getKey).toList();
     }
 
     private static double round(double m) {
@@ -341,7 +370,7 @@ public class SelfCheck implements Handover {
         }
         try {
             State s = json.readValue(Files.readString(file, StandardCharsets.UTF_8), State.class);
-            state = new State(s.walk(), s.first(), s.nights() == null ? List.of() : List.copyOf(s.nights()), s.wantsWalk(), s.fitter(), s.firstApart());
+            state = new State(s.walk(), s.first(), s.nights() == null ? List.of() : List.copyOf(s.nights()), s.wantsWalk(), s.fitter(), s.firstApart(), s.moved());
         } catch (IOException | JacksonException e) {
             log.warn("Could not read {}: {}", file, e.getMessage());
         }
