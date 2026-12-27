@@ -1,8 +1,8 @@
 package work.osmosis.homecontrol.sensor;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -59,16 +59,25 @@ class MoreSensorsTest {
                 dir.resolve("rooms.json").toString(), dir.resolve("sensor").toString(), 365, 7, Standby.alone());
     }
 
+    private static void rooms(Path dir, String json) throws IOException {
+        Files.writeString(dir.resolve("rooms.json"), json);
+    }
+
     @Test
-    void aRoomIsKeptAcrossARestartAndCanBeTakenOff(@TempDir Path dir) {
-        Home home = new Home();
-        sensors(home, dir).setRoom(3, Room.BEDROOM);
-        MoreSensors again = sensors(home, dir);
-        assertThat(again.all()).extracting(MoreSensors.Entry::number).containsExactly(1, 2, 3);
-        assertThat(again.all()).extracting(MoreSensors.Entry::room).containsExactly(null, null, Room.BEDROOM);
-        again.setRoom(3, null);
-        assertThat(sensors(home, dir).all()).extracting(MoreSensors.Entry::room).containsOnlyNulls();
-        assertThatThrownBy(() -> again.setRoom(4, Room.KITCHEN)).isInstanceOf(IllegalArgumentException.class);
+    void aSensorsRoomComesFromTheRoomsFile(@TempDir Path dir) throws Exception {
+        assertThat(sensors(new Home(), dir).all()).extracting(MoreSensors.Entry::room).containsOnlyNulls();
+        rooms(dir, "{\"1\": \"LIVING_ROOM\", \"3\": \"BEDROOM\"}");
+        MoreSensors sensors = sensors(new Home(), dir);
+        assertThat(sensors.all()).extracting(MoreSensors.Entry::number).containsExactly(1, 2, 3);
+        assertThat(sensors.all()).extracting(MoreSensors.Entry::room).containsExactly(Room.LIVING_ROOM, null, Room.BEDROOM);
+    }
+
+    @Test
+    void aRoomsFileThatCannotBeReadLeavesTheSensorsTheirNumbers(@TempDir Path dir) throws Exception {
+        for (String wrong : List.of("{\"1\": \"GARAGE\"}", "{\"one\": \"KITCHEN\"}", "{")) {
+            rooms(dir, wrong);
+            assertThat(sensors(new Home(), dir).all()).extracting(MoreSensors.Entry::room).containsOnlyNulls();
+        }
     }
 
     @Test
@@ -137,7 +146,8 @@ class MoreSensorsTest {
     }
 
     @Test
-    void thePageHearsEachSensorInAFewWords(@TempDir Path dir) {
+    void thePageHearsEachSensorInAFewWords(@TempDir Path dir) throws Exception {
+        rooms(dir, "{\"2\": \"BEDROOM\"}");
         Home home = new Home();
         MoreSensors sensors = sensors(home, dir);
         HomePresence presence = new HomePresence(sensors);
@@ -145,7 +155,6 @@ class MoreSensorsTest {
         assertThat(presence.sensors()).isEmpty();
         assertThat(presence.now().empty()).isFalse();
 
-        sensors.setRoom(2, Room.BEDROOM);
         home.hear("status", "online");
         home.hear("binary_sensor/ld2412_presence/state", "ON");
         assertThat(presence.sensors()).singleElement().satisfies(s -> {
@@ -200,7 +209,6 @@ class MoreSensorsTest {
         MoreSensors sensors = sensors(home, dir);
         assertThat(sensors.all()).extracting(MoreSensors.Entry::number).containsExactly(1, 2, 3);
         assertThat(sensors.all()).extracting(MoreSensors.Entry::followed).containsExactly(false, false, true);
-        assertThat(sensors.has(3)).isTrue();
         assertThat(sensors.series(3, History.Air.CO2, History.Span.HOUR)).isNotNull();
         LivingSensorTest.say(first, "status", "online");
         home.listener.accept(1);

@@ -101,7 +101,7 @@ class GuestAccessTest {
         for (String edit : List.of("POST /api/speaker", "POST /api/laundry/{id}", "POST /api/air/levels",
                 "POST /api/daylight/plan", "POST /api/left-on", "POST /api/where-ask", "POST /api/feedback",
                 "POST /api/sensor/spot", "POST /api/push/subscription", "POST /api/sensors/walk/start",
-                "POST /api/sensors/walk/here", "POST /api/sensors/walk/skip", "POST /api/sensors/walk/back", "POST /api/sensors/walk/stop", "POST /api/sensors/{number}/room", "GET /api/measure/turns", "POST /api/measure/turns",
+                "POST /api/sensors/walk/here", "POST /api/sensors/walk/skip", "POST /api/sensors/walk/back", "POST /api/sensors/walk/stop", "GET /api/measure/turns", "POST /api/measure/turns",
                 "GET /api/backup-wifi/password", "POST /api/backup-wifi/try")) {
             NEEDS.put(edit, "edit");
         }

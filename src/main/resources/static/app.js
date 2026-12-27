@@ -2955,11 +2955,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // ── The sensors by number ──
   // The sheet has a tab for the home as a whole and one for each sensor, numbered like the stickers on them. A sensor's
-  // tab shows what it sees from where it hangs, its last days to look back through, and its own CO₂; the room picked for
-  // it is a label that switches no light. Every tab's dot is lit while that sensor sees someone.
+  // tab shows what it sees from where it hangs, its last days to look back through, and its own CO₂; its room is a
+  // label that switches no light, set on the server and only read here. Every tab's dot is lit while that sensor sees someone.
   // Asked twice a second on a sensor's tab, every two seconds on the home's.
-  var sensorList = [], roomPick = null, timelineMod = null;
-  // The rooms in the order the page lists them everywhere on the sheet: tabs, room buttons and answers.
+  var sensorList = [], timelineMod = null;
+  // The rooms in the order the page lists them everywhere on the sheet: tabs and answers.
   var SENSOR_ROOMS = [['LIVING_ROOM', SOFA, 'Living room'], ['BEDROOM', BED, 'Bedroom'], ['KITCHEN', POT, 'Kitchen']];
 
   function loadTimeline() {
@@ -2978,11 +2978,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (!panel) { return; }
     var again = function () { setTimeout(function () { if (sensorPanel() === panel) { loadSensors(); } }, sheet && sheet.tab ? SEEN_MS : 2000); };
     if (document.hidden) { again(); return; }
-    var picking = roomPick;
     fetch('/api/sensors', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('no answer')); })
-      // An answer asked for before a tap on a room does not know of the tap.
-      .then(function (list) { if (!roomPick && !picking) { sensorList = inOrder(list); paintSensors(); } })
+      .then(function (list) { sensorList = inOrder(list); paintSensors(); })
       .catch(function () { /* the last answer stays; asked again in a moment */ })
       .then(again);
   }
@@ -3029,7 +3027,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // and gives what its spoken name adds.
   function paintTabs(bar, list, pick, extra) {
     // The whole sheet takes the colour of the room it is about; the home has none.
-    var now = sheet.tab && sensorOf(sheet.tab), of = roomPick && now && roomPick.number === now.number ? roomPick.room : now && now.room;
+    var now = sheet.tab && sensorOf(sheet.tab), of = now && now.room;
     if (of) { sheet.el.setAttribute('data-room', of); } else { sheet.el.removeAttribute('data-room'); }
     bar.hidden = list.length < 2;
     if (bar.hidden) { return; }
@@ -3083,9 +3081,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       home.insertAdjacentHTML('afterend', seenHtml(n, m, from));
       if (!first) { panel.querySelector('.panel-body').scrollTop = 0; }
       var view = panel.querySelector('.seen-view'), fan = view.querySelector('.fan');
-      view.querySelectorAll('[data-to]').forEach(function (b) {
-        b.addEventListener('click', function () { pickRoom(n, b.getAttribute('data-to')); });
-      });
       view.querySelectorAll('[data-range]').forEach(function (b) {
         b.addEventListener('click', function () { pickSeenRange(b.getAttribute('data-range')); });
       });
@@ -3129,10 +3124,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function seenHtml(n, m, from) {
     var s = sensorOf(n);
     return '<div class="seen-view ' + from + '" role="tabpanel">' +
-      '<div class="nhead">' + m.CLOCK +
-        '<div class="rooms" role="group" aria-label="Room of sensor ' + n + '">' + SENSOR_ROOMS.map(function (r) {
-          return '<button type="button" data-to="' + r[0] + '" aria-pressed="false" aria-label="' + r[2] + '" title="' + r[2] + '">' + r[1] + '</button>';
-        }).join('') + '</div></div>' +
+      '<div class="nhead">' + m.CLOCK + '</div>' +
       '<div class="seen-stage">' + fanHtml() + m.REPLAY + '</div>' + m.STRIP +
       // Its chart takes its room at once, before the recordings are read; a sensor without the CO₂ part has none.
       '<div class="air-body"' + (seenAir[n] || s && s.now && s.now.co2 != null ? '' : ' hidden') + '><p class="readout"></p><div class="plot"></div>' +
@@ -3241,8 +3233,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     paintSensorTabs();
     var panel = sensorPanel(), view = panel && panel.querySelector('.seen-view'), s = view && sensorOf(sheet.tab);
     if (!s) { return; }
-    var room = roomPick && roomPick.number === s.number ? roomPick.room : s.room;
-    var named = roomName(room);
+    var named = roomName(s.room);
     var past = sheet.past, on = !!(s.now && s.now.online), seen = past ? past.seen : s.seen;
     // Looking back, the line and the picture tell of that moment; the tabs keep telling of now.
     if (!sheet.time || !sheet.time.looking) { paintFan(view.querySelector('.fan'), s.seen, SEEN_MS); }
@@ -3251,22 +3242,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     panel.querySelector('h2').textContent = named || 'Sensor ' + s.number;
     setHtml(panel.querySelector('.head .sub'), (past && !seen ? state('Nothing recorded') : !past && !on ? state('Off') : state(there ? 'Someone' : 'Nobody', there)) +
       tag(named ? 'Sensor ' + s.number : 'No room yet'));
-    view.querySelectorAll('[data-to]').forEach(function (b) {
-      var picked = b.getAttribute('data-to') === room;
-      b.classList.toggle('picked', picked);
-      b.setAttribute('aria-pressed', String(picked));
-    });
-  }
-
-  // A tap on the room it already has takes the label off.
-  function pickRoom(number, to) {
-    if (roomPick) { return; }
-    var has = sensorOf(number);
-    roomPick = { number: number, room: has && has.room === to ? null : to };
-    paintSensors();
-    post('/api/sensors/' + number + '/room', { room: roomPick.room }).then(function (list) { sensorList = inOrder(list); })
-      .catch(function (e) { problem(e.message); })
-      .then(function () { roomPick = null; paintSensors(); });
   }
 
   // Whether the phone is asked "Where are you?" at random moments; null until the server has said.

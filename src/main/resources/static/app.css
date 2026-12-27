@@ -1294,9 +1294,9 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 /* One line whatever is seen, so the tabs under it never move. */
 #panel:has(> .sensor-body) .head .sub { flex-wrap: nowrap; overflow: hidden; }
 
-/* One sensor: when it is shown and its room, what it sees from where it hangs, its last days, its CO₂. */
-.seen-view .nhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 46px; }
-#panel .seen-view .sv-clock { position: static; margin-right: auto; box-shadow: none; }
+/* One sensor: the moment shown, what it sees from where it hangs, its last days, its CO₂. */
+.seen-view .nhead { display: flex; align-items: center; min-height: 46px; }
+#panel .seen-view .sv-clock { position: static; box-shadow: none; }
 .seen-view .seen-stage { position: relative; margin-top: 8px; }
 /* In the corner beside the fan, where the sensor sees nothing. */
 #panel .seen-view .sv-replay { left: 0; bottom: 0; transform: none; }
@@ -1321,16 +1321,6 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .seen-view .air-body[hidden] { display: none; }
 .seen-view .air-body .ranges { margin: 8px 0 0; }
 @media (min-width: 720px) and (min-height: 600px) { .seen-view .fan { max-width: 440px; } .seen-view .air-body .plot { max-width: 440px; margin: 0 auto; } }
-.seen-view .rooms { flex: none; display: flex; gap: 8px; }
-.seen-view .rooms button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; cursor: pointer; border: 0; background: var(--fill); touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-state) var(--ease), transform var(--t-state) var(--ease); }
-.seen-view .rooms svg { width: 22px; height: 22px; fill: none; stroke: var(--soft); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke var(--t-state) var(--ease); }
-.seen-view .rooms button:active { transform: scale(.94); background: var(--fill-hi); transition-duration: var(--t-press); }
-.seen-view .rooms button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.seen-view .rooms .picked { background: color-mix(in srgb, var(--tone, var(--gold)) 30%, transparent); }
-.seen-view .rooms .picked svg { stroke: var(--tone, var(--gold-ink)); }
-@media (hover: hover) and (pointer: fine) {
-    .seen-view .rooms button:not(.picked):hover { background: var(--fill-hi); }
-}
 
 /* Since when the sensors are calibrated, the button that starts the walk, and the earlier times. */
 .place { display: flex; flex-direction: column; gap: 8px; }

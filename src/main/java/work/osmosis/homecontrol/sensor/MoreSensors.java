@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -31,8 +30,8 @@ import work.osmosis.homecontrol.reflex.FloorPlan;
 /**
  * All the home's sensors by number, and the room each one is in. One of them stands in
  * the living room and is the one the lights rule follows ({@link SensorGateway#number()}); the others
- * ({@link SensorGateway#more()}) are only recorded and shown. The room is a label the owner picks on the page:
- * it switches nothing and moves nothing.
+ * ({@link SensorGateway#more()}) are only recorded and shown. The room is a label read
+ * from the rooms file at start, such as {@code {"1": "LIVING_ROOM", "2": "BEDROOM"}}: it switches nothing and moves nothing.
  *
  * <p>The followed sensor is recorded in {@code <record-dir>}, whichever number it has, so the living room's recordings
  * go on when another sensor takes its place. Each other one is recorded the same way ({@link Recorder}) in a folder of
@@ -46,7 +45,7 @@ public class MoreSensors implements Handover {
     private static final String LETTERS = ".0s123";
 
     /**
-     * One sensor for the page: its number, whether it is the one the living room goes by, the room picked for it (null
+     * One sensor for the page: its number, whether it is the one the living room goes by, the room it is in (null
      * for none yet), what it says and what it sees now.
      */
     public record Entry(int number, boolean followed, FloorPlan.Room room, Sensors.Summary now, Seen seen) {
@@ -91,19 +90,13 @@ public class MoreSensors implements Handover {
     public record Moment(long at, Seen seen) {
     }
 
-    /** The room to give a sensor; null takes the label off. */
-    public record Request(FloorPlan.Room room) {
-    }
-
     private final SensorGateway gateway;
     private final Sensors followed;
-    private final Path file;
     private final Map<Integer, Recorder> recorders = new TreeMap<>();
     private final Map<Integer, History> histories = new TreeMap<>();
     private final Map<Integer, Footprints> footprints = new TreeMap<>();
-    private final Map<Integer, FloorPlan.Room> rooms = new TreeMap<>();
+    private final Map<Integer, FloorPlan.Room> rooms;
     private final List<Runnable> watchers = new CopyOnWriteArrayList<>();
-    private final ObjectMapper json = new ObjectMapper();
 
     @Autowired
     public MoreSensors(SensorGateway gateway, Sensors followed, History followedHistory, @Value("${home.sensor.rooms-file:}") String file,
@@ -112,7 +105,7 @@ public class MoreSensors implements Handover {
                        @Value("${home.sensor.keep-days:7}") int chartDays, Standby standby) {
         this.gateway = gateway;
         this.followed = followed;
-        this.file = file.isBlank() ? null : Path.of(file);
+        this.rooms = readRooms(file);
         histories.put(gateway.number(), followedHistory);
         gateway.more().forEach(n -> footprints.put(n, new Footprints()));
         if (!recordDir.isBlank()) {
@@ -130,11 +123,10 @@ public class MoreSensors implements Handover {
         }
         gateway.watchMore(n -> watchers.forEach(Runnable::run));
         followed.watch(() -> watchers.forEach(Runnable::run));
-        load();
     }
 
     /** Every sensor, by number. */
-    public synchronized List<Entry> all() {
+    public List<Entry> all() {
         List<Entry> out = new ArrayList<>();
         int main = gateway.number();
         out.add(new Entry(main, true, rooms.get(main), followed.summary(), Seen.of(gateway.sensor())));
@@ -236,28 +228,6 @@ public class MoreSensors implements Handover {
         return gateway.number();
     }
 
-    /** Whether the home has a sensor with this number. */
-    public boolean has(int number) {
-        return number == gateway.number() || gateway.more().contains(number);
-    }
-
-    public synchronized void setRoom(int number, FloorPlan.Room room) {
-        if (!has(number)) {
-            throw new IllegalArgumentException("There is no sensor " + number);
-        }
-        FloorPlan.Room to = room == FloorPlan.Room.NONE ? null : room;
-        if (rooms.get(number) == to) {
-            return;
-        }
-        if (to == null) {
-            rooms.remove(number);
-        } else {
-            rooms.put(number, to);
-        }
-        save();
-        log.info("Sensor {} is now {}", number, to == null ? "in no room" : "in the room " + to);
-    }
-
     @Scheduled(fixedRate = 1000)
     void flush() {
         recorders.values().forEach(Recorder::flush);
@@ -279,42 +249,25 @@ public class MoreSensors implements Handover {
         recorders.values().forEach(Recorder::release);
     }
 
-    /** The other copy may have been told a room since this one read the file. */
     @Override
     public void take() {
-        load();
         recorders.values().forEach(Recorder::take);
     }
 
-    private synchronized void load() {
-        if (file == null || !Files.exists(file)) {
-            return;
+    private static Map<Integer, FloorPlan.Room> readRooms(String file) {
+        if (file.isBlank() || !Files.exists(Path.of(file))) {
+            return Map.of();
         }
         try {
-            JsonNode n = json.readTree(Files.readString(file, StandardCharsets.UTF_8));
+            JsonNode n = new ObjectMapper().readTree(Files.readString(Path.of(file), StandardCharsets.UTF_8));
             Map<Integer, FloorPlan.Room> read = new TreeMap<>();
             for (Map.Entry<String, JsonNode> e : n.properties()) {
                 read.put(Integer.valueOf(e.getKey()), FloorPlan.Room.valueOf(e.getValue().asString("")));
             }
-            rooms.clear();
-            rooms.putAll(read);
+            return read;
         } catch (IOException | JacksonException | IllegalArgumentException e) {
             log.warn("Could not read the sensors' rooms in {}: {}", file, e.getMessage());
-        }
-    }
-
-    /** Called with the lock held. */
-    private void save() {
-        if (file == null) {
-            return;
-        }
-        try {
-            Files.createDirectories(file.toAbsolutePath().getParent());
-            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-            Files.writeString(tmp, json.writeValueAsString(rooms), StandardCharsets.UTF_8);
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException | JacksonException e) {
-            log.warn("Could not keep the sensors' rooms in {}: {}", file, e.getMessage());
+            return Map.of();
         }
     }
 }

@@ -248,20 +248,6 @@ class ApiTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.minutes").isString());
         mvc.perform(get("/api/sensors/9/history").cookie(SIGNED_IN)).andExpect(status().isNotFound());
         mvc.perform(get("/api/sensors/9/history/frames").param("at", "1").cookie(SIGNED_IN)).andExpect(status().isNotFound());
-        mvc.perform(post("/api/sensors/2/room").cookie(SIGNED_IN).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"room\": \"KITCHEN\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[1].room").value("KITCHEN"));
-        mvc.perform(post("/api/sensors/2/room").cookie(SIGNED_IN).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"room\": null}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$[1].room").isEmpty());
-        mvc.perform(post("/api/sensors/9/room").cookie(SIGNED_IN).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"room\": \"KITCHEN\"}"))
-                .andExpect(status().isNotFound());
-        mvc.perform(post("/api/sensors/2/room").cookie(SIGNED_IN).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"room\": \"GARAGE\"}"))
-                .andExpect(status().isBadRequest());
         mvc.perform(get("/api/sensors")).andExpect(status().is3xxRedirection());
     }
 

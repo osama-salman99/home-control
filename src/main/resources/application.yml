@@ -107,7 +107,8 @@ home:
     # (a year, about 1 GB, to learn from). The page plays back and charts the last keep-days of it.
     # Only on the VPS, and only shown to someone signed in. Empty to record nothing.
     record-dir: data/sensor
-    # The room picked on the page for each sensor, by number. Empty to keep them in memory only.
+    # The room each sensor is in, by number, read at start: {"1": "LIVING_ROOM", "2": "BEDROOM", "3": "KITCHEN"}.
+    # Empty or missing: the sensors go by their numbers.
     rooms-file: data/sensor-rooms.json
     # What each calibration walk heard, one small file a walk, to be fitted again later. Empty to keep nothing.
     walks-dir: data/walks

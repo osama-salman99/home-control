@@ -19,7 +19,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import work.osmosis.homecontrol.handover.Standby;
-import work.osmosis.homecontrol.reflex.FloorPlan;
 import work.osmosis.homecontrol.sensor.History;
 import work.osmosis.homecontrol.sensor.HomeAir;
 import work.osmosis.homecontrol.sensor.LivingSensor;
@@ -35,13 +34,10 @@ class AirAlertTest {
     Path dir;
 
     final FakeSensor radar = new FakeSensor();
-    final MoreSensors sensors = new MoreSensors(radar, new Sensors(radar), new History("", 7), "", "", 1, 1, Standby.alone());
+    final MoreSensors sensors = new MoreSensors(radar, new Sensors(radar), new History("", 7),
+            "src/test/resources/example/sensor-rooms.json", "", 1, 1, Standby.alone());
     final HomeAir air = new HomeAir(sensors);
 
-    AirAlertTest() {
-        sensors.setRoom(1, FloorPlan.Room.LIVING_ROOM);
-        sensors.setRoom(2, FloorPlan.Room.BEDROOM);
-    }
     final WebPush push = mock(WebPush.class);
     final Ntfy ntfy = mock(Ntfy.class);
     // 10:00 in the home's time zone (UTC+1): the day, when the phone is told at once.

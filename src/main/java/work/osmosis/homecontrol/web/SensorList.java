@@ -5,8 +5,6 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -14,7 +12,7 @@ import work.osmosis.homecontrol.sensor.History;
 import work.osmosis.homecontrol.sensor.HomeAir;
 import work.osmosis.homecontrol.sensor.MoreSensors;
 
-/** The home's sensors by number, what each says and sees now, its air and light over time, and the room the owner picked for it. */
+/** The home's sensors by number, what each says and sees now, its air and light over time, and the room it is in. */
 @RestController
 @RequiresPrivilege(Access.VIEW)
 public class SensorList {
@@ -83,15 +81,5 @@ public class SensorList {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Nothing is recorded for a sensor " + number);
         }
         return found;
-    }
-
-    @RequiresPrivilege(Access.EDIT)
-    @PostMapping("/api/sensors/{number}/room")
-    public List<MoreSensors.Entry> room(@PathVariable int number, @RequestBody MoreSensors.Request request) {
-        if (!sensors.has(number)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "There is no sensor " + number);
-        }
-        sensors.setRoom(number, request.room());
-        return sensors.all();
     }
 }
