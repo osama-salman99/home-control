@@ -412,8 +412,36 @@ function build(host, tell) {
     world.add(g, trail, tag);
     return { g, body, ring, trail, tag, tagText: '', pos: null, goal: null, seen: 0, fade: 0, history: [], snap: false };
   };
+  // Everyone at home, each once however many sensors see them: the server's own word, which follows people over time.
+  // Seen from above or around these are the figures; looking out of one sensor, its own targets are, in its colour.
+  const folk = new Map();
+  const folkColour = new THREE.Color(colours.text);
+  const POSES = { SITTING: 'sitting', LYING: 'lying' };
+  // Until the server has said who is at home (an older copy of it never does), each sensor's own targets stand in.
+  let folkKnown = false, lastFolk = null;
+  const takeFolk = (list) => {
+    if (!list) { return; }
+    folkKnown = true;
+    const now = performance.now(), here = new Set();
+    for (const t of list) {
+      here.add(t.id);
+      let p = folk.get(t.id);
+      if (!p) { p = makePerson(folkColour); folk.set(t.id, p); }
+      p.goal = new THREE.Vector3(t.x, 0, t.z);
+      if (!p.pos || p.snap) { p.pos = p.goal.clone(); p.snap = false; }
+      p.seen = now;
+      p.res = 0.5;
+      p.held = !!t.held;
+      p.word = POSES[t.posture] || '';
+      p.history.push({ at: now, x: t.x, z: t.z });
+    }
+    folk.forEach((p, id) => { if (!here.has(id)) { p.goal = null; } });
+  };
   // On a jump in time the trails would join two moments that never followed each other.
-  const clearTrails = () => eyes.forEach((e) => e.people.forEach((p) => { p.history.length = 0; p.snap = true; }));
+  const clearTrails = () => {
+    eyes.forEach((e) => e.people.forEach((p) => { p.history.length = 0; p.snap = true; }));
+    folk.forEach((p) => { p.history.length = 0; p.snap = true; });
+  };
 
   // What is shown: what every sensor sees now, or saw at a moment of the recording.
   let lastLive = null;
@@ -439,6 +467,7 @@ function build(host, tell) {
   };
   const nothing = () => {
     eyes.forEach((e) => { e.seen = null; e.people.forEach((p) => { p.goal = null; }); });
+    folk.forEach((p) => { p.goal = null; });
   };
   // Everyone seen, each once however many sensors see them: the nearest dots of two sensors are one person.
   const persons = () => {
@@ -467,14 +496,15 @@ function build(host, tell) {
     }
     return out;
   };
-  // The rooms with someone in them at the moment shown. (Now, the page has the server's own word for it.)
-  const rooms = () => {
+  // The rooms with someone in them at the moment shown: by who the server says was at home then, else (an older copy
+  // of it) by the sensors' own dots. (Now, the page has the server's own word for it.)
+  const rooms = (who) => {
     const seen = new Map(), add = (name, k) => seen.set(name, (seen.get(name) || 0) + k);
-    persons().forEach((p) => add(areaAt(p.x, p.z) || 'Beyond the wall', 1));
+    (who || persons()).forEach((p) => add(areaAt(p.x, p.z) || 'Beyond the wall', 1));
     // Someone only the range radar feels is in the sensor's own room, or so close behind its wall that it is the best guess.
     eyes.forEach((e) => {
       const s = e.seen;
-      if (s && !s.people.length && s.still != null && !seen.has(e.name)) { add(e.name, 1); }
+      if (!who && s && !s.people.length && s.still != null && !seen.has(e.name)) { add(e.name, 1); }
     });
     const order = AREAS.map((a) => a.name), rank = (name) => (order.indexOf(name) + 99) % 99;
     return [...seen].sort((a, b) => rank(a[0]) - rank(b[0]))
@@ -648,11 +678,18 @@ function build(host, tell) {
   // A moment of the recording, or back to now.
   const showFrame = (f) => {
     eyes.forEach((e) => { e.shown = e.followed ? placedAt(f.at, e.place) : e.place; });
-    if (f.sensors && f.sensors.some((s) => s.seen)) { take(f.sensors); tell.said(rooms()); } else { nothing(); tell.said(null); }
+    if (f.sensors && f.sensors.some((s) => s.seen)) {
+      take(f.sensors);
+      takeFolk(f.people);
+      tell.said(rooms(f.people));
+    } else {
+      nothing();
+      tell.said(null);
+    }
   };
   const showLive = () => {
     eyes.forEach((e) => { e.shown = e.place; });
-    if (lastLive) { take(lastLive); } else { nothing(); }
+    if (lastLive) { take(lastLive); takeFolk(lastFolk); } else { nothing(); }
   };
 
   const resize = () => {
@@ -674,12 +711,13 @@ function build(host, tell) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     const k = 1 - Math.exp(-dt * 6);
-    eyes.forEach((e) => { e.ease(k); e.people.forEach((p, n) => {
-      const there = e.seen && p.goal;
+    // One figure towards where it is wanted: there or fading, its ring, trail and the word beside it. True once it can go.
+    const easePerson = (p, there, text) => {
       p.fade += ((there ? 1 : 0) - p.fade) * (1 - Math.exp(-dt * (there ? 8 : 2.5)));
       if (p.goal) { p.pos.lerp(p.goal, 1 - Math.exp(-dt * 7)); }
       if (p.pos) { p.g.position.copy(p.pos); }
-      p.body.material.opacity = 0.92 * p.fade;
+      // Someone no tracker sees, held where they went still, is fainter than someone seen.
+      p.body.material.opacity = (p.held ? 0.5 : 0.92) * p.fade;
       const rs = Math.max(0.15, (p.res || 0.4) / 2);
       p.ring.scale.set(rs, 1, rs);
       p.ring.material.opacity = 0.6 * p.fade;
@@ -691,7 +729,6 @@ function build(host, tell) {
       p.trail.geometry.setDrawRange(0, p.history.length);
       p.trail.geometry.computeBoundingSphere();
       p.trail.material.opacity = 0.7 * p.fade;
-      const text = p.pos ? metres(Math.hypot(p.pos.x - e.shown.x, p.pos.z - e.shown.z)) : '';
       if (text !== p.tagText) {
         world.remove(p.tag);
         p.tag.material.map.dispose();
@@ -706,11 +743,17 @@ function build(host, tell) {
       }
       p.tag.material.opacity = p.fade;
       p.g.visible = p.trail.visible = p.tag.visible = p.fade > 0.02;
-      if (!p.goal && p.fade < 0.02 && now - p.seen > 15000) {
-        world.remove(p.g, p.trail, p.tag);
-        e.people.delete(n);
-      }
+      const done = !p.goal && p.fade < 0.02 && now - p.seen > 15000;
+      if (done) { world.remove(p.g, p.trail, p.tag); }
+      return done;
+    };
+    // From above or around: everyone at home, each once. Out of one sensor: what that sensor itself has.
+    const together = folkKnown && mode !== 'eye';
+    eyes.forEach((e) => { e.ease(k); e.people.forEach((p, n) => {
+      const own = folkKnown ? mode === 'eye' && e === from : true;
+      if (easePerson(p, e.seen && p.goal && own, p.pos ? metres(Math.hypot(p.pos.x - e.shown.x, p.pos.z - e.shown.z)) : '')) { e.people.delete(n); }
     }); });
+    folk.forEach((p, id) => { if (easePerson(p, p.goal && together, p.word || '')) { folk.delete(id); } });
     renderer.render(scene, camera);
   };
 
@@ -725,6 +768,12 @@ function build(host, tell) {
       try { r = JSON.parse(e.data); } catch (err) { return; /* the next one is whole */ }
       lastLive = r;
       if (!want.frame) { take(r); }
+    });
+    es.addEventListener('people', (e) => {
+      let r;
+      try { r = JSON.parse(e.data); } catch (err) { return; /* the next one is whole */ }
+      lastFolk = r;
+      if (!want.frame) { takeFolk(r); }
     });
     es.onerror = () => {
       if (es.readyState === 2) { clearTimeout(retry); retry = setTimeout(connect, 3000); }

@@ -20,6 +20,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import work.osmosis.homecontrol.reflex.FloorPlan;
+import work.osmosis.homecontrol.reflex.People;
 import work.osmosis.homecontrol.sensor.Footprints;
 import work.osmosis.homecontrol.sensor.MoreSensors;
 import work.osmosis.homecontrol.sensor.Reading;
@@ -28,7 +30,8 @@ import work.osmosis.homecontrol.sensor.Sensors;
 /**
  * The radar sensors at full rate, for the 3D view: a stream the page opens only while the view is showing. A
  * sensor says something about thirty times a second, so the latest goes out at most five times a second. The page's
- * own view hears what every sensor sees ({@code /api/sensors/live}).
+ * own view hears what every sensor sees ({@code /api/sensors/live}, {@code seen} events), and after each who is at
+ * home by all of them together ({@code people} events): each person once, however many sensors see them.
  *
  * <p>A 3D planner of the home (the site in {@code home.sensor.shared-with}) may show the same readings inside its
  * rooms, so it may read the living room sensor's two ({@code /api/sensor} and {@code /api/sensor/live}) from its own
@@ -44,12 +47,25 @@ public class SensorEvents {
     private static final long EVERY_MS = 200;
     private static final long HEARTBEAT_SECONDS = 20;
 
+    /**
+     * One person at home, as all the sensors together have them: a number that stays theirs, where on the home's floor
+     * (m), the area, whether they are only held (resting where no tracker sees them), the sensors that see or feel
+     * them, and how they are (null: unknown).
+     */
+    public record Who(int id, double x, double z, FloorPlan.Room room, boolean held, List<Integer> sensors, People.Posture posture) {
+
+        static List<Who> of(List<People.Person> people) {
+            return people.stream().map(p -> new Who(p.id(), p.x(), p.z(), p.room(), p.held(), p.sensors(), p.posture())).toList();
+        }
+    }
+
     /** Who opened a stream, to be asked about again while it stays open, and whether it hears every sensor. */
     private record Stream(Access.Holder holder, boolean all) {
     }
 
     private final Sensors sensors;
     private final MoreSensors every;
+    private final People people;
     private final Map<SseEmitter, Stream> streams = new ConcurrentHashMap<>();
     private final Access access;
     /** Its own thread, so asking the login service about someone never holds up what the stream sends. */
@@ -65,9 +81,11 @@ public class SensorEvents {
         return t;
     });
 
-    public SensorEvents(Sensors sensors, MoreSensors every, Access access, @Value("${home.events.recheck-seconds:5}") long recheckSeconds) {
+    public SensorEvents(Sensors sensors, MoreSensors every, People people, Access access,
+                        @Value("${home.events.recheck-seconds:5}") long recheckSeconds) {
         this.sensors = sensors;
         this.every = every;
+        this.people = people;
         this.access = access;
         sensors.watch(() -> changed.set(true));
         every.watch(() -> anyChanged.set(true));
@@ -115,6 +133,9 @@ public class SensorEvents {
         if (now != null) {
             send(emitter, event(all, now));
         }
+        if (all) {
+            send(emitter, who());
+        }
         return emitter;
     }
 
@@ -136,7 +157,19 @@ public class SensorEvents {
             return;
         }
         broadcast(false, changed.getAndSet(false) ? sensors.reading() : null);
-        broadcast(true, anyChanged.getAndSet(false) ? every.live() : null);
+        if (anyChanged.getAndSet(false)) {
+            broadcast(true, every.live());
+            SseEmitter.SseEventBuilder who = who();
+            streams.forEach((e, s) -> {
+                if (s.all()) {
+                    send(e, who);
+                }
+            });
+        }
+    }
+
+    private SseEmitter.SseEventBuilder who() {
+        return SseEmitter.event().name("people").data(Who.of(people.now()), MediaType.APPLICATION_JSON);
     }
 
     private void broadcast(boolean all, Object now) {

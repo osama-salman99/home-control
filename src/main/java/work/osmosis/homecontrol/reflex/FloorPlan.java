@@ -45,6 +45,12 @@ public final class FloorPlan {
      */
     static final double MARGIN = 0.3;
 
+    /**
+     * How near (m) a way out of the sensors' sight someone last seen may have gone through it: where a tracker last had
+     * the people who went through one was within half a metre of the door, measured over a day.
+     */
+    static final double WAY_OUT = 1.0;
+
     private FloorPlan() {
     }
 
@@ -143,7 +149,8 @@ public final class FloorPlan {
         if (p == null) {
             return false;
         }
-        if (area != Room.KITCHEN && inDoorway(p, spot)) {
+        if (inDoorway(p, spot) && (area != Room.KITCHEN || spot[1] >= sharedFrom())) {
+            // The doorway opens on the end the kitchen shares: whoever stops in it coming from there is still under its lights.
             return true;
         }
         double x = spot[0], z = spot[1];
@@ -165,6 +172,29 @@ public final class FloorPlan {
     static boolean atBed(double[] spot) {
         Home.Plan p = plan();
         return p != null && p.seenThroughWall() != null && spot[1] < p.seenThroughWall().upTo() && room(spot) == Room.BEDROOM;
+    }
+
+    /**
+     * Whether someone last seen at a spot cannot have gone out of the sensors' sight from there: the plan names the ways
+     * out ({@link Home.Plan#waysOut}), and the spot is more than {@link #WAY_OUT} from each. With none named nobody can tell.
+     */
+    static boolean keptIn(double[] spot) {
+        Home.Plan p = plan();
+        if (p == null || p.waysOut() == null) {
+            return false;
+        }
+        for (double[] w : p.waysOut()) {
+            if (w != null && w.length >= 4 && toSegment(spot[0], spot[1], w) < WAY_OUT) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static double toSegment(double x, double z, double[] s) {
+        double dx = s[2] - s[0], dz = s[3] - s[1], l = dx * dx + dz * dz;
+        double t = l == 0 ? 0 : Math.clamp(((x - s[0]) * dx + (z - s[1]) * dz) / l, 0, 1);
+        return Math.hypot(x - s[0] - t * dx, z - s[1] - t * dz);
     }
 
     /** How far (m) a spot is from the middle of the bedroom's door; without a door, endlessly far. */

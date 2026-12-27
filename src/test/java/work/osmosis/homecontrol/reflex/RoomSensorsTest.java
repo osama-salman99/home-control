@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.home.ExampleHome;
 import work.osmosis.homecontrol.lights.House;
 import work.osmosis.homecontrol.lights.Light;
 import work.osmosis.homecontrol.lights.LightLog;
@@ -214,7 +215,8 @@ class RoomSensorsTest {
 
     /**
      * Walking along the line: the living room's own sensor puts them a step into the kitchen, the others just short of
-     * it, and all of them together in the living room. They come in once, not at every reading.
+     * it, in the end of the living room the kitchen shares. They come into the kitchen once, not at every reading, and
+     * the living room, which they only pass, is not come into at all.
      */
     @Test
     void someoneWalkingAlongTheLineComesInOnce() {
@@ -225,9 +227,11 @@ class RoomSensorsTest {
             sees(LIVING, new double[] {x, 6.35});
             clock.now = clock.now.plusMillis(100);
         }
-        Presence.InRoom living = home.now().rooms().get(FloorPlan.Room.LIVING_ROOM);
-        assertThat(living.is()).isEqualTo(Presence.Is.SOMEONE);
-        assertThat(living.came()).isEqualTo(1);
+        Presence.InRoom kitchen = home.now().rooms().get(FloorPlan.Room.KITCHEN), living = home.now().rooms().get(FloorPlan.Room.LIVING_ROOM);
+        assertThat(kitchen.is()).isEqualTo(Presence.Is.SOMEONE);
+        assertThat(kitchen.came()).isEqualTo(1);
+        assertThat(living.is()).isNotEqualTo(Presence.Is.SOMEONE);
+        assertThat(living.came()).isZero();
     }
 
     /** A tracker now and then makes up someone walking through an empty room; the range radar beside it feels nothing. */
@@ -272,6 +276,189 @@ class RoomSensorsTest {
         timer.fire();
         assertThat(switched(false)).as("they are in the kitchen, whatever the living room's radar feels").containsExactly("Living room");
         assertThat(room("Kitchen").present()).isTrue();
+    }
+
+    /** Doors of the example home that lead out of every sensor's sight: the bathroom's, in the kitchen's side wall, and the front door. */
+    static final double[] BATHROOM_DOOR = {4.0, 6.5, 4.0, 7.4}, FRONT_DOOR = {2.5, 8.7, 3.4, 8.7};
+    static final double[] BY_THE_BATHROOM_DOOR = {3.4, 7.0}, STEP_FROM_THE_BATHROOM_DOOR = {2.9, 7.3};
+
+    /** Someone stands in the kitchen for longer than a target a tracker makes up lasts, and then so still that its tracker drops them. */
+    void stoodUntilLost(double[] stepFrom, double[] spot) {
+        walks(COOKING, stepFrom, spot);
+        clock.pass(Presence.BRIEF);
+        walks(COOKING, stepFrom, spot);
+        radars.get(COOKING).lost();
+    }
+
+    /** No radar feels anyone in the kitchen for some seconds, every wait running out when it is due. */
+    void kitchenUnfelt(int seconds) {
+        for (int i = 0; i < seconds; i += 10) {
+            clock.pass(10);
+            nobodyStill(COOKING);
+            timer.fireDue();
+        }
+    }
+
+    Presence.Is kitchen() {
+        return home.now().rooms().get(FloorPlan.Room.KITCHEN).is();
+    }
+
+    /**
+     * Standing at the counter so still that the tracker drops them and the range radar feels an empty room, for minutes
+     * on end. Nobody was seen walking to a door: they are there.
+     */
+    @Test
+    void someoneLostAwayFromEveryWayOutKeepsTheirRoomLitWhileNoRadarFeelsThem() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        stoodUntilLost(STEP_FROM_COUNTER, COUNTER);
+        kitchenUnfelt(300);
+        assertThat(switched(false)).isEmpty();
+        assertThat(kitchen()).isEqualTo(Presence.Is.SOMEONE);
+    }
+
+    /** Lost a step from a door that leads out of sight they may have gone through it: the wait, as ever. */
+    @Test
+    void someoneLostBesideAWayOutIsWaitedForAsEver() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        stoodUntilLost(STEP_FROM_THE_BATHROOM_DOOR, BY_THE_BATHROOM_DOOR);
+        kitchenUnfelt(Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 10);
+        assertThat(switched(false)).containsExactly("Kitchen");
+    }
+
+    /** A home whose file names no ways out keeps nobody this way. */
+    @Test
+    void withNoWaysOutOnThePlanSomeoneLostIsWaitedForAsEver() {
+        stoodUntilLost(STEP_FROM_COUNTER, COUNTER);
+        kitchenUnfelt(Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 10);
+        assertThat(switched(false)).containsExactly("Kitchen");
+    }
+
+    /** Whoever is seen walking in another room since is them, or leaves it unknown who is where: no keeping the kitchen for that. */
+    @Test
+    void someoneLostIsNotKeptOnceAnyoneWalksElsewhere() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        stoodUntilLost(STEP_FROM_COUNTER, COUNTER);
+        kitchenUnfelt(120);
+        assertThat(switched(false)).isEmpty();
+        clock.pass(1);
+        walks(LIVING, STEP_FROM_SEAT, SEAT);
+        kitchenUnfelt(Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 10);
+        assertThat(switched(false)).contains("Kitchen");
+    }
+
+    /** A tracker made someone up for a second in the middle of the kitchen: nobody to keep. */
+    @Test
+    void someoneSeenForASecondOnlyIsNotKept() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        walks(COOKING, STEP_FROM_COUNTER, COUNTER);
+        radars.get(COOKING).lost();
+        kitchenUnfelt(Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 10);
+        assertThat(switched(false)).containsExactly("Kitchen");
+    }
+
+    /** The day a tracker does miss someone walking out, the room is not kept for good. */
+    @Test
+    void someoneLostIsNotKeptForEver() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        stoodUntilLost(STEP_FROM_COUNTER, COUNTER);
+        kitchenUnfelt(Presence.STAYS_MAX - 60);
+        assertThat(switched(false)).isEmpty();
+        kitchenUnfelt(60 + Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 10);
+        assertThat(switched(false)).containsExactly("Kitchen");
+    }
+
+    /**
+     * The room gave up someone nobody saw leave, and its tracker has someone moving where they were lost: them, moving
+     * again, and lit at once. Anyone turning up in the middle of a room otherwise has to come a good step first.
+     */
+    @Test
+    void someoneGivenUpWhoMovesAgainWhereTheyWereLostLightsTheRoomAtOnce() {
+        stoodUntilLost(STEP_FROM_COUNTER, COUNTER);
+        kitchenUnfelt(Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 10);
+        assertThat(switched(false)).containsExactly("Kitchen");
+        sees(COOKING, COUNTER);
+        clock.now = clock.now.plusMillis(200);
+        sees(COOKING, new double[] {COUNTER[0] + 0.1, COUNTER[1]});
+        assertThat(switched(true)).containsExactly("Kitchen", "Kitchen");
+    }
+
+    /** The same shuffle two metres from where they were lost is anybody: it waits to be believed, as ever. */
+    @Test
+    void someoneTurningUpAwayFromWhereTheyWereLostWaitsToBeBelieved() {
+        stoodUntilLost(STEP_FROM_COUNTER, COUNTER);
+        kitchenUnfelt(Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 10);
+        double[] away = {COUNTER[0] - 0.4, COUNTER[1] - 1.5 + 2.6};
+        sees(COOKING, away);
+        clock.now = clock.now.plusMillis(200);
+        sees(COOKING, new double[] {away[0] + 0.1, away[1]});
+        assertThat(switched(true)).containsExactly("Kitchen");
+    }
+
+    /** Once they were seen walking in another room, a shuffle where they were lost is no longer them for certain. */
+    @Test
+    void whereSomeoneWasLostIsForgottenOnceAnyoneWalksElsewhere() {
+        stoodUntilLost(STEP_FROM_COUNTER, COUNTER);
+        kitchenUnfelt(Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 10);
+        walks(LIVING, STEP_FROM_SEAT, SEAT);
+        radars.get(LIVING).lost();
+        clock.pass(5);
+        sees(COOKING, COUNTER);
+        clock.now = clock.now.plusMillis(200);
+        sees(COOKING, new double[] {COUNTER[0] + 0.1, COUNTER[1]});
+        assertThat(switched(true)).as("the kitchen is not lit a second time yet").containsOnlyOnce("Kitchen");
+    }
+
+    /**
+     * Out of the kitchen across the living room's end it shares, along it and back, as on the way past to a door there:
+     * never heading for the living room's own floor, and the living room stays dark.
+     */
+    @Test
+    void someoneOnlyPassingTheEndTheKitchenSharesDoesNotLightTheLivingRoom() {
+        walks(COOKING, STEP_FROM_COUNTER, COUNTER);
+        double x = 1.0, z = 6.6;
+        for (; z > 5.5; x += 0.15, z -= 0.05) {
+            bothSee(LIVING, COOKING, new double[] {x, z});
+        }
+        for (int i = 0; i < 5; i++, x += 0.15) {
+            bothSee(LIVING, COOKING, new double[] {x, z});
+        }
+        for (; z < 6.6; x -= 0.15, z += 0.05) {
+            bothSee(LIVING, COOKING, new double[] {x, z});
+        }
+        assertThat(switched(true)).containsExactly("Kitchen");
+        assertThat(home.now().rooms().get(FloorPlan.Room.LIVING_ROOM).came()).isZero();
+    }
+
+    /** Heading on into the living room from there lights it before they are on its own floor. */
+    @Test
+    void someoneHeadingIntoTheLivingRoomFromTheSharedEndLightsItOnTheWay() {
+        walks(COOKING, STEP_FROM_COUNTER, COUNTER);
+        double z = 6.9;
+        for (; switched(true).size() < 2 && z > 4.0; z -= 0.15) {
+            bothSee(LIVING, COOKING, new double[] {3.0, z});
+        }
+        assertThat(switched(true)).containsExactly("Kitchen", "Living room");
+        assertThat(z).as("still in the end the kitchen shares").isGreaterThan(FloorPlan.sharedFrom());
+    }
+
+    /**
+     * A tracker keeps an echo standing just inside the bathroom's wall, a step off the kitchen's floor. Dead still for
+     * seconds, it speaks for nobody: whoever was in the kitchen and walked off has left it.
+     */
+    @Test
+    void anEchoStandingJustOffTheKitchensFloorDoesNotKeepItLit() {
+        walks(COOKING, STEP_FROM_COUNTER, COUNTER);
+        sees(COOKING, 2, new double[] {4.2, 7.0});
+        clock.pass(Presence.ECHO_AFTER + 1);
+        walks(COOKING, STEP_FROM_COUNTER, new double[] {2.2, 6.4}, new double[] {2.2, 5.8}, new double[] {2.2, 5.2}, new double[] {2.2, 4.6},
+                new double[] {2.2, 4.0});
+        radars.get(COOKING).lost(1);
+        walks(LIVING, new double[] {2.0, 3.4}, STEP_FROM_SEAT, SEAT);
+        assertThat(room("Kitchen").waiting()).as("gone to the couch, the echo or not").isTrue();
+        clock.pass(Reflex.DEFAULT_OFF_AFTER);
+        nobodyStill(COOKING);
+        timer.fire();
+        assertThat(switched(false)).contains("Kitchen");
     }
 
     /** Each room is held by its own radar: someone sitting still in the kitchen, whom every tracker lost. */
@@ -565,7 +752,7 @@ class RoomSensorsTest {
             sees(SLEEPING, 2, new double[] {6.0 + (i % 2) * 0.05, 3.7});
             clock.now = clock.now.plusMillis(200);
         }
-        assertThat(home.now().people()).as("read as two").hasSize(2);
+        assertThat(home.now().people()).as("the tracker reads two, and its second target has not earned being someone").hasSize(1);
         radars.get(SLEEPING).lost(2);
         walks(SLEEPING, new double[] {5.7, 2.8}, new double[] {5.1, 2.8}, new double[] {4.5, 2.8});
         radars.get(SLEEPING).lost();

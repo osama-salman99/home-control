@@ -47,6 +47,25 @@ public class ExampleHome implements BeforeAllCallback, BeforeEachCallback {
         Home.use(new Home(HOME.zone(), HOME.location(), HOME.plan(), HOME.sensor(), HOME.otherSensors(), HOME.stand(), HOME.rest(), spots, HOME.furniture()));
     }
 
+    /** Puts the example home in force with doors that lead out of every sensor's sight, each as {x1, z1, x2, z2} on the plan. */
+    public static void waysOut(double[]... doors) {
+        Home.Plan p = HOME.plan();
+        plan(new Home.Plan(p.width(), p.depth(), p.inner(), p.bedroomWall(), p.bedroomEnd(), p.bathroomWall(), p.door(), p.seenThroughWall(),
+                p.sharedFrom(), List.of(doors), p.walls(), p.glazing(), p.areas(), p.machines(), p.otherRooms()));
+    }
+
+    /** Puts the example home in force with the bedroom's door elsewhere along its wall. */
+    public static void doorAt(double from, double to) {
+        Home.Plan p = HOME.plan();
+        plan(new Home.Plan(p.width(), p.depth(), p.inner(), p.bedroomWall(), p.bedroomEnd(), p.bathroomWall(), new double[] {from, to},
+                p.seenThroughWall(), p.sharedFrom(), p.waysOut(), p.walls(), p.glazing(), p.areas(), p.machines(), p.otherRooms()));
+    }
+
+    private static void plan(Home.Plan plan) {
+        Home.use(new Home(HOME.zone(), HOME.location(), plan, HOME.sensor(), HOME.otherSensors(), HOME.stand(), HOME.rest(), HOME.sensorSpots(),
+                HOME.furniture()));
+    }
+
     private static String read(String resource) {
         try (InputStream in = ExampleHome.class.getClassLoader().getResourceAsStream(resource)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

@@ -88,6 +88,24 @@ public class People {
     static final double NEARBY = 2.0, CLOSE = 0.8;
     /** How far (m) one who parted from someone must be from everybody else to count: any closer a tracker reads one body twice. */
     static final double APART = 1.2;
+    /**
+     * How long (ms) after a tracker's target jumped away or went the next one it shows is looked at as the same body going on,
+     * and how far (m) from where that was it may then be, besides what it walks meanwhile. A tracker renumbers its targets:
+     * the one it had someone in jumps to an echo metres away, and they turn up in another a moment later.
+     */
+    static final long CARRIED = 1000;
+    static final double HOP = 0.5;
+    /**
+     * How far (m) from where it was first seen, and for how long (ms), a tracker's second target has to have gone before it
+     * is another person, unless another sensor has it too, within {@link #AGREED} (m) for {@link #LASTS}. One person is read
+     * twice by one tracker for half a minute on end, off a wall: such an echo moves a step and then stands (measured: 0.9 m
+     * in 1.4 s at most), and two trackers' echoes are never in one spot.
+     */
+    static final double EARN = 1.5;
+    static final long EARNED = 3000;
+    static final double AGREED = 1.0;
+    /** How long (ms) the sensor closest to someone, or two, must see them move for them to be real: a target a tracker makes up lasts 1.3 s. */
+    static final long REAL = 3000;
     /** The tracker's rated reach (m), and how far to either side it sees (degrees). */
     static final double REACH = 6;
     static final double SIDE = 60;
@@ -198,6 +216,21 @@ public class People {
         boolean counted, ghost, known;
         /** Whether they were first seen beside someone else, whether they last moved right beside someone, and whether that is a target left behind. */
         boolean offshoot, close, left;
+        /** Whether one tracker alone has them, as one more target beside somebody it has already, and whether they have shown to be a person of their own. */
+        boolean second, proven;
+        /** Where they were first seen, and since when two sensors have had them in one spot. */
+        double bornX = Double.NaN, bornZ;
+        long agreed = -1;
+        /** Since when the sensor closest to them, or two, have seen them move, and whether that was for {@link #REAL} once: no target a tracker made up. */
+        long vouched = -1;
+        boolean real;
+        /** Whether a target within its tracker's reach has placed them, and where it last did. */
+        boolean placed;
+        double nearX, nearZ;
+        /** Whoever was right beside them when they last moved without counting yet: them walking on, if this one then stands dead still. */
+        Body passer;
+        /** Where and when each sensor's tracker last let go of them: {x, z, t} by sensor. */
+        final Map<Integer, double[]> gone = new HashMap<>();
         double x, z;
         double[] spread;
         Pose pose = new Pose();
@@ -238,6 +271,17 @@ public class People {
             return ghost || left || !tracks.isEmpty() && tracks.stream().allMatch(k -> k.far);
         }
 
+        /** Whether they are a tracker's second target that has not shown to be a person yet. */
+        boolean unproven() {
+            return second && !proven;
+        }
+
+        /** Whether a sensor's tracker holds them, or did until a moment ago. */
+        boolean heldBy(int sensor, long t) {
+            double[] g = gone.get(sensor);
+            return tracks.stream().anyMatch(k -> k.sensor == sensor) || g != null && t - g[2] <= CARRIED;
+        }
+
         /**
          * Half way between their targets. The last one to move is where they are for certain; one that stands still
          * counts too while it is close to that and they do not walk, else it was left behind. One from beyond its
@@ -248,10 +292,20 @@ public class People {
             if (last == null) {
                 return;
             }
+            if (last.far && placed && Math.hypot(last.x - nearX, last.z - nearZ) > SPOT) {
+                // Only targets from beyond their trackers' reach are left, away from where a better one had them: they are where that was.
+                by = tracks.stream().map(k -> k.sensor).collect(Collectors.toSet());
+                return;
+            }
             boolean walks = last.walks(t);
             List<Track> of = tracks.stream().filter(k -> k == last || k.far == last.far && (k.live(t) || !walks && off(k, last) <= JOIN)).toList();
             x = of.stream().mapToDouble(k -> k.x).average().orElse(0);
             z = of.stream().mapToDouble(k -> k.z).average().orElse(0);
+            if (!last.far) {
+                placed = true;
+                nearX = x;
+                nearZ = z;
+            }
             spread = new double[3];
             for (Track k : of) {
                 double[] s = k.spread();
@@ -266,6 +320,10 @@ public class People {
                 spotX = x;
                 spotZ = z;
                 still = t;
+            }
+            if (Double.isNaN(bornX)) {
+                bornX = x;
+                bornZ = z;
             }
         }
     }
@@ -409,15 +467,21 @@ public class People {
         }
         tracks.values().removeIf(k -> now.get(k.sensor * 10 + k.slot) != k);
         for (Body b : bodies) {
+            for (Track k : b.tracks) {
+                if (tracks.get(k.sensor * 10 + k.slot) != k) {
+                    b.gone.put(k.sensor, new double[] {k.x, k.z, t});
+                }
+            }
             b.tracks.removeIf(k -> tracks.get(k.sensor * 10 + k.slot) != k);
         }
         tracks.putAll(now);
     }
 
-    /** Marks the targets beyond their tracker's reach where another sensor should see better. */
+    /** Marks the targets beyond their tracker's reach where another sensor should see better, or that are in no room at all. */
     private void reach(Map<Integer, Placement> on) {
         for (Track k : tracks.values()) {
-            k.far = k.range() > REACH && on.entrySet().stream().anyMatch(e -> e.getKey() != k.sensor && covers(e.getValue(), k.x, k.z));
+            k.far = k.range() > REACH && (FloorPlan.room(new double[] {k.x, k.z}) == FloorPlan.Room.NONE
+                    || on.entrySet().stream().anyMatch(e -> e.getKey() != k.sensor && covers(e.getValue(), k.x, k.z)));
         }
     }
 
@@ -524,6 +588,8 @@ public class People {
                     keep.since = Math.min(keep.since, gone.since);
                     keep.born = Math.min(keep.born, gone.born);
                     keep.offshoot &= gone.offshoot;
+                    keep.proven |= gone.proven;
+                    keep.real |= gone.real;
                     keep.place(t);
                     bodies.remove(gone);
                     if (gone == a) {
@@ -541,6 +607,11 @@ public class People {
             return Double.MAX_VALUE;
         }
         double far = Math.hypot(k.x - b.x, k.z - b.z);
+        double[] g = b.gone.get(k.sensor);
+        if (g != null && t - g[2] <= CARRIED && b.tracks.stream().noneMatch(o -> o.sensor == k.sensor)) {
+            // Its own tracker let go of them a moment ago: its next target is them where they were, or it is not them.
+            return Math.hypot(k.x - g[0], k.z - g[1]) <= HOP + PACE * (t - g[2]) / 1000 ? 0 : Double.MAX_VALUE;
+        }
         for (Track o : b.tracks) {
             if (o.sensor == k.sensor) {
                 double d = Math.hypot(k.x - o.x, k.z - o.z);
@@ -556,10 +627,22 @@ public class People {
         return d <= JOIN || !b.live(t) && far <= STRIDE + PACE * (t - b.moved()) / 1000 ? d : Double.MAX_VALUE;
     }
 
-    /** Whether one sensor sees both of them at once; for someone new, whether it does so now, not in a target left behind. */
+    /**
+     * Whether one sensor sees both of them at once; for someone new, whether it does so now, not in a target left behind. And
+     * whether one is what a tracker's target jumped to as it let go of the other: an echo, never them.
+     */
     private static boolean clash(Body a, Body b, long t, boolean fresh) {
-        return a.tracks.stream().anyMatch(k -> b.tracks.stream().anyMatch(o -> o.sensor == k.sensor && !(k.far && o.far)
+        return jumped(a, b, t) || jumped(b, a, t) || a.tracks.stream().anyMatch(k -> b.tracks.stream().anyMatch(o -> o.sensor == k.sensor && !(k.far && o.far)
                 && (!fresh || k.live(t) && o.live(t)) && Math.hypot(k.x - o.x, k.z - o.z) > TWIN));
+    }
+
+    /** Whether a tracker that held {@code a} until a moment ago now holds {@code b} somewhere they cannot have got to. */
+    private static boolean jumped(Body a, Body b, long t) {
+        return b.tracks.stream().anyMatch(k -> {
+            double[] g = a.gone.get(k.sensor);
+            return g != null && t - g[2] <= CARRIED && a.tracks.stream().noneMatch(o -> o.sensor == k.sensor)
+                    && Math.hypot(k.x - g[0], k.z - g[1]) > HOP + PACE * (t - g[2]) / 1000;
+        });
     }
 
     /**
@@ -592,9 +675,16 @@ public class People {
             if (!b.tracks.isEmpty() && b.moved() == t) {
                 // Judged as it last moves, not after: by then whoever left it there is a step further.
                 b.close = bodies.stream().anyMatch(o -> o != b && o.counted && !o.tracks.isEmpty() && Math.hypot(o.x - b.x, o.z - b.z) <= CLOSE);
+                b.passer = !b.counted ? null : bodies.stream().filter(o -> o != b && !o.counted && o.live(t)
+                        && Math.hypot(o.x - b.x, o.z - b.z) <= CLOSE).findFirst().orElse(null);
             }
-            b.left = (b.close || b.offshoot) && !b.known && !b.tracks.isEmpty() && !b.live(t) && (b.left || t - b.moved() >= LEFT
-                    && bodies.stream().anyMatch(o -> o.counted && !o.doubtful() && (b.close || o.born < b.born) && o.live(t)));
+            if (b.passer != null && !bodies.contains(b.passer)) {
+                b.passer = null;
+            }
+            // Left by somebody who counts, or by a target that did not count yet and now walks on: that one is them.
+            b.left = (b.close || b.offshoot || b.passer != null) && !b.known && !b.tracks.isEmpty() && !b.live(t) && (b.left || t - b.moved() >= LEFT
+                    && bodies.stream().anyMatch(o -> !o.doubtful() && o.live(t)
+                            && (o.counted ? b.close || o.born < b.born || o == b.passer : o == b.passer && o.walked)));
         }
     }
 
@@ -616,30 +706,60 @@ public class People {
             if (!b.tracks.isEmpty()) {
                 b.seen = t;
             }
-            if (b.doubtful() || !b.counted && b.offshoot && bodies.stream()
-                    .anyMatch(o -> o.counted && !o.doubtful() && Math.hypot(o.x - b.x, o.z - b.z) < APART)) {
+            boolean sure = vouched(b, on, t);
+            b.vouched = !sure ? -1 : b.vouched < 0 ? t : b.vouched;
+            b.real |= sure && t - b.vouched >= REAL;
+            b.second = !b.counted && extra(b, t);
+            if (b.second && !b.proven && !b.tracks.isEmpty()) {
+                boolean agree = b.tracks.stream().anyMatch(k -> k.live(t) && b.tracks.stream()
+                        .anyMatch(o -> o.sensor != k.sensor && o.live(t) && Math.hypot(k.x - o.x, k.z - o.z) <= AGREED));
+                b.agreed = !agree ? -1 : b.agreed < 0 ? t : b.agreed;
+                b.proven = agree && t - b.agreed >= LASTS || t - b.born >= EARNED && Math.hypot(b.x - b.bornX, b.z - b.bornZ) >= EARN;
+            }
+            if (b.doubtful() || !b.counted && (b.unproven() || b.offshoot && bodies.stream()
+                    .anyMatch(o -> o.counted && !o.doubtful() && Math.hypot(o.x - b.x, o.z - b.z) < APART))) {
+                b.since = t;
+            }
+            // Someone new is seen moving: a target that stands dead still from the start was left there by a tracker.
+            if (!b.counted && !b.live(t) && bodies.stream().anyMatch(o -> o != b && o.counted && !o.doubtful())) {
                 b.since = t;
             }
         }
         // Nobody that counted is seen any more, and someone else is: them, further on. No need to wait.
-        List<Body> tracked = bodies.stream().filter(b -> !b.tracks.isEmpty() && !b.doubtful()).toList();
+        List<Body> tracked = bodies.stream().filter(b -> !b.tracks.isEmpty() && !b.doubtful() && !(b.unproven() && !b.counted)).toList();
         boolean moved = !tracked.isEmpty() && tracked.stream().noneMatch(b -> b.counted);
         for (Body b : List.copyOf(bodies)) {
             if (b.tracks.isEmpty() && (moved || !b.counted || t - b.seen >= Math.min(KEPT, b.seen - b.since))) {
                 bodies.remove(b);
                 if (b.shown >= 0 && !b.walked) {
-                    resting.lost(new Resting.Seen(b.id, b.x, b.z, b.shown), b.by, b.pose, b.still, b.stirred, b.seen, bodies.stream().filter(o -> o.shown >= 0)
-                            .map(o -> new Resting.Seen(o.id, o.x, o.z, o.shown)).toList());
+                    resting.lost(seen(b), b.real, b.by, b.pose, b.still, b.stirred, b.seen, bodies.stream().filter(o -> o.shown >= 0)
+                            .map(People::seen).toList());
                 }
             }
         }
         // Whoever turns up as someone else is lost is them: the number only grows for someone who lasts.
         List<Body> some = bodies.stream().filter(b -> b.counted && !b.doubtful()).toList();
+        boolean first = some.isEmpty() && bodies.stream().noneMatch(o -> o.counted && o.tracks.isEmpty());
         for (Body b : bodies) {
-            if (!b.counted && !b.doubtful() && (some.isEmpty() || t - b.since >= (afar(b, some, on, t) ? LASTS_AFAR : LASTS))) {
+            // While somebody rests, one the closest sensor does not see is taken for them getting up only once it has lasted.
+            long lasts = resting.any() && b.vouched < 0 ? MISSED : first ? 0 : afar(b, some, on, t) ? LASTS_AFAR : LASTS;
+            if (!b.counted && !b.doubtful() && (first || !b.unproven()) && t - b.since >= lasts) {
                 b.counted = true;
             }
         }
+    }
+
+    /** Whether the sensor closest to someone sees them move now, or two do, or none should see them better. */
+    private static boolean vouched(Body b, Map<Integer, Placement> on, long t) {
+        List<Integer> by = b.tracks.stream().filter(k -> k.live(t) && !k.far).map(k -> k.sensor).distinct().toList();
+        Integer n = closest(on, b);
+        return by.size() > 1 || !by.isEmpty() && (n == null || by.contains(n));
+    }
+
+    /** Whether one tracker alone has someone, beside somebody who counts that it has, or had until a moment ago, as well. */
+    private boolean extra(Body b, long t) {
+        List<Integer> by = b.tracks.stream().filter(k -> !k.far).map(k -> k.sensor).distinct().toList();
+        return by.size() == 1 && bodies.stream().anyMatch(o -> o != b && o.counted && !o.doubtful() && o.heldBy(by.getFirst(), t));
     }
 
     /** Whether someone new is nobody that was there: well away from all of them, and seen by the sensor closest to them. */
@@ -654,7 +774,8 @@ public class People {
         // Only ghosts: something made them, so one of them stands for someone, unless that is someone who went to rest since.
         Body ghost = !some.isEmpty() ? null
                 : bodies.stream().max(Comparator.comparing((Body b) -> b.counted).thenComparingLong(b -> -b.since)).orElse(null);
-        if (ghost != null && (ghost.live(t) || ghost.moved() >= resting.lost())) {
+        // Not at once while somebody rests and the sensor closest to it does not see it: it may be a target a tracker made up for a moment.
+        if (ghost != null && (ghost.live(t) || ghost.moved() >= resting.lost()) && !(resting.any() && ghost.vouched < 0 && t - ghost.born < MISSED)) {
             some = List.of(ghost);
         }
         List<Resting.Rest> rests = rests(on, some, t);
@@ -704,14 +825,19 @@ public class People {
             }
             by.put(b.id, b);
         }
-        return resting.now(on, some.stream().map(b -> new Resting.Seen(b.id, b.x, b.z, b.shown)).toList(), t, (s, r) -> {
+        return resting.now(on, some.stream().map(People::seen).toList(), t, (s, r) -> {
             Body b = by.get(s.id());
             b.id = r.id;
+            b.real |= r.real;
             if (Math.hypot(b.x - r.x, b.z - r.z) <= SPOT) {
                 b.still = Math.min(b.still, r.still);
                 b.pose = r.pose;
             }
         });
+    }
+
+    private static Resting.Seen seen(Body b) {
+        return new Resting.Seen(b.id, b.x, b.z, b.shown);
     }
 
     private static double round(double v) {

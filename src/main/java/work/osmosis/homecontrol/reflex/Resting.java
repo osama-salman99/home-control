@@ -21,7 +21,8 @@ import work.osmosis.homecontrol.sensor.Reading;
  * of one that saw them last (it may have done so through a wall, and better), feels someone that far away ({@link #felt}), averaged over a few seconds: a sleeper is at times felt so
  * faintly that no single reading tells, and an empty room gives a stray strong one.
  *
- * <p>Someone seen again at the spot is them getting up. Someone new seen elsewhere may be them too, having walked there
+ * <p>Where nobody gets away unseen they stay unfelt too ({@link #stays}): standing at the kitchen counter both radars
+ * lose a person for minutes. Someone seen again at the spot is them getting up. Someone new seen elsewhere may be them too, having walked there
  * unseen: then they do not count until the spot has been felt for {@link #SURE} longer, with nobody else about at the same
  * distance from that radar. Not so with company: once two were clearly there at once, somebody seen elsewhere is the other
  * one, and it is better to count a chair for a moment than to lose a guest who sleeps.
@@ -82,6 +83,10 @@ final class Resting {
         /** When the trackers lost them. */
         final long lost;
         long felt, doubt = -1;
+        /** Since when someone else has been seen who may be them, or -1: a spot nobody feels is theirs until that one has lasted. */
+        long strange = -1;
+        /** Whether the sensor closest to them, or two, saw them for longer than a target a tracker makes up lasts. */
+        final boolean real;
         /** Whether it is open if they are still there: just lost, seen up again, or perhaps someone seen elsewhere. */
         boolean open = true, shown = true;
         /** Whether somebody was seen there since. */
@@ -89,7 +94,8 @@ final class Resting {
         /** Who was seen there last. */
         int up;
 
-        Rest(int id, double x, double z, Set<Integer> saw, Pose pose, long still, long t) {
+        Rest(int id, double x, double z, Set<Integer> saw, Pose pose, long still, long t, boolean real) {
+            this.real = real;
             this.id = id;
             this.x = x;
             this.z = z;
@@ -174,11 +180,32 @@ final class Resting {
         return e == null ? 0 : Math.min(MOST, e);
     }
 
-    /** Whoever the trackers lost: since when they were still, when they last moved and were last seen, and who else was about then. */
-    void lost(Seen who, Set<Integer> saw, Pose pose, long still, long stirred, long seen, List<Seen> about) {
+    /**
+     * For how long (ms) someone who went still at a spot is there with no radar feeling them: nobody leaves without walking,
+     * and a tracker sees whoever walks. So they were really seen, and the spot is away from every way out of the sensors'
+     * sight: in the bedroom its door, elsewhere the doors the plan names. The room's own rule holds it as long ({@link Presence}).
+     */
+    private static long stays(Rest r) {
+        double[] spot = {r.x, r.z};
+        if (!r.real) {
+            return 0;
+        }
+        if (FloorPlan.room(spot) == FloorPlan.Room.BEDROOM) {
+            return FloorPlan.toDoor(spot) > Presence.DOOR_LEFT ? Presence.STILL_ALONE_MAX * 1000L : 0;
+        }
+        return FloorPlan.keptIn(spot) ? Presence.STAYS_MAX * 1000L : 0;
+    }
+
+    /** Whether anyone rests. */
+    boolean any() {
+        return !rests.isEmpty();
+    }
+
+    /** Whoever the trackers lost: whether they were really seen, since when they were still, when they last moved and were last seen, and who else was about then. */
+    void lost(Seen who, boolean real, Set<Integer> saw, Pose pose, long still, long stirred, long seen, List<Seen> about) {
         int id = who.id();
         double x = who.x(), z = who.z();
-        Rest r = new Rest(id, x, z, saw, pose, still, seen);
+        Rest r = new Rest(id, x, z, saw, pose, still, seen, real);
         about.stream().filter(s -> s.id() != id && stirred - Math.max(s.since(), who.since()) >= TOGETHER).forEach(s -> r.others.add(s.id()));
         // One that did not count any more was them before they were seen here again.
         rests.removeIf(o -> o.id == id || !r.others.contains(o.id) && Math.hypot(o.x - x, o.z - z) <= BACK);
@@ -228,6 +255,9 @@ final class Resting {
             }
             Seen up = back.entrySet().stream().filter(e -> e.getValue() == r).map(Map.Entry::getKey).findFirst().orElse(null);
             List<Seen> strangers = seen.stream().filter(s -> !r.others.contains(s.id())).toList();
+            if (up != null || strangers.isEmpty()) {
+                r.strange = -1;
+            }
             if (up != null) {
                 if (r.up != up.id()) {
                     same.accept(up, r);
@@ -240,10 +270,13 @@ final class Resting {
             } else if (!strangers.isEmpty() && (!two || r.met)) {
                 r.open = true;
                 r.shown = false;
+                if (r.strange < 0) {
+                    r.strange = t;
+                }
                 if (r.doubt < 0 || theirs && !two) {
                     r.doubt = t;
                 }
-                if (t - r.felt >= (two && theirs ? EITHER : GONE)) {
+                if (t - Math.max(r.felt, r.strange) >= (two && theirs ? EITHER : GONE)) {
                     rests.remove(r);
                 } else if (t - r.doubt >= (two ? SURE_TWO : SURE)) {
                     // They are still there and so is whoever is seen: two people.
@@ -262,8 +295,10 @@ final class Resting {
                     r.doubt = t;
                 }
                 r.open &= t - r.doubt < SURE_TWO;
-                r.shown = !r.open || felt;
-                if (t - r.felt >= (two && theirs ? EITHER : r.open ? GONE : QUIET)) {
+                // Unfelt, they are there all the same where nobody gets away unseen; not with company, when it may be the other one who left.
+                boolean stays = !two && t - r.felt < stays(r);
+                r.shown = !r.open || felt || stays;
+                if (!stays && t - r.felt >= (two && theirs ? EITHER : r.open ? GONE : QUIET)) {
                     rests.remove(r);
                 }
             }

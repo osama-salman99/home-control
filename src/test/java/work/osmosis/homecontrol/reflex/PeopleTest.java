@@ -52,6 +52,119 @@ class PeopleTest {
                 before == null ? null : before.range(), null));
     }
 
+    /** A sensor's tracker holds people in the targets it numbers so: {number, x, z} each, on the floor. */
+    void holds(int sensor, double[]... targets) {
+        List<Reading.Target> list = new java.util.ArrayList<>();
+        for (double[] at : targets) {
+            double[] t = hangs.get(sensor).sees(at[1], at[2]);
+            list.add(new Reading.Target((int) at[0], t[0], t[1], 0, 0.36));
+        }
+        Reading before = says.get(sensor);
+        says.put(sensor, new Reading(true, Instant.ofEpochMilli(now), new Reading.Tracker(!list.isEmpty(), false, false, list),
+                before == null ? null : before.range(), null));
+    }
+
+    /** Doors of the example home that lead out of every sensor's sight: the bathroom's, in the kitchen's side wall, and the front door. */
+    static final double[] BATHROOM_DOOR = {4.0, 6.5, 4.0, 7.4}, FRONT_DOOR = {2.5, 8.7, 3.4, 8.7};
+
+    /** Someone stands at the kitchen counter until its tracker drops them; the range radar feels them a little longer, then an empty room. */
+    void standsAtTheCounter(double seenFor) {
+        sees(1);
+        sees(2);
+        sees(3);
+        pass(seenFor, () -> sees(3, 2.0 + sway(), 7.6));
+        pass(10, () -> feels(3, 2.0, 7.6, 60));
+        sees(3);
+        pass(5, () -> feels(3, 2.0, 7.6, 60));
+        pass(300, () -> feels(3, 2.0, 7.6, 4));
+    }
+
+    /** Standing at the counter both radars lose a person for minutes. Nobody leaves without walking, and nobody was seen walking. */
+    @Test
+    void someoneWhoWentStillAwayFromEveryWayOutIsThereUnfeltToo() {
+        work.osmosis.homecontrol.home.ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        standsAtTheCounter(5);
+        assertThat(people.now()).singleElement().satisfies(p -> {
+            assertThat(p.room()).isEqualTo(KITCHEN);
+            assertThat(p.held()).isTrue();
+            assertThat(p.z()).isCloseTo(7.6, org.assertj.core.data.Offset.offset(0.05));
+        });
+    }
+
+    /** A home whose file names no ways out cannot tell: unfelt is gone, as ever. */
+    @Test
+    void someoneUnfeltIsLetGoWhereThePlanNamesNoWaysOut() {
+        standsAtTheCounter(5);
+        assertThat(people.now()).isEmpty();
+    }
+
+    /** What a tracker made up for a moment is nobody to keep. */
+    @Test
+    void someoneHardlySeenIsNotKeptUnfelt() {
+        work.osmosis.homecontrol.home.ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        standsAtTheCounter(1.4);
+        assertThat(people.now()).isEmpty();
+    }
+
+    /**
+     * A tracker renumbers its targets: the one it had someone in jumps to an echo metres away and stands there, and they
+     * go on in another a moment later. One person all along, where they walk.
+     */
+    @Test
+    void aTrackerThatRenumbersItsTargetsHasNobodyNewAndLosesNobody() {
+        double[] z = {1.0};
+        pass(3, () -> holds(1, new double[] {1, 2.0, z[0] += 0.1}));
+        int id = people.now().getFirst().id();
+        pass(0.4, () -> holds(1, new double[] {1, 4.5, 1.2}));
+        pass(6, () -> {
+            holds(1, new double[] {1, 4.5, 1.2}, new double[] {2, 2.0, z[0] = Math.min(4.5, z[0] + 0.1)});
+            assertThat(people.now()).as("at %s", now).singleElement().satisfies(p -> assertThat(p.id()).isEqualTo(id));
+        });
+        assertThat(people.now().getFirst().z()).isCloseTo(4.5, org.assertj.core.data.Offset.offset(0.1));
+        assertThat(people.now().getFirst().x()).isCloseTo(2.0, org.assertj.core.data.Offset.offset(0.1));
+    }
+
+    /**
+     * The tracker closest to someone drops them as they stand, and one from beyond its reach goes on showing a target
+     * that drifts off: they are where the closer one had them, not walking after an echo.
+     */
+    @Test
+    void someoneOnlyAFarTrackerStillShowsStaysWhereTheCloserOneHadThem() {
+        double[] z = {2.6};
+        pass(3, () -> {
+            sees(1, 2.0 + sway(), 2.0);
+            sees(2, 2.0 + sway(), 2.6);
+        });
+        sees(1);
+        pass(6, () -> sees(2, 2.0 + sway(), z[0] = Math.min(4.4, z[0] + 0.1)));
+        assertThat(people.now()).singleElement().satisfies(p -> {
+            assertThat(p.z()).as("no further than a far tracker is out anyway").isLessThan(2.0 + People.SPOT + 0.05);
+            assertThat(p.room()).isEqualTo(LIVING_ROOM);
+        });
+    }
+
+    /**
+     * Asleep and for a while not felt, when a tracker in another room makes somebody up for a second where its own
+     * room's sensor sees nobody. That is not them having got up: they are in bed, before and after.
+     */
+    @Test
+    void aTargetMadeUpForAMomentIsNotASleeperWhoGotUp() {
+        goesToSleep();
+        pass(20, () -> feels(2, 7.5, 2.5, 4));
+        pass(1.4, () -> {
+            sees(3, 2.0 + sway(), 3.0);
+            feels(2, 7.5, 2.5, 4);
+        });
+        sees(3);
+        pass(60, () -> {
+            feels(2, 7.5, 2.5, 14);
+            assertThat(people.now()).as("at %s", now).singleElement().satisfies(p -> {
+                assertThat(p.room()).isEqualTo(BEDROOM);
+                assertThat(p.held()).isTrue();
+            });
+        });
+    }
+
     /** What a sensor's range radar feels of someone still at a floor spot, and only a room's murmur everywhere else. */
     void feels(int sensor, double x, double z, int strength) {
         Placement p = hangs.get(sensor);
@@ -166,14 +279,17 @@ class PeopleTest {
         pass(3, () -> sees(1, 2.0 + sway(), 2.0));
         double[] x = {3.0};
         pass(2.4, () -> sees(1, 2.0 + sway(), 2.0, x[0] += 0.06, 2.0));
-        assertThat(people.now()).as("it may be someone who came in").hasSize(2);
+        assertThat(people.now()).as("one tracker's second target, a step from where it turned up, is nobody yet").hasSize(1);
         pass(2.2, () -> sees(1, 2.0 + sway(), 2.0, x[0], 2.0));
         pass(20, () -> {
             sees(1, 2.0 + sway(), 2.0, x[0], 2.0);
             assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.x()).isCloseTo(2.0, org.assertj.core.data.Offset.offset(0.1)));
         });
-        // It moves after all: someone, at once.
+        // It stirs again: still nobody. It walks off a good way after all: someone.
         pass(0.4, () -> sees(1, 2.0 + sway(), 2.0, x[0] + sway(), 2.0));
+        assertThat(people.now()).hasSize(1);
+        double[] z = {2.0};
+        pass(5, () -> sees(1, 2.0 + sway(), 2.0, x[0], z[0] += 0.1));
         assertThat(people.now()).hasSize(2);
     }
 
@@ -185,7 +301,7 @@ class PeopleTest {
         pass(3, () -> sees(1, 2.0 + sway(), 2.0));
         double[] z = {3.4};
         pass(2, () -> sees(1, 2.0 + sway(), 2.0, 2.0 + sway(), z[0]));
-        assertThat(people.now()).hasSize(2);
+        assertThat(people.now()).as("one tracker's second target that stands where it turned up is nobody yet").hasSize(1);
         pass(1.2, () -> sees(1, 2.0 + sway(), 2.0, 2.0, z[0] -= 0.15));
         pass(3, () -> sees(1, 2.0, 2.0, 2.0, z[0] += 0.2));
         pass(20, () -> {
@@ -205,8 +321,13 @@ class PeopleTest {
             sees(1, 2.0 + sway(), 2.0, 2.7 + sway(), 2.0);
             assertThat(people.now()).hasSize(1);
         });
-        pass(2, () -> sees(1, 2.0 + sway(), 2.0, 3.4 + sway(), 2.0));
+        // Further off, and another sensor has them there too: no echo of the first, which two trackers never put in one spot.
+        pass(4, () -> {
+            sees(1, 2.0 + sway(), 2.0, 3.4 + sway(), 2.0);
+            sees(2, 3.4 + sway(), 2.0);
+        });
         assertThat(people.now()).hasSize(2);
+        sees(2);
         pass(8, () -> {
             sees(1, 2.0 + sway(), 2.0, 2.7 + sway(), 2.0);
             assertThat(people.now()).as("two known people sitting down side by side stay two").hasSize(2);
@@ -331,10 +452,14 @@ class PeopleTest {
             sees(1, 2.0 + sway(), 2.0, 4.0 + sway(), 2.0);
             assertThat(people.now()).hasSize(1);
         });
-        // Who lasts is someone; who is gone for good is gone.
-        pass(1, () -> sees(1, 2.0 + sway(), 2.0, 4.0 + sway(), 2.0));
+        // Who lasts, and another sensor sees there too, is someone; who is gone for good is gone.
+        pass(4, () -> {
+            sees(1, 2.0 + sway(), 2.0, 4.0 + sway(), 2.0);
+            sees(2, 4.0 + sway(), 2.0);
+        });
         assertThat(people.now()).hasSize(2);
         sees(1);
+        sees(2);
         pass(2, () -> { });
         assertThat(people.now()).isEmpty();
     }
@@ -366,7 +491,10 @@ class PeopleTest {
         for (int i = 0; i < 100; i++) {
             assertThat(people.now()).hasSize(1);
         }
-        pass(1.6, () -> sees(1, 2.0 + sway(), 2.0, 4.0 + sway(), 2.0));
+        pass(4, () -> {
+            sees(1, 2.0 + sway(), 2.0, 4.0 + sway(), 2.0);
+            sees(2, 4.0 + sway(), 2.0);
+        });
         assertThat(people.now()).hasSize(2);
     }
 
@@ -729,7 +857,7 @@ class PeopleTest {
             sees(3, 2.02, 7.0, 3.6 + sway(), 6.9);
             feels(3, 2.0, 7.0, 60);
         });
-        assertThat(people.now()).as("the tracker shows two").hasSize(2);
+        assertThat(people.now()).as("the tracker shows two, but its second target has not earned being someone").hasSize(1);
         double[] t = hangs.get(3).sees(3.6, 6.9);
         pass(20, () -> {
             says.put(3, new Reading(true, Instant.ofEpochMilli(now), new Reading.Tracker(true, false, false,

@@ -48,6 +48,32 @@ class FloorPlanTest {
         assertThat(FloorPlan.clearlyAway(KITCHEN, new double[] {3.0, 4.8})).as("a hair short of it").isFalse();
     }
 
+    /** The plan names the doors that lead out of every sensor's sight; a step from one, someone may have gone through it. */
+    @Test
+    void someoneAwayFromEveryWayOutCannotHaveLeftUnseen() {
+        double[] counter = {2.0, 7.6};
+        assertThat(FloorPlan.keptIn(counter)).as("the plan names no ways out: nobody can tell").isFalse();
+        work.osmosis.homecontrol.home.ExampleHome.waysOut(new double[] {4.0, 6.5, 4.0, 7.4}, new double[] {2.5, 8.7, 3.4, 8.7});
+        assertThat(FloorPlan.keptIn(counter)).isTrue();
+        assertThat(FloorPlan.keptIn(new double[] {2.0, 2.0})).as("the couch").isTrue();
+        assertThat(FloorPlan.keptIn(new double[] {3.4, 7.0})).as("0.6 m from the bathroom's door").isFalse();
+        assertThat(FloorPlan.keptIn(new double[] {3.5, 8.3})).as("past the end of the bathroom's door, near all the same").isFalse();
+        assertThat(FloorPlan.keptIn(new double[] {2.9, 8.0})).as("0.7 m from the front door").isFalse();
+        assertThat(FloorPlan.keptIn(new double[] {2.8, 7.0})).as("more than a metre from both").isTrue();
+    }
+
+    /** A bedroom door that opens on the end the kitchen shares: whoever stops in the doorway is still under the kitchen's lights. */
+    @Test
+    void theDoorwayIsNearTheKitchenWhereItOpensOnTheEndTheKitchenShares() {
+        assertThat(FloorPlan.near(KITCHEN, new double[] {5.7, 2.8})).as("the example's door opens on the living room's own floor").isFalse();
+        work.osmosis.homecontrol.home.ExampleHome.doorAt(5.1, 5.9);
+        double[] inTheDoorway = {5.7, 5.5};
+        assertThat(FloorPlan.near(KITCHEN, inTheDoorway)).isTrue();
+        assertThat(FloorPlan.near(BEDROOM, inTheDoorway)).isTrue();
+        assertThat(FloorPlan.near(LIVING_ROOM, inTheDoorway)).isTrue();
+        assertThat(FloorPlan.near(KITCHEN, new double[] {6.4, 5.5})).as("well into the bedroom").isFalse();
+    }
+
     /** Walking in needs no margin, but the end the kitchen shares is no way into it. */
     @Test
     void someoneWalkingInHasEnteredOncePastTheLine() {

@@ -187,6 +187,13 @@ class ReflexTest {
             return !live().isEmpty();
         }
 
+        /** Runs the waits that have run out by the clock, and leaves the others waiting. */
+        void fireDue() {
+            List<Ticket> due = tickets.stream().filter(t -> !t.future().isCancelled() && !t.due().isAfter(clock.now)).toList();
+            tickets.removeAll(due);
+            due.forEach(t -> t.command().run());
+        }
+
         /** Runs every wait still live, in the order they were scheduled. */
         void fire() {
             List<Ticket> due = tickets.stream().filter(t -> !t.future().isCancelled()).toList();
@@ -1351,16 +1358,21 @@ class ReflexTest {
         assertThat(r.state().keptOn()).isNull();
     }
 
-    /** The plan names the living room's end by the kitchen as lighting both rooms. */
+    /**
+     * The plan names the living room's end by the kitchen as the kitchen's too. Whoever is only there, as on the way past
+     * it, is under the kitchen's lights; the living room waits for them to come further in.
+     */
     @Test
-    void someoneAtTheLivingRoomsKitchenEndLightsTheLivingRoomAndTheKitchen() {
+    void someoneAtTheLivingRoomsKitchenEndLightsTheKitchenOnly() {
         Reflex r = reflex("");
         radar.sees(false);
         at(SHARED_END);
-        assertThat(ons()).containsExactlyInAnyOrder("Living room", "Kitchen");
-        assertThat(room(r, "Living room").present()).isTrue();
+        assertThat(ons()).containsExactly("Kitchen");
+        assertThat(room(r, "Living room").present()).isFalse();
         assertThat(room(r, "Kitchen").present()).isTrue();
         assertThat(presence(() -> where).areas(sensors.reading())).as("still the living room on the map").containsExactly("LIVING_ROOM");
+        at(WELL_INSIDE);
+        assertThat(ons()).containsExactly("Kitchen", "Living room");
     }
 
     @Test
@@ -1377,12 +1389,12 @@ class ReflexTest {
     }
 
     @Test
-    void walkingFromTheKitchenToTheSharedEndKeepsBothOn() {
+    void walkingFromTheKitchenToTheSharedEndKeepsTheKitchenOnAndLeavesTheLivingRoomDark() {
         Reflex r = reflex("");
         radar.sees(false);
         at(KITCHEN);
         at(SHARED_END);
-        assertThat(ons()).containsExactly("Kitchen", "Living room");
+        assertThat(ons()).containsExactly("Kitchen");
         assertThat(room(r, "Kitchen").waiting()).isFalse();
         assertThat(room(r, "Kitchen").present()).isTrue();
     }
@@ -1392,13 +1404,14 @@ class ReflexTest {
         Reflex r = reflex("");
         radar.sees(false);
         at(new double[] {3.0, FloorPlan.sharedFrom() + 0.1});
-        assertThat(ons()).as("a hair past the line").containsExactly("Living room");
+        assertThat(ons()).as("a hair past the line they have come into neither yet").isEmpty();
         at(new double[] {3.0, FloorPlan.sharedFrom() + 0.4});
-        assertThat(ons()).containsExactly("Living room", "Kitchen");
+        assertThat(ons()).containsExactly("Kitchen");
         at(new double[] {3.0, FloorPlan.sharedFrom() - 0.1});
         assertThat(room(r, "Kitchen").waiting()).as("a hair back is no exit").isFalse();
         at(new double[] {3.0, FloorPlan.sharedFrom() - 0.4});
         assertThat(room(r, "Kitchen").waiting()).isTrue();
+        assertThat(ons()).as("on the living room's own floor").containsExactly("Kitchen", "Living room");
     }
 
     @Test

@@ -18,6 +18,14 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
     counts most; the others see through walls, confirm it, say the person is really next door, and stand in while it does not
     answer. Someone sitting still is felt by the range radar, and an echo that never moves is no arrival,
     nor is someone only one tracker sees while the range radar beside it feels nothing at all.
+  - **Nobody leaves without walking.** Someone standing still, as at a kitchen counter, can be lost by the tracker and
+    the range radar both, for minutes. Where the home file names the doors that lead out of the sensors' sight
+    (`waysOut`), someone who was seen for a few seconds and lost more than a metre from each of them is still there, felt
+    or not: the room stays lit until somebody is seen walking anywhere else, for half an hour at most. When they move
+    again where they were lost, that is them and not an arrival to wait and see about.
+  - **Passing is not coming in.** Where the living room's far end also counts for the kitchen (`sharedFrom`), someone
+    there is under the kitchen's lights. The living room lights once they head for its own floor, a second before
+    they are on it, not for someone crossing that end on the way between the kitchen and another door.
   - A room it cannot tell anything of is left as it is.
   - **Light ahead** lights the living room or the kitchen just before someone walks in, when two sensors agree on their path. If
     nobody comes in within 3 seconds it goes off again, and that way in is ignored for 30 seconds. It has its own switch, off until you switch it on.
@@ -31,8 +39,9 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
 - **Time of day.** A room the sensor switches on comes on at the level for the part of the day: full by day, less
   in the evening, just enough to find your way at night. Day follows the sun when the home's location is known,
   otherwise the clock.
-- **The sensor view.** The floor plan drawn to scale, in 3D, with each tracked person, the range radar's arc and a
-  day of recordings to scroll back through.
+- **The sensor view.** The floor plan drawn to scale, in 3D, with everyone at home, each person once however many
+  sensors see them (fainter while only held where they went still), the range radar's arc and a day of recordings to
+  scroll back through. Looking out of one sensor shows what that sensor itself has; so does each sensor's own tab.
 - **The calibration walk.** The page shows one dot after another on the floor plan; you stand on each for six seconds
   and every sensor is read. All sensors are then fitted together: which way each faces, how far it leans, and what its
   tracker reads wrong (distances a little short, people to the side too far to the side), also using every moment two of
@@ -49,10 +58,15 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   through its own place and followed from reading to reading, so one person held by several sensors counts once and a
   ghost target counts as nobody. Someone more counts after a second and a half, or half a second in another part of the
   home; one who turns up right beside somebody counts once they are 1.2 m from everybody, as a tracker often reads one
-  person twice. A target that parted from someone and stands dead still while they move on was left behind and counts as
+  person twice. One tracker's second target beside somebody it has already is nobody until it has earned being someone: another
+  sensor has it in the same spot for a second and a half, or it has walked a metre and a half from where it turned up.
+  A tracker that moves someone to another of its target numbers has nobody new, and what the old number jumped to is an
+  echo. A target from beyond its tracker's reach, where a closer sensor sees nothing, does not move anyone away from
+  where the closer one had them. A target that parted from someone and stands dead still while they move on was left behind and counts as
   nobody. One a room's own tracker misses still counts while the range radar beside it feels them. Someone standing at the
   line between two rooms stays in the one they walked into. The trackers lose whoever goes still; they stay where they were for as long as a range radar there feels them
-  (`Resting`), so someone asleep or on the couch is still on the plan, after a restart too: the last half hour of the
+  (`Resting`), and felt or not where nobody gets away unseen: in the bedroom away from its door, elsewhere a metre from every
+  way out the home file names. So someone asleep, on the couch or standing at the counter is still on the plan, after a restart too: the last half hour of the
   recordings tells who was there (`StillThere`). A sensor that stops answering is named on the plan
   by its room.
 - **For a 3D planner.** One other site (`HOME_SHARED_WITH`) may read the home with the visitor's own login
@@ -185,6 +199,7 @@ areas: the living room and the bedroom side by side along the window wall, and t
 | `door` | `[from, to]` along `z`: the gap in the bedroom wall. |
 | `seenThroughWall` | Optional `{"at", "upTo"}`: from the window wall up to `z = upTo`, the bedroom starts at `x = at` instead. A radar reads someone lying in a bed against a wall as a little on the near side of it. |
 | `sharedFrom` | Optional `z` from which the living room's far end also lights the kitchen. |
+| `waysOut` | Optional: the doors that lead out of every sensor's sight (a bathroom's, the front door), each `[x1, z1, x2, z2]`. Someone lost more than a metre from all of them is taken to be there still. With none named, nobody is kept that way. |
 | `walls` | Drawing only: `[x1, z1, x2, z2, thickness]` centre lines, door gaps left out. |
 | `glazing` | Drawing only: windows, `[x1, z1, x2, z2]`. |
 | `areas` | Drawing only: `{"id": "LIVING_ROOM"|"BEDROOM"|"KITCHEN", "name", "at": [x, z], "icon": [x, z]}`, where each area's name and icon stand. |

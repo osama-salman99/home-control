@@ -207,4 +207,50 @@ class PlannerSensorsTest {
             assertThat(sent.get(i)).as("an event that repeats the one before").isNotEqualTo(sent.get(i - 1));
         }
     }
+
+    /** The page's own stream, from the same sensors: after what each sensor sees, who is at home by all of them together. */
+    @Test
+    void thePagesStreamSaysWhoIsAtHomeAfterWhatEachSensorSees() throws Exception {
+        MvcResult r = mvc.perform(get("/api/sensors/live").cookie(SIGNED_IN)).andExpect(request().asyncStarted()).andReturn();
+        long until = System.currentTimeMillis() + 15_000;
+        JsonNode people;
+        do {
+            Thread.sleep(200);
+            List<String> lines = r.getResponse().getContentAsString().lines().toList();
+            assertThat(lines.getFirst()).isEqualTo("event:seen");
+            assertThat(lines).contains("event:people");
+            people = json.readTree(lines.get(lines.lastIndexOf("event:people") + 1).substring(5));
+        } while (people.isEmpty() && System.currentTimeMillis() < until);
+        r.getRequest().getAsyncContext().complete();
+        assertThat(people.isArray()).isTrue();
+        assertThat(people).isNotEmpty();
+        for (JsonNode p : people) {
+            assertThat(p.propertyNames()).containsExactlyInAnyOrder("id", "x", "z", "room", "held", "sensors", "posture");
+            assertThat(p.path("id").intValue()).isPositive();
+            assertThat(p.path("sensors")).isNotEmpty();
+        }
+    }
+
+    /** A past moment of the whole home, as the page's timeline reads it: what each sensor saw, and who was there. */
+    @Test
+    void aPastMomentOfTheHomeSaysWhoWasThereBesideWhatEachSensorSaw() throws Exception {
+        long until = System.currentTimeMillis() + 15_000;
+        JsonNode frames;
+        do {
+            Thread.sleep(200);
+            frames = json.readTree(mvc.perform(get("/api/sensors/history/frames?at=" + (System.currentTimeMillis() - 1500) + "&seconds=1")
+                    .cookie(SIGNED_IN)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        } while ((frames.isEmpty() || frames.get(0).path("people").isEmpty()) && System.currentTimeMillis() < until);
+        assertThat(frames).isNotEmpty();
+        for (JsonNode f : frames) {
+            assertThat(f.propertyNames()).containsExactlyInAnyOrder("at", "sensors", "people");
+            assertThat(f.path("sensors")).isNotEmpty();
+        }
+        JsonNode who = frames.get(0).path("people");
+        assertThat(who).isNotEmpty();
+        assertThat(who.get(0).propertyNames()).containsExactlyInAnyOrder("id", "x", "z", "room", "held", "sensors", "posture");
+        assertThat(json.readTree(mvc.perform(get("/api/sensors/history/frames?at=" + (System.currentTimeMillis() - 30 * DAY)).cookie(SIGNED_IN))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).findValues("people"))
+                .as("nobody is made up where nothing was recorded").allMatch(JsonNode::isEmpty);
+    }
 }

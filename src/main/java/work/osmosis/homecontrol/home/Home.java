@@ -90,7 +90,8 @@ public record Home(String zone, Location location, Plan plan, Placement sensor, 
      * bedroom wall ({@code [from, to]} along z). {@code seenThroughWall}, when given, moves the bedroom's edge to
      * {@code at} (x) from the window wall up to {@code upTo} (z): a radar reads someone lying in a bed against the wall
      * on the wall's far side. {@code sharedFrom}, when given, is where the living room's end begins that also lights
-     * the kitchen.
+     * the kitchen. {@code waysOut}, when given, are the doors that lead out of every sensor's sight (the front door, a
+     * bathroom's), each {@code [x1, z1, x2, z2]}: someone lost anywhere else in a room cannot have left it unseen.
      *
      * <p>The drawing ({@code width} by {@code depth} with the outer walls; {@code walls} as centre lines
      * {@code [x1, z1, x2, z2, thickness]} with the door gaps left out; {@code glazing} the same without thickness;
@@ -99,7 +100,7 @@ public record Home(String zone, Location location, Plan plan, Placement sensor, 
      */
     public record Plan(double width, double depth, double[] inner, double bedroomWall, double bedroomEnd,
                        double bathroomWall, double[] door, Seen seenThroughWall, Double sharedFrom,
-                       List<double[]> walls, List<double[]> glazing, List<Area> areas, double[] machines,
+                       List<double[]> waysOut, List<double[]> walls, List<double[]> glazing, List<Area> areas, double[] machines,
                        List<List<Object>> otherRooms) {
     }
 

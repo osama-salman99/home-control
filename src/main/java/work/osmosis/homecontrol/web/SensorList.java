@@ -2,12 +2,16 @@ package work.osmosis.homecontrol.web;
 
 import eu.osmosis.auth.core.RequiresPrivilege;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import work.osmosis.homecontrol.reflex.PastPeople;
+import work.osmosis.homecontrol.reflex.People;
 import work.osmosis.homecontrol.sensor.History;
 import work.osmosis.homecontrol.sensor.HomeAir;
 import work.osmosis.homecontrol.sensor.MoreSensors;
@@ -17,12 +21,18 @@ import work.osmosis.homecontrol.sensor.MoreSensors;
 @RequiresPrivilege(Access.VIEW)
 public class SensorList {
 
+    /** What every sensor saw at one moment, and who was at home then by all of them together, each person once. */
+    public record HomeThen(long at, List<MoreSensors.Live> sensors, List<SensorEvents.Who> people) {
+    }
+
     private final MoreSensors sensors;
     private final HomeAir air;
+    private final PastPeople past;
 
-    public SensorList(MoreSensors sensors, HomeAir air) {
+    public SensorList(MoreSensors sensors, HomeAir air, PastPeople past) {
         this.sensors = sensors;
         this.air = air;
+        this.past = past;
     }
 
     @GetMapping("/api/sensors")
@@ -52,10 +62,22 @@ public class SensorList {
         return sensors.homeOutline();
     }
 
-    /** What every sensor saw at {@code at} (milliseconds since 1970), then five times a second for up to 30 seconds. */
+    /**
+     * What every sensor saw at {@code at} (milliseconds since 1970), then five times a second for up to 30 seconds, and
+     * who was at home at each of those moments, with what went before taken into account ({@link PastPeople}).
+     */
     @GetMapping("/api/sensors/history/frames")
-    public List<MoreSensors.HomeMoment> homeFrames(@RequestParam long at, @RequestParam(defaultValue = "0") int seconds) {
-        return sensors.homeMoments(at, seconds);
+    public List<HomeThen> homeFrames(@RequestParam long at, @RequestParam(defaultValue = "0") int seconds) {
+        List<MoreSensors.HomeMoment> seen = sensors.homeMoments(at, seconds);
+        if (seen.isEmpty()) {
+            return List.of();
+        }
+        TreeMap<Long, List<People.Person>> who = new TreeMap<>();
+        past.frames(seen.getFirst().at(), Math.clamp(seconds, 0, History.MAX_SECONDS)).forEach(t -> who.put(t.at(), t.people()));
+        return seen.stream().map(m -> {
+            Map.Entry<Long, List<People.Person>> then = who.floorEntry(m.at() + History.FRAME_MS / 2);
+            return new HomeThen(m.at(), m.sensors(), SensorEvents.Who.of(then == null ? List.<People.Person>of() : then.getValue()));
+        }).toList();
     }
 
     /** The squares of floor each sensor has seen people on since the app started, and for how long. */

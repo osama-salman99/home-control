@@ -3496,7 +3496,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return '<div class="sn-key" hidden><dl>' + [
       [art('<path class="soft" d="M14 25L3 9a18 18 0 0 1 22 0z"/>'), 'Floor a sensor sees'],
       [art('<rect x="4" y="15" width="6" height="6"/><rect x="11" y="10" width="6" height="6"/><rect x="18" y="6" width="6" height="6"/>'), 'Floor walked on'],
-      [art('<circle cx="14" cy="14" r="5"/><circle class="line" cx="14" cy="14" r="10"/>'), 'A person, per sensor'],
+      [art('<circle cx="14" cy="14" r="5"/><circle class="line" cx="14" cy="14" r="10"/>'), 'A person'],
       [art('<path class="line" d="M4 22c4-9 9 1 12-7s4-6 8-9"/>'), 'Path of 8 seconds'],
       [art('<path class="line thick" d="M4 17a14 14 0 0 1 20 0"/>'), 'Someone still, this far'],
       [art('<circle cx="14" cy="14" r="4"/>'), 'A sensor']
