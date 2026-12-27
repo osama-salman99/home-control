@@ -61,8 +61,10 @@ public class SelfCheck implements Handover {
     /**
      * What is kept: the walk this belongs to, how far apart the sensors were on the first night after it, the last
      * nights, newest first, whether a walk is wanted, and which way of fitting made the walk's places (null: the first).
+     * Last, how far apart each two sensors were on the first night after the walk that they shared enough moments.
      */
-    public record State(Long walk, Double first, List<Night> nights, boolean wantsWalk, Integer fitter) {
+    public record State(Long walk, Double first, List<Night> nights, boolean wantsWalk, Integer fitter,
+                        Map<String, Double> firstApart) {
         /** Whether this is about the places the sensors have now: of the same walk, fitted the same way. */
         boolean of(Placements.State p) {
             return walk != null && walk.equals(p.walked()) && Objects.equals(fitter, p.fitter());
@@ -91,6 +93,8 @@ public class SelfCheck implements Handover {
     static final double FAR_PLACE = 0.4, FAR_TURN = 12, FAR_LEAN = 6, FAR_HEIGHT = 0.15;
     /** A walk is wanted when the sensors are this many times further apart than after the walk, and by this much (m). */
     static final double WORSE = 2, WORSE_BY = 0.25;
+    /** The same for just two of them (m): more, for they share fewer moments, and people in two rooms weigh heavier. */
+    static final double PAIR_WORSE_BY = 0.5;
     /** The hours of the night, in the home's time, in which it looks. */
     static final int FROM = 3, UNTIL = 6;
     static final int KEEP = 30;
@@ -102,7 +106,7 @@ public class SelfCheck implements Handover {
     private final Supplier<Instant> clock;
     private final ObjectMapper json = new ObjectMapper();
     private Standby standby = Standby.alone();
-    private State state = new State(null, null, List.of(), false, null);
+    private State state = new State(null, null, List.of(), false, null, null);
 
     @Autowired
     public SelfCheck(Placements placements, MoreSensors sensors, Standby standby,
@@ -165,7 +169,7 @@ public class SelfCheck implements Handover {
             return null;
         }
         // A new walk, or the last one fitted again, starts afresh: how far apart the sensors were before says nothing now.
-        State s = state.of(places) ? state : new State(walk, null, List.of(), false, places.fitter());
+        State s = state.of(places) ? state : new State(walk, null, List.of(), false, places.fitter(), null);
         Map<Integer, Placement> at = placements.all(living);
         // Only what was recorded since the walk: before it the sensors hung, or were taken to hang, elsewhere.
         List<Shared> shared = gather(Math.max(now - 24L * HOUR * 1000, walk), now, at);
@@ -194,33 +198,49 @@ public class SelfCheck implements Handover {
                 }
             }
         }
+        Map<String, Double> pairs = new TreeMap<>(apart);
+        if (s.firstApart() != null) {
+            pairs.putAll(s.firstApart());
+        }
         Double first = s.first() != null ? s.first() : all == null ? null : Double.valueOf(round(all));
         List<Night> nights = new ArrayList<>(KEEP);
         Night night = new Night(now, shared.size(), apart, all == null ? null : round(all), corrected);
         nights.add(night);
         s.nights().stream().limit(KEEP - 1).forEach(nights::add);
         // Two nights running, so one evening with guests walking about in two rooms calls for nothing.
-        boolean wants = far || (nights.size() >= 2 && worse(nights.get(0), first) && worse(nights.get(1), first));
+        boolean wants = far || (nights.size() >= 2 && worse(nights.get(0), first, pairs) && worse(nights.get(1), first, pairs));
         if (wants && !s.wantsWalk()) {
             log.info("The sensors have come to disagree ({} m apart, {} after the walk): a calibration walk is wanted", night.all(), first);
         }
-        state = new State(walk, first, List.copyOf(nights), wants, places.fitter());
+        state = new State(walk, first, List.copyOf(nights), wants, places.fitter(), Map.copyOf(pairs));
         save();
         return night;
     }
 
-    private static boolean worse(Night n, Double first) {
-        return n.all() != null && first != null && n.all() > Math.max(first * WORSE, first + WORSE_BY);
+    /**
+     * Whether the sensors were much further apart than after the walk: over all of them together, or just two of them.
+     * One moved sensor may share so few moments with the others that it does not show in all of them together.
+     */
+    private static boolean worse(Night n, Double first, Map<String, Double> pairs) {
+        return n.all() != null && first != null && (n.all() > Math.max(first * WORSE, first + WORSE_BY)
+                || n.apart().entrySet().stream().anyMatch(e -> {
+                    double was = pairs.getOrDefault(e.getKey(), e.getValue());
+                    return e.getValue() > Math.max(was * WORSE, was + PAIR_WORSE_BY);
+                }));
     }
 
-    /** The moments of a stretch in which two sensors each held one person, near enough together to be the same one. */
+    /**
+     * The moments of a stretch in which two sensors each held one person, near enough together to be the same one; none
+     * read from beyond a sensor's reach ({@link WalkFit#REACH}), where it may hold someone who is not there.
+     */
     private List<Shared> gather(long from, long until, Map<Integer, Placement> at) {
         List<Shared> out = new ArrayList<>();
         for (long t = from; t < until; t += HOUR * 1000L) {
             int count = (int) Math.min(HOUR, (until - t) / STEP);
             for (MoreSensors.HomeMoment m : recorded.from(t, count, STEP)) {
-                List<MoreSensors.Live> one = m.sensors().stream()
-                        .filter(l -> l.seen() != null && l.seen().people().size() == 1 && at.containsKey(l.number())).toList();
+                List<MoreSensors.Live> one = m.sensors().stream().filter(l -> l.seen() != null && l.seen().people().size() == 1
+                        && WalkFit.within(l.seen().people().getFirst().x(), l.seen().people().getFirst().y())
+                        && at.containsKey(l.number())).toList();
                 for (int i = 0; i < one.size(); i++) {
                     for (int k = i + 1; k < one.size(); k++) {
                         MoreSensors.Live a = one.get(i), b = one.get(k);
@@ -321,7 +341,7 @@ public class SelfCheck implements Handover {
         }
         try {
             State s = json.readValue(Files.readString(file, StandardCharsets.UTF_8), State.class);
-            state = new State(s.walk(), s.first(), s.nights() == null ? List.of() : List.copyOf(s.nights()), s.wantsWalk(), s.fitter());
+            state = new State(s.walk(), s.first(), s.nights() == null ? List.of() : List.copyOf(s.nights()), s.wantsWalk(), s.fitter(), s.firstApart());
         } catch (IOException | JacksonException e) {
             log.warn("Could not read {}: {}", file, e.getMessage());
         }

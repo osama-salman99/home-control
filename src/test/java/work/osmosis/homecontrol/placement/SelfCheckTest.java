@@ -32,6 +32,10 @@ class SelfCheckTest {
     Instant now = Instant.parse("2026-11-05T03:00:00Z");
     /** A second person, who stays at one spot, or null. */
     double[] guest;
+    /** What the third sensor holds, frozen, whenever it has nobody within its reach; or null. */
+    double[] ghost;
+    /** Where the one who walks about stays from the second hour on, or null. */
+    double[] stays;
 
     SelfCheckTest() {
         placements.walked(now.minus(Duration.ofDays(3)).toEpochMilli(), WALKED.get(1), 8, 0.2, Map.of(2, WALKED.get(2), 3, WALKED.get(3)));
@@ -50,7 +54,7 @@ class SelfCheckTest {
             double s = (t - evening) / 1000.0;
             List<double[]> people = new ArrayList<>();
             if (s >= 0 && s < 3 * 3600) {
-                people.add(new double[] {4.5 + 3.5 * Math.sin(s / 97), 4.5 + 3.5 * Math.sin(s / 61 + 1)});
+                people.add(stays != null && s >= 3600 ? stays : new double[] {4.5 + 3.5 * Math.sin(s / 97), 4.5 + 3.5 * Math.sin(s / 61 + 1)});
                 if (guest != null) {
                     people.add(guest);
                 }
@@ -63,6 +67,10 @@ class SelfCheckTest {
                     if (v[1] > 0.3 && Math.hypot(v[0], v[1]) < 7 && Math.abs(Math.atan2(v[0], v[1])) < Math.toRadians(60)) {
                         seen.add(new MoreSensors.Spot(seen.size() + 1, v[0] + random.nextGaussian() * 0.08, v[1] + random.nextGaussian() * 0.08, 0, 0.36));
                     }
+                }
+                if (ghost != null && n == 3 && seen.stream().allMatch(q -> Math.hypot(q.x(), q.y()) > WalkFit.REACH)) {
+                    seen.clear();
+                    seen.add(new MoreSensors.Spot(1, ghost[0], ghost[1], 0, 0.36));
                 }
                 sensors.add(new MoreSensors.Live(n, new MoreSensors.Seen(seen, null, null)));
             });
@@ -86,7 +94,8 @@ class SelfCheckTest {
         SelfCheck.Night n = night(c);
         assertThat(n.moments()).isGreaterThan(SelfCheck.LEAST);
         assertThat(n.all()).as("%s", n).isLessThan(0.25);
-        assertThat(n.apart()).containsKeys("1-2", "1-3", "2-3");
+        // The second and the third hang too far apart to share anyone within their reach.
+        assertThat(n.apart()).containsOnlyKeys("1-2", "1-3");
         assertThat(n.corrected()).isFalse();
         assertThat(placements.current()).isEqualTo(WALKED.get(1));
         assertThat(placements.others()).containsEntry(2, WALKED.get(2));
@@ -164,7 +173,29 @@ class SelfCheckTest {
         // holds only the walker puts "the same person" metres apart, and that is left out too.
         assertThat(n.all()).as("%s", n).isLessThan(alone + 0.15);
         assertThat(n.corrected()).isFalse();
+        for (int i = 0; i < 3; i++) {
+            night(c);
+            assertThat(c.wantsWalk()).as("two at home every evening is nothing to walk for: %s", c.state()).isFalse();
+        }
+    }
+
+    @Test
+    void aFrozenGhostBeyondASensorsReachCorrectsNothingAndAsksForNoWalk() {
+        SelfCheck c = check();
+        double first = night(c).all();
+        // Someone stands for two hours where only the other two reach, and it holds a ghost the better part of a metre
+        // nearer, close enough to be taken for them.
+        stays = new double[] {4.6, 3.0};
+        double[] v = WALKED.get(3).sees(stays[0], stays[1]);
+        double far = Math.hypot(v[0], v[1]);
+        ghost = new double[] {v[0] / far * 6.2, v[1] / far * 6.2};
+        for (int i = 0; i < 4; i++) {
+            SelfCheck.Night n = night(c);
+            assertThat(n.corrected()).as("night %d, %s", i, n).isFalse();
+            assertThat(n.all()).as("night %d, %s", i, n).isLessThan(first + 0.05);
+        }
         assertThat(c.wantsWalk()).isFalse();
+        assertThat(placements.all(1)).isEqualTo(WALKED);
     }
 
     @Test
