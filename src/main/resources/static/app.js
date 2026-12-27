@@ -930,93 +930,128 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     use.title = 'Today ' + kwh(today) + ' (' + euro(today) + '), ' + watts(energy.watts) + ' now';
   }
 
+  // Fewer whole days than this say nothing about a usual one.
+  var USUAL_FROM = 3;
+  var BARS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6M12 20V5M19 20v-9"/></svg>';
+
   function openEnergy() {
     var panel = $('panel');
     plainPanel(panel);
+    var total = function (n, label) { return '<div data-total="' + n + '"><span class="fname">' + label + '</span><b></b><small></small></div>'; };
+    // The parts stand from the start and only their figures change: an update never takes the chart from under a finger
+    // or the keys, nor grows the bars again.
     panel.innerHTML =
       '<div class="grab" aria-hidden="true"></div>' +
       '<div class="head"><div class="names"><h2 id="panel-title">Energy</h2><p class="sub"></p></div>' +
         '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
-      '<div class="panel-body energy-body"></div>';
+      segmentsHtml([['days', BARS, 'Days'], ['rooms', SOFA, 'Rooms']], 'Days or rooms') +
+      '<div class="panel-body">' +
+        pageHtml('days',
+          '<p class="note"></p>' +
+          '<section class="part figures">' + total(1, 'Today') + total(7, 'Last 7 days') + total(30, 'Last 30 days') + '</section>' +
+          '<section class="part"><div class="readline"><p class="readout"></p><button class="tonow" type="button" hidden>Today</button></div>' +
+          // One control for the whole chart, not a button per day (each was a 24 pt sliver): tap or slide along it to pick
+          // a day, or step through the days with the arrow keys.
+          '<div class="ebars" role="slider" tabindex="0" aria-label="Day" aria-valuemin="0"><span class="eline" aria-hidden="true"></span><div class="edays"></div></div>' +
+          '<div class="axis"><span></span><span class="eusual"><i aria-hidden="true"></i><span></span></span><span>Today</span></div></section>',
+          'energy-body', 'data-col="left"') +
+        pageHtml('rooms', '<section class="part"><h3></h3><div class="shares"></div></section>', 'energy-body') +
+      '</div>';
+    dressSheet(panel, 'energy');
     panel.querySelector('[data-close]').addEventListener('click', closeSheet);
     swipeToClose(panel);
-    sheet = { el: panel, target: { kind: 'energy' }, pick: null };
-    showSheet();
-    startLow(panel, false, true);
-    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
+    sheet = { el: panel, target: { kind: 'energy' }, pick: null, pin: null };
     paintEnergy();
+    showSheet();
+    startLow(panel);
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
+    wireEnergyDays(panel);
     loadEnergy();
   }
 
-  function paintEnergy() {
-    var body = sheet.el.querySelector('.energy-body');
-    if (!energy) { body.innerHTML = '<p class="note">' + (energyFailed ? READ_FAIL : 'Adding up\u2026') + '</p>'; return; }
-    sheet.el.querySelector('.sub').innerHTML = '<span class="enow"><i aria-hidden="true"></i><span><b>' + watts(energy.watts) + '</b> now</span></span>';
-    var total = function (label, n) {
-      var wh = lastDays(n);
-      return '<div class="total"><span>' + label + '</span><b>' + kwh(wh) + '</b><small>' + euro(wh) + '</small></div>';
-    };
-    var days = energy.days.slice(-14);
-    var top = Math.max.apply(null, days.map(function (d) { return d.wh; }).concat([1]));
-    var pick = days.filter(function (d) { return d.date === sheet.pick; })[0] || days[days.length - 1];
-    // The usual day: the whole days shown (today is still going, so it is left out).
-    var whole = days.slice(0, -1);
-    var usual = whole.length ? whole.reduce(function (a, d) { return a + d.wh; }, 0) / whole.length : 0;
-    var used = energy.rooms.reduce(function (a, r) { return a + r.wh; }, 0);
-    var most = Math.max.apply(null, energy.rooms.map(function (r) { return r.wh; }).concat([1]));
-    var span = energy.days.length;
-    var icon = { 'Living room': SOFA, 'Kitchen': POT, 'Bedroom': BED };
-    body.innerHTML =
-      '<div class="totals">' + total('Today', 1) + total('Last 7 days', 7) + total('Last 30 days', 30) + '</div>' +
-      '<section class="part"><div class="ehead"><h3>Each day</h3>' + (usual > 0 ? '<span class="eusual"><i aria-hidden="true"></i>Usual ' + kwh(usual) + '</span>' : '') + '</div>' +
-      '<p class="readout"></p>' +
-      // One control for the whole chart, not a button per day (each was a 24 pt sliver): tap or slide along it to pick a day,
-      // or step through the days with the arrow keys.
-      '<div class="chart"><div class="ebars" role="slider" tabindex="0" aria-label="Day" aria-valuemin="0" aria-valuemax="' + (days.length - 1) + '">' +
-        (usual > 0 ? '<span class="eline" style="--u:' + (usual / top * 100).toFixed(1) + '%" aria-hidden="true"></span>' : '') +
-        days.map(function (d, n) {
-          return '<span class="eday' + (n === days.length - 1 ? ' now' : '') + '" data-day="' + esc(d.date) + '">' +
-            '<i style="--h:' + (d.wh > 0 ? Math.max(3, d.wh / top * 100) : 0).toFixed(1) + '%"></i></span>';
-        }).join('') + '</div><div class="axis"><span>' + esc(dateName(days[0].date)) + '</span><span>' + (days.length > 1 ? 'Today' : '') + '</span></div></div></section>' +
-      '<section class="part"><h3>By room ' + (span >= 30 ? 'over the last 30 days' : 'since ' + esc(dateName(energy.days[0].date))) + '</h3>' +
-      '<div class="shares">' + energy.rooms.map(function (r) {
-        var share = used > 0 ? Math.round(r.wh / used * 100) : 0;
-        return '<div class="share"><span class="sname">' + (icon[r.name] || BOLT) + esc(r.name) + '</span>' +
-          '<span class="sval"><b>' + kwh(r.wh) + '</b></span>' +
-          '<span class="meter"><i style="--w:' + (r.wh / most * 100).toFixed(1) + '%"></i></span>' +
-          '<span class="sfoot"><span>' + share + '% of the total</span><span>' + euro(r.wh) + '</span>' +
-            '<span class="' + (r.watts > 0 ? 'on' : '') + '">' + watts(r.watts) + ' now</span></span></div>';
-      }).join('') + '</div></section>';
-    var choose = function (date) {
-      if (!sheet) { return; } // closed while its chart was still settling
-      var d = days.filter(function (x) { return x.date === date; })[0];
-      if (!d) { return; }
-      sheet.pick = date;
-      body.querySelector('.readout').innerHTML = '<b>' + esc(dateName(d.date, true)) + '</b><span>' + kwh(d.wh) + '</span><span>' + euro(d.wh) + '</span>' +
-        (usual > 0 && d !== days[days.length - 1] ? '<span class="vs">' + (d.wh >= usual ? '+' : '\u2212') + Math.round(Math.abs(d.wh / usual - 1) * 100) + '% on usual</span>' : '');
-      var at = days.indexOf(d);
-      bars.setAttribute('aria-valuenow', String(at));
-      bars.setAttribute('aria-valuetext', dateName(d.date, true) + ': ' + kwh(d.wh));
-      body.querySelectorAll('.eday').forEach(function (b) { b.classList.toggle('sel', b.getAttribute('data-day') === date); });
-    };
-    // A finger (or the mouse) slid along the chart picks the day under it.
-    var bars = body.querySelector('.ebars'), sliding = null;
-    var under = function (e) {
-      var r = bars.getBoundingClientRect();
-      var i = Math.floor((e.clientX - r.left) / r.width * days.length);
-      choose(days[Math.max(0, Math.min(days.length - 1, i))].date);
-    };
-    bars.addEventListener('pointerdown', function (e) { sliding = e.pointerId; under(e); });
-    bars.addEventListener('pointermove', function (e) { if (sliding === e.pointerId || e.pointerType === 'mouse') { under(e); } });
-    bars.addEventListener('keydown', function (e) {
-      var i = days.indexOf(days.filter(function (x) { return x.date === sheet.pick; })[0]);
-      var to = { ArrowLeft: i - 1, ArrowDown: i - 1, ArrowRight: i + 1, ArrowUp: i + 1, Home: 0, End: days.length - 1 }[e.key];
-      if (to == null) { return; }
-      e.preventDefault();
-      choose(days[Math.max(0, Math.min(days.length - 1, to))].date);
+  // The days on the chart, and which of them is picked (today unless another is).
+  function energyDays() { return energy.days.slice(-14); }
+  function energyPick(days) {
+    var k = days.findIndex(function (d) { return d.date === sheet.pick; });
+    return k < 0 ? days.length - 1 : k;
+  }
+
+  // The usual day: the whole days shown. Today is still going, and the very first day began with the counting.
+  function usualDay(days) {
+    var whole = days.slice(0, -1).filter(function (d) { return d.date !== energy.since; });
+    return whole.length < USUAL_FROM ? 0 : whole.reduce(function (a, d) { return a + d.wh; }, 0) / whole.length;
+  }
+
+  function wireEnergyDays(panel) {
+    var bars = panel.querySelector('.ebars');
+    // The last bar is now: picking it is the same as picking nothing.
+    var date = function (k) { var days = energyDays(); return k >= days.length - 1 ? null : days[Math.max(0, k)].date; };
+    readAlong(bars, panel.querySelector('.tonow'), {
+      ready: function () { return !!energy; },
+      at: function (x) { var r = bars.getBoundingClientRect(); return date(Math.floor((x - r.left) / r.width * energyDays().length)); },
+      step: function (pick, key) {
+        var days = energyDays(), k = energyPick(days);
+        var to = { ArrowLeft: k - 1, ArrowDown: k - 1, ArrowRight: k + 1, ArrowUp: k + 1, PageDown: k - 7, PageUp: k + 7, Home: 0, End: days.length }[key];
+        return to == null ? undefined : date(to);
+      },
+      show: paintEnergyDay
     });
-    ['pointerup', 'pointercancel'].forEach(function (n) { bars.addEventListener(n, function () { sliding = null; }); });
-    choose(pick.date);
+  }
+
+  // The picked day over the chart, its bar lit.
+  function paintEnergyDay() {
+    var days = energyDays(), k = energyPick(days), d = days[k], usual = usualDay(days), el = sheet.el, bars = el.querySelector('.ebars');
+    var off = usual > 0 && k < days.length - 1 && d.date !== energy.since ? Math.round((d.wh / usual - 1) * 100) : null;
+    setHtml(el.querySelector('.readout'), '<b>' + (k === days.length - 1 ? 'Today' : esc(dateName(d.date, true))) + '</b><b>' + kwh(d.wh) + '</b><span class="also"><span>' + euro(d.wh) + '</span>' +
+      (off == null ? '' : '<span>' + (off ? (off > 0 ? '+' : '\u2212') + Math.abs(off) + '% on usual' : 'As usual') + '</span>') + '</span>');
+    bars.setAttribute('aria-valuemax', days.length - 1);
+    bars.setAttribute('aria-valuenow', k);
+    bars.setAttribute('aria-valuetext', dateName(d.date, true) + ': ' + kwh(d.wh));
+    [].forEach.call(el.querySelector('.edays').children, function (b, i) { b.classList.toggle('sel', i === k); });
+  }
+
+  function paintEnergy() {
+    var el = sheet.el;
+    el.querySelectorAll('.energy-body').forEach(function (p) { p.classList.toggle('waiting', !energy); });
+    if (!energy) { el.querySelector('.energy-body .note').textContent = energyFailed ? READ_FAIL : 'Adding up\u2026'; return; }
+    setHtml(el.querySelector('.head .sub'), '<span class="enow"><i aria-hidden="true"></i><span><b>' + watts(energy.watts) + '</b> now</span></span>');
+    el.querySelectorAll('[data-total]').forEach(function (t) {
+      var wh = lastDays(+t.getAttribute('data-total'));
+      t.querySelector('b').textContent = kwh(wh);
+      t.querySelector('small').textContent = euro(wh);
+    });
+    var days = energyDays(), usual = usualDay(days), host = el.querySelector('.edays');
+    var top = Math.max.apply(null, days.map(function (d) { return d.wh; }).concat([1]));
+    setHtml(host, days.map(function (d, n) { return '<span class="eday' + (n === days.length - 1 ? ' now' : '') + '" data-day="' + esc(d.date) + '"><i></i></span>'; }).join(''));
+    days.forEach(function (d, n) { host.children[n].firstChild.style.setProperty('--h', (d.wh > 0 ? Math.max(3, d.wh / top * 100) : 0).toFixed(1) + '%'); });
+    var line = el.querySelector('.eline'), key = el.querySelector('.eusual');
+    line.hidden = key.hidden = !usual;
+    line.style.setProperty('--u', (usual / top * 100).toFixed(1) + '%');
+    key.lastChild.textContent = 'Usual ' + kwh(usual);
+    el.querySelector('.axis span').textContent = days.length > 1 ? dateName(days[0].date) : '';
+    paintEnergyDay();
+    paintEnergyRooms();
+  }
+
+  function paintEnergyRooms() {
+    var el = sheet.el, host = el.querySelector('.shares'), rooms = energy.rooms;
+    var used = rooms.reduce(function (a, r) { return a + r.wh; }, 0);
+    var most = Math.max.apply(null, rooms.map(function (r) { return r.wh; }).concat([1]));
+    el.querySelector('[data-page="rooms"] h3').textContent = energy.days.length >= 30 ? 'Last 30 days' : 'Since ' + dateName(energy.days[0].date);
+    setHtml(host, rooms.map(function (r) {
+      var room = (SENSOR_ROOMS.filter(function (x) { return x[2] === r.name; })[0] || [])[0];
+      return '<div class="share" data-room="' + (room || '') + '"><span class="sname">' + (sensorRoom(room)[1] || BOLT) + esc(r.name) + '</span>' +
+        '<span class="sval"><b></b></span><span class="meter"><i></i></span><span class="sfoot"><span></span><span></span><span></span></span></div>';
+    }).join(''));
+    rooms.forEach(function (r, n) {
+      var row = host.children[n], foot = row.querySelector('.sfoot').children;
+      row.querySelector('.sval b').textContent = kwh(r.wh);
+      row.querySelector('.meter i').style.setProperty('--w', (r.wh / most * 100).toFixed(1) + '%');
+      foot[0].textContent = (used > 0 ? Math.round(r.wh / used * 100) : 0) + '% of the total';
+      foot[1].textContent = euro(r.wh);
+      foot[2].textContent = watts(r.watts) + ' now';
+      foot[2].className = r.watts > 0 ? 'on' : '';
+    });
   }
 
   // ── Air and light ──

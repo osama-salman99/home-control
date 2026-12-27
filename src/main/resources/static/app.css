@@ -743,45 +743,48 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 }
 
 /* ── Energy: the lights' estimated use ── */
-/* The three totals stand side by side in one card. */
-.energy-body .totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 10px; padding: 14px 16px; border-radius: var(--r-l); background: var(--part); box-shadow: var(--card-shadow); }
-.energy-body .total { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.energy-body .total span { font-size: var(--fs-1); font-weight: 500; color: var(--soft); }
-.energy-body .total b { font-size: var(--fs-3); font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
-.energy-body .total small { font-size: var(--fs-2); font-weight: 500; color: var(--soft); }
-.energy-body .ehead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+/* The totals stand side by side as plain figures (.figures, as on the Air sheet). While nothing is known yet the parts
+   keep their place unseen, so the sheet doesn't grow under a finger. */
+.energy-body.waiting > .part { visibility: hidden; }
+/* On a wide window both columns start at the same height: there is no segment bar above the right one. */
+.left-col > .energy-body { padding-top: 0; }
+.energy-body:not(.waiting) > .note { display: none; }
+.energy-body > .note { position: absolute; }
 .energy-body .eusual { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-1); color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .energy-body .eusual i { width: 14px; border-top: 1.5px dashed currentColor; }
-.energy-body .readout { margin: 0 0 12px; font-size: var(--fs-2); font-weight: 500; color: var(--soft); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-variant-numeric: tabular-nums; }
-.energy-body .readout b { color: var(--text); font-weight: 500; }
-.energy-body .readout .vs { font-size: var(--fs-1); }
-.energy-body .ebars { position: relative; display: flex; align-items: flex-end; gap: 4px; height: 150px; touch-action: pan-y; cursor: pointer; }
+.energy-body .readout { margin: 0; font-size: var(--fs-2); font-weight: 500; color: var(--soft); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; line-height: 20px; font-variant-numeric: tabular-nums; }
+/* The day and its use, and under them what it cost and how it compares: two lines, whatever is picked. */
+.energy-body .readline { min-height: 44px; margin-top: -4px; }
+.energy-body .readout .also { flex: 1 0 100%; display: flex; gap: 12px; }
+.energy-body .readout b { color: var(--text); font-weight: 700; }
+.energy-body .ebars { position: relative; height: 150px; border-radius: var(--r-s); touch-action: pan-y; cursor: pointer; }
+.energy-body .edays { display: flex; align-items: flex-end; gap: 4px; height: 100%; }
 .energy-body .eday { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; pointer-events: none; }
 .energy-body .eday i { display: block; width: 100%; max-width: 26px; height: var(--h); border-radius: 5px; background: var(--gold-ink); opacity: .38; transform-origin: bottom; animation: egrow var(--t-fill) var(--ease) both; transition: opacity var(--t-state); }
 .energy-body .eday.now i { background: repeating-linear-gradient(135deg, var(--gold-ink) 0 3px, color-mix(in srgb, var(--gold-ink) 55%, transparent) 3px 6px); }
 .energy-body .eday.sel i { opacity: 1; }
 .energy-body .eline { position: absolute; left: 0; right: 0; bottom: var(--u); border-top: 1.5px dashed rgba(var(--lift), .38); pointer-events: none; z-index: 1; }
+.energy-body .eline[hidden], .energy-body .eusual[hidden] { display: none; }
 @keyframes egrow { from { transform: scaleY(0); } }
 @media (prefers-reduced-motion: reduce) { .energy-body .eday i { animation: none; } }
 .energy-body .ebars:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
 .energy-body .axis { display: flex; justify-content: space-between; margin-top: 6px; font-size: var(--fs-1); font-weight: 500; color: var(--soft); }
-.energy-body .part { margin-top: 12px; }
 /* The rooms as one card's rows, a hairline between them from where the name starts. */
 .energy-body .share { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 14px 0; position: relative; }
 .energy-body .share + .share::before { content: ''; position: absolute; top: 0; left: 26px; right: 0; height: 1px; background: rgba(var(--lift), .1); }
 .energy-body .share:first-child { padding-top: 4px; }
 .energy-body .share:last-child { padding-bottom: 2px; }
 .energy-body .sname { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--fs-2); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.energy-body .sname svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.energy-body .sname svg { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--tone, currentColor); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .energy-body .sval b { font-size: var(--fs-3); font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .energy-body .meter { grid-column: 1 / -1; height: 8px; border-radius: var(--r-pill); background: var(--track); overflow: hidden; }
-.energy-body .meter i { display: block; height: 100%; width: var(--w); border-radius: var(--r-pill); background: var(--gold-ink); transform-origin: left; animation: lgrow var(--t-fill) var(--ease) both; }
+.energy-body .meter i { display: block; height: 100%; width: var(--w); border-radius: var(--r-pill); background: var(--tone, var(--gold-ink)); transform-origin: left; animation: lgrow var(--t-fill) var(--ease) both; }
 @media (prefers-reduced-motion: reduce) { .energy-body .meter i { animation: none; } }
 .energy-body .sfoot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: var(--fs-1); color: var(--soft); font-variant-numeric: tabular-nums; }
 .energy-body .sfoot .on { color: var(--text); }
 .energy-body .sfoot .on::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--gold); vertical-align: 1px; }
 .head .sub .enow { display: inline-flex; align-items: center; gap: 6px; color: var(--soft); }
-.head .sub .enow b { color: var(--text); font-weight: 500; }
+.head .sub .enow b { color: var(--text); font-size: var(--fs-3); font-weight: 700; font-variant-numeric: tabular-nums; }
 .head .sub .enow i { width: 7px; height: 7px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 22%, transparent); }
 /* Under the chart, sunk into the sheet: a recessed track, the picked range raised out of it. */
 .air-body .ranges { display: flex; gap: 4px; margin: 14px 0 4px; padding: 4px; border-radius: var(--r-pill); background: var(--strip); }
