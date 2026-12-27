@@ -1875,7 +1875,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var own = busy && m.detail && m.detail.progress != null ? m.detail.progress / 100 : null;
     var progress = done ? 1 : !busy ? 0 : own != null ? own : at < 0 ? 0 : (at + 0.5) / info.phases.length;
     return {
-      reach: reach, off: !reach || m.state === 'off', running: running, paused: paused, done: done, busy: busy, at: at,
+      reach: reach, off: !reach || m.state === 'off', idleWord: !reach ? 'Out of reach' : m.state === 'off' ? 'Off' : 'Ready', running: running, paused: paused, done: done, busy: busy, at: at,
       tumbling: done && !!(m.detail && m.detail.wrinklePrevent),
       progress: Math.max(0, Math.min(1, progress)),
       ends: busy && m.finishAt ? new Date(m.finishAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
@@ -1950,7 +1950,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       setHtml(el.querySelector('.mnow'), n.fault ? tag(n.fault, true)
         : n.paused ? tag('Paused')
         : n.running ? (n.ends ? '<span class="ends">' + CLOCK + esc(n.ends) + '</span>' : state('Running', true))
-        : n.tumbling ? state('Wrinkle Prevent', true) : n.done ? state('Done', true) : state(n.off ? 'Off' : 'Ready'));
+        : n.tumbling ? state('Wrinkle Prevent', true) : n.done ? state('Done', true) : state(n.idleWord));
       el.classList.toggle('faulty', !!n.fault);
       el.style.setProperty('--c', LAUNDRY[m.id].tint);
       if (n.running || n.done) { tints.push(LAUNDRY[m.id].tint); done = done && n.done; }
@@ -1963,6 +1963,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       : halves(tints[0], tints[1], done ? 40 : 55, 'var(--flow)');
     if (washCard.themeKey !== theme) { washCard.themeKey = theme; washCard.style.setProperty('--theme', theme); }
     washCard.classList.toggle('lit', lit);
+    washCard.classList.toggle('afar', stacked().some(function (m) { return !m.available; }));
   }
 
   // The laundry square on the plan, where the machines stand: lit in their colour while one runs or holds finished
@@ -1984,7 +1985,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (!el) { return; }
       var info = LAUNDRY[m.id], n = machineNow(m);
       setHtml(el.querySelector('.gval'), n.busy && m.minutesLeft != null ? leftHtml(m.minutesLeft)
-        : '<b>' + (n.off ? 'Off' : n.busy ? '\u2013' : n.done ? 'Done' : 'Ready') + '</b>');
+        : '<b>' + (n.busy ? '\u2013' : n.done ? 'Done' : n.idleWord) + '</b>');
       // The stages as a strip, the one it is in lit: a glance says how far along it is.
       var steps = '<span class="steps" aria-hidden="true">' + info.phases.map(function (p, i) {
         return '<i' + (i < n.at ? ' class="past"' : i === n.at ? ' class="now"' : '') + '></i>';
@@ -2006,8 +2007,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   // ── The washer's and the dryer's sheet ──
-  // A tap on a machine's tile opens everything about it: how it is doing now, start and stop, the settings of the
-  // program on its dial, the programs it can be put on with a tap, and what the cycle used. It is built once when it
+  // A tap on a machine's tile opens everything about it, in three segments: Now (how it is doing, start and stop, what
+  // it needs from you), Programs (the presets, the settings of what is on its dial, every program) and Care (cleaning,
+  // what the cycles used, the machine's own settings). It opens on Programs while there is something to pick and on Now
+  // otherwise; in a wide window Now stands at the left all the time. It is built once when it
   // opens; every report from the machine after that (one a minute while it runs) only changes what is already there, so
   // a finger on a button is never cut off and nothing that is moving starts again.
 
@@ -2032,6 +2035,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var NO_FLOWER = '<svg viewBox="0 0 24 24" aria-hidden="true"><g opacity=".45">' + PETALS + '</g><path d="M4.6 19.4 19.4 4.6"/></svg>';
   var WEIGHT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.6 9.4h8.8l2.8 10.2H4.8z"/><path d="M9.5 9.4a2.5 2.5 0 1 1 5 0"/></svg>';
   var SPIRAL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13.5a2 2 0 0 1 4 0a4.5 4.5 0 0 1-9 0a7 7 0 0 1 14 0"/></svg>';
+  // The sheet's segments: a dial for the programs, a shine for looking after the machine (Now wears the machine itself).
+  var KNOB = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="6.5"/><path d="M12 13V8.8M12 3v.01M4.9 5.9v.01M19.1 5.9v.01"/></svg>';
+  var SHINE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5.5c.9 4 2.5 5.6 6.5 6.5-4 .9-5.6 2.5-6.5 6.5-.9-4-2.5-5.6-6.5-6.5 4-.9 5.6-2.5 6.5-6.5zM18.5 3v4M16.5 5h4M19 16.5v3M17.5 18h3"/></svg>';
   // The "More" fold's own small arrow, pointing down. It has its own name: as a second CHEVRON it replaced the arrow
   // beside every card's and sheet's heading with this one.
   var MORE_DOWN = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.8 4.4 6 7.6l3.2-3.2"/></svg>';
@@ -2075,9 +2081,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return (h ? '<span><b>' + h + '</b><small>h</small></span>' : '') +
       '<span><b>' + (h ? ('0' + m).slice(-2) : m) + '</b><small>m</small></span>';
   }
-  // "45 min", "1 h", "1 h 30", "2 h 05".
+  // How long something takes, worded as the time left is: "45m", "1h", "1h 30m", "2h 05m"; and the same for a screen reader.
   function hoursMinutes(min) {
-    return min < 60 ? min + ' min' : Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + ('0' + min % 60).slice(-2) : '');
+    return min < 60 ? min + 'm' : Math.floor(min / 60) + 'h' + (min % 60 ? ' ' + ('0' + min % 60).slice(-2) + 'm' : '');
+  }
+  function spokenTime(min) {
+    var h = Math.floor(min / 60), m = min % 60;
+    return (h ? h + (h === 1 ? ' hour' : ' hours') : '') + (h && m ? ' ' : '') + (m || !h ? m + (m === 1 ? ' minute' : ' minutes') : '');
   }
   // A moment as the clock time; with the day in front once it is not today ("Sat 14:32"), or the date after a week.
   function whenShort(ms) {
@@ -2219,13 +2229,14 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       sheet.more = !sheet.more;
       repaintMachine();
     } else if (b.hasAttribute('data-fold')) {
-      // Unfolds or folds the settings of the program on the dial; nothing is sent.
-      sheet.sets = !sheet.sets;
+      // Unfolds or folds the settings of the program on the dial ("sets") or the machine's own ("own"); nothing is sent.
+      var part = b.getAttribute('data-fold');
+      sheet[part] = !sheet[part];
       repaintMachine();
     } else if (b.hasAttribute('data-play')) {
       // The play button on the square the machine stands on. Without Smart Control on at the machine nothing can be
       // started from here: the line that says so answers instead of a question.
-      if (!m.remoteStart) { nudgeHelp(); return; }
+      if (!m.remoteStart) { nudgeHelp(id); return; }
       var stands = sheet.playing;
       if (stands) { askStart(id, stands, b); }
     } else if (b.hasAttribute('data-act') && b.getAttribute('data-act') !== 'stop' && !turning && m.state !== 'running' && m.state !== 'paused') {
@@ -2276,6 +2287,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function machinePower(id) {
     var m = machine(id), a = asks(id);
     if (!m || a.power) { return; }
+    // In the middle of a cycle the machine takes no switching off: said here at once rather than refused after the wait.
+    if (m.available && (m.state === 'running' || m.state === 'paused')) { sheetNote('Stop the ' + id + ' first'); return; }
     var entry = { value: !(m.available && m.state !== 'off'), until: Date.now() + POWER_MS };
     tellMachine(id, { action: 'power', value: entry.value ? 'on' : 'off' }, function () { a.power = entry; }, function () { if (a.power === entry) { a.power = null; } }, POWER_MS);
   }
@@ -2293,7 +2306,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // "01:30:00" as 1:30.
     dryTime: function (v) {
       var p = /^(\d+):(\d+):(\d+)$/.exec(v), min = p ? +p[1] * 60 + +p[2] : 0;
-      return min ? [HOURS + Math.floor(min / 60) + ':' + p[2], hoursMinutes(min).replace(' h', ' hours').replace('min', 'minutes')] : null;
+      return min ? [HOURS + Math.floor(min / 60) + ':' + p[2], spokenTime(min)] : null;
     },
     wrinklePrevent: function (v) { return v === 'On' ? [SHIRT, 'anti-crease'] : null; }
   };
@@ -2339,7 +2352,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // ── Asking before a start ──
   // A start is asked about first: a small card over the sheet with what is about to run, Start and Cancel. Cancel,
-  // Escape and a tap beside the card put it away; the keyboard stays inside it and goes back to where it came from.
+  // Escape and a tap beside the card put it away; the keyboard stays inside it (all else in the sheet is inert while it
+  // asks) and goes back to where it came from.
   // `p` is shaped like a preset (name, picture, settings); `from` is the button that asked.
   function askStart(id, p, from) {
     var panel = sheet.el, info = LAUNDRY[id];
@@ -2372,7 +2386,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       rest.forEach(function (el) { el.inert = false; });
       box.classList.remove('up');
       setTimeout(function () { if (box.parentNode) { box.parentNode.removeChild(box); } }, 200);
-      if (from && from.isConnected && !from.disabled) { from.focus({ preventScroll: true }); }
+      if (send) {
+        // Started: what matters next is how it is doing.
+        showNow(panel);
+        panel.focus({ preventScroll: true });
+      } else if (from && from.isConnected && !from.disabled) { from.focus({ preventScroll: true }); }
       if (send) {
         var a = asks(id), entry = { what: 'start', until: Date.now() + PENDING_MS, label: 'Starting…' };
         // A time other than the earliest one: the machine is told to be done then.
@@ -2391,26 +2409,28 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         // Only the card goes, not the sheet under it.
         e.stopPropagation();
         close(false);
-      } else if (e.key === 'Tab') {
-        e.preventDefault();
-        (document.activeElement === yes ? no : yes).focus();
       }
     });
     requestAnimationFrame(function () { requestAnimationFrame(function () { box.classList.add('up'); }); });
     yes.focus({ preventScroll: true });
   }
 
-  // The line that says what to do at the machine, brought into view and lit for a moment: the answer to a tap on a
-  // play button that cannot start anything yet.
-  function nudgeHelp() {
-    var body = sheet.el.querySelector('.machine-body'), help = body.querySelector('.m-help');
-    if (help.getBoundingClientRect().top < body.getBoundingClientRect().top) {
-      body.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    }
+  // What to do at the machine, the answer to a tap on a play button that cannot start anything yet: the line that says
+  // so is lit for a moment where it is in view (a wide window), else it is said over the page.
+  function nudgeHelp(id) {
+    var help = sheet.el.querySelector('.m-help');
+    if (!help.closest('.seg-page').classList.contains('shown')) { sheetNote('Press Smart Control on the ' + id); return; }
     help.classList.remove('nudge');
     // (Read once so the browser starts the light-up again on a second tap.)
     void help.offsetWidth;
     help.classList.add('nudge');
+  }
+
+  // The page to watch a cycle on. Where Now stands at the left anyway, Care (what the cycle uses) goes beside it rather
+  // than programs that cannot be picked just now.
+  function showNow(panel) {
+    panel.shell.show('now');
+    if (panel.shell.now() !== 'now') { panel.shell.show('care'); }
   }
 
   // What stands on the machine's dial, shaped like a preset, for a start that no preset's square stands for.
@@ -2425,33 +2445,40 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var washer = id === 'washer';
     var slot = function (cls, inner) { return '<div class="m-slot ' + cls + '"><div class="m-in">' + inner + '</div></div>'; };
     var fact = function (cls, icon) { return '<span class="m-fact ' + cls + '">' + icon + '<b></b></span>'; };
-    // Beside a heading while a cycle runs: why what is under it cannot be changed just now.
-    var lock = '<span class="tag m-lock" hidden>Machine is already running</span>';
+    // Beside a heading: why what is under it cannot be changed just now.
+    var lock = '<span class="tag m-lock" hidden></span>';
+    var fold = function (part, title, inner) {
+      return '<h3><button class="m-fold" type="button" data-fold="' + part + '" aria-expanded="false" aria-controls="m-' + part + '-in">' +
+        '<span>' + title + '</span>' + lock + MORE_DOWN + '</button></h3>' +
+        '<div class="m-slot m-setsin" id="m-' + part + '-in"><div class="m-in">' + inner + '</div></div>';
+    };
+    // Each page carries the machine's state and colour by itself, as Now may stand apart from the others.
+    var page = function (name, inner, attrs) { return pageHtml(name, inner, 'machine-body m-p-' + name, 'data-mode="off" style="--tint:' + info.tint + '"' + (attrs || '')); };
     var panel = $('panel');
     plainPanel(panel);
     panel.innerHTML =
       '<div class="grab" aria-hidden="true"></div>' +
-      '<div class="head"><div class="names"><h2 id="panel-title">' + info.name + '</h2><p class="sub"></p></div>' +
+      '<div class="head m-head"><div class="names"><h2 id="panel-title">' + info.name + '</h2><p class="sub"></p></div>' +
         // Only on a machine that can be switched on and off from afar; lit in the machine's colour while it is on.
         '<button class="power m-power" type="button" hidden style="--c:' + info.tint + '" aria-label="' + info.name + ' on or off">' + POWER + '</button>' +
         '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
-      '<div class="panel-body machine-body" data-mode="off" style="--tint:' + info.tint + '">' +
+      segmentsHtml([['now', washer ? WASHER : DRYER, 'Now'], ['programs', KNOB, 'Programs'], ['care', SHINE, 'Care']], 'About the ' + id) +
+      '<div class="panel-body">' +
         // Now: the machine's picture, and beside it one of three readouts laid over each other (a cycle under way,
-        // between cycles, switched off), so going from one to the other fades and the block keeps its size. Under them
-        // the cycle's stages by name.
-        '<section class="m-now" aria-label="Now">' +
+        // between cycles, switched off), so going from one to the other fades and the block keeps its size. Under them,
+        // from the start of a cycle until its load is taken out, how far along it is: its stages by name.
+        page('now', '<section class="m-now" aria-label="Now">' +
           '<div class="m-art">' + machineArt(id) + '</div>' +
           '<div class="m-read">' +
             '<div class="m-layer m-busy"><span class="m-cap"></span><span class="m-left"></span>' +
-              '<span class="m-bar" aria-hidden="true"><i></i></span>' +
-              '<span class="m-facts">' + fact('m-ends', CLOCK) + fact('m-pct', '') + '</span></div>' +
+              '<span class="m-facts">' + fact('m-ends', CLOCK) + '</span></div>' +
             '<div class="m-layer m-idle"><span class="m-cap"></span><span class="m-name"></span>' +
               '<span class="m-facts">' + fact('m-takes', CLOCK) + '</span></div>' +
             '<div class="m-layer m-off"><span class="m-note"></span></div>' +
           '</div>' +
-          '<ol class="m-stages" aria-label="Stages">' + info.phases.map(function (p) {
+          slot('m-way', '<ol class="m-stages" aria-label="Stages">' + info.phases.map(function (p) {
             return '<li><i></i><span>' + STAGE_NAMES[p] + '</span></li>';
-          }).join('') + '</ol>' +
+          }).join('') + '</ol>') +
         '</section>' +
         // Pause and Stop, or Resume and Stop, while a cycle is under way; Start between cycles (the square of the preset
         // the machine stands on carries a play button as well). Under them what to do at the machine while it won't listen.
@@ -2460,52 +2487,62 @@ document.addEventListener('touchstart', function () {}, { passive: true });
             '<button class="btn m-btn m-stop" type="button" data-act="stop"><span class="m-ic">' + STOP + '</span><span class="m-lb">Stop</span></button>' +
           '</div>') +
         slot('m-help', '<p>' + PHONE + 'Press Smart Control on the ' + id + '</p>') +
+        slot('m-kids', '<p>' + PADLOCK + 'Child lock is on</p>') +
         // Only while the machine needs its care: what is due, and the button that says it was done.
         slot('m-care', '<div class="m-due"><span class="tag warn">' + (washer ? 'Drum clean due' : 'Clean the lint filter') + '</span>' +
-          '<button class="btn m-done" type="button" data-cleaned>Done</button></div>') +
-        // What gets tapped most comes first: the presets, each a program with its settings for one kind of load, as
-        // big square buttons two to a row; the less used ones unfold under "More". Then the settings of whatever is on
-        // the machine, and every program it has.
-        '<section class="m-presets" hidden><h3><span>Presets</span>' + lock + '</h3><div class="m-pgrid m-shown"></div>' +
-          '<button class="m-more" type="button" data-more hidden aria-expanded="false" aria-controls="m-extra"><span>More</span>' + MORE_DOWN + '</button>' +
-          '<div class="m-slot m-extra" id="m-extra"><div class="m-in"><div class="m-pgrid"></div></div></div>' +
-          // What the amounts on the washer's tiles are for.
-          (washer ? '<p class="m-pcap">Doses for a standard liquid, soft water</p>' : '') + '</section>' +
-        // The settings of whatever is on the dial stay folded behind their heading: a preset already carries its own,
-        // so they are for the rare time one of them is changed by hand.
-        '<section class="m-sets" hidden><h3><button class="m-fold" type="button" data-fold aria-expanded="false" aria-controls="m-sets-in">' +
-            '<span>Settings</span>' + lock + MORE_DOWN + '</button></h3>' +
-          '<div class="m-slot m-setsin" id="m-sets-in"><div class="m-in"><div class="m-rows"></div></div></div></section>' +
-        '<section class="m-progs" hidden><h3><span class="m-ptitle">Programs</span>' + lock + '</h3><div class="m-grid"></div></section>' +
-        (washer ? '<section class="m-drum" hidden><h3><span>Drum clean</span><span class="tag m-count"></span></h3>' +
-          '<div class="m-meter" aria-hidden="true"></div></section>' +
+          '<button class="btn m-done" type="button" data-cleaned>Done</button></div>'), ' data-col="left"') +
+        // Programs. What gets tapped most comes first: the presets, each a program with its settings for one kind of
+        // load, as big square buttons; the less used ones unfold under "More". Then the settings of whatever is on the
+        // machine, folded (a preset already carries its own), and every program it has.
+        page('programs', slot('m-why', '<p>' + PADLOCK + '<span></span></p>') +
+          '<section class="m-presets" aria-label="Presets" hidden><div class="m-pgrid m-shown"></div>' +
+            '<div class="m-slot m-extra" id="m-extra"><div class="m-in"><div class="m-pgrid"></div></div></div>' +
+            // What the amounts on the washer's tiles are for.
+            (washer ? '<p class="m-pcap">Doses for a standard liquid, soft water</p>' : '') + '</section>' +
+          '<section class="m-sets" hidden>' + fold('sets', 'Settings', '<div class="m-rows"></div>') + '</section>' +
+          '<section class="m-progs" hidden><h3><span class="m-ptitle">Programs</span></h3><div class="m-grid"></div></section>') +
+        // Care: what wants cleaning and when, what the cycles used, and the machine's own settings, rarely touched.
+        page('care', '<section class="m-drum" hidden><h3><span class="names"><span>' + (washer ? 'Drum clean' : 'Lint filter') + '</span><span class="m-count"></span></span>' +
+              '<button class="btn m-done" type="button" data-cleaned hidden>Done</button></h3>' +
+            (washer ? '<div class="m-meter" aria-hidden="true"></div>' : '') + '</section>' +
           // The app's own rule, for the washer: after each wash it puts Rinse+Spin on and starts it, which the washer
           // only takes while Smart Control is on at its panel; the line under the name says so while that is missing.
-          '<div class="m-rinse" hidden><span class="names"><span class="bname">Rinse+Spin after each wash</span>' +
+          (washer ? '<div class="m-rinse" hidden><span class="names"><span class="bname">Rinse+Spin after each wash</span>' +
             '<small hidden>Needs Smart Control on</small></span>' +
             '<button class="sw" type="button" role="switch" data-rinse aria-label="Rinse and spin after each wash"></button></div>' : '') +
-        '<section class="m-cycle" hidden><h3><span class="m-which"></span><span class="tag m-ended" hidden></span></h3><div class="m-stats"></div></section>' +
-        '<p class="m-life" hidden></p>' +
-        // The machine's own settings, last: rarely touched.
-        '<section class="m-machine" hidden><h3><span>Machine</span>' + lock + '</h3><div class="m-rows"></div></section>' +
+          '<section class="m-cycle" hidden><h3><span class="m-which"></span><span class="tag m-ended" hidden></span></h3><div class="m-stats"></div></section>' +
+          '<section class="m-machine" hidden>' + fold('own', 'Machine settings', '<div class="m-rows"></div>') + '</section>' +
+          '<p class="m-life" hidden></p>') +
       '</div>';
+    panel.querySelector('.segs').style.setProperty('--tone', info.tint);
     panel.querySelector('[data-close]').addEventListener('click', closeSheet);
     panel.querySelector('.m-power').addEventListener('click', function () {
       if (sheet && sheet.target.kind === 'machine') { machinePower(sheet.target.id); }
     });
-    // One listener for every button in the body, so chips and tiles drawn later need none of their own.
-    panel.querySelector('.machine-body').addEventListener('click', function (e) {
-      var b = e.target.closest ? e.target.closest('button') : null;
-      if (b && !b.disabled && sheet && sheet.target.kind === 'machine') { machineTap(sheet.target.id, b); }
+    // One listener a page for every button in it, so chips and tiles drawn later need none of their own.
+    [].forEach.call(panel.querySelectorAll('.machine-body'), function (el) {
+      el.addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('button') : null;
+        if (b && !b.disabled && sheet && sheet.target.kind === 'machine') { machineTap(sheet.target.id, b); }
+      });
     });
+    var shell = dressSheet(panel, 'machine');
     swipeToClose(panel);
-    // `more`: whether the less used presets are unfolded, decided at the first report that carries presets. `tapped`:
-    // the square tapped last. `playing`: the preset whose square shows the play button. `ask`: the open question.
-    sheet = { el: panel, target: { kind: 'machine', id: id }, more: null, sets: false, tapped: null, playing: null, ask: null };
+    // `more`: whether the less used presets are unfolded, decided at the first report that carries presets. `sets`, `own`:
+    // whether the program's and the machine's settings are. `tapped`: the square tapped last. `playing`: the preset
+    // whose square shows the play button. `ask`: the open question.
+    sheet = { el: panel, target: { kind: 'machine', id: id }, more: null, sets: false, own: false, tapped: null, playing: null, ask: null };
+    // With something to pick it opens on the presets; with a cycle to watch, a load to take out or nothing to do, on Now.
+    var toPick = (m.presets || []).length > 0 && (m.available && m.state === 'ready' || m.available && m.state === 'off' && m.power === true);
+    if (toPick) { shell.show('programs'); } else { showNow(panel); }
     paintMachine();
     showSheet();
-    panel.querySelector('.panel-body').scrollTop = 0;
     startLow(panel);
+    // Opened low on the presets, it comes up as far as the squares go, so none of them is cut.
+    if (toPick && panel.classList.contains('half')) {
+      var foot = panel.querySelector('.m-presets').getBoundingClientRect().bottom - panel.getBoundingClientRect().top + 12;
+      panel.style.height = Math.round(Math.max(parseFloat(panel.style.height), Math.min(foot, sheetSizes(panel).full))) + 'px';
+    }
     // The next frame, so it slides up rather than appearing.
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
   }
@@ -2532,8 +2569,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var strip = row.querySelector('.m-strip'), key = list.join('|');
     if (strip.__list !== key) {
       strip.__list = key;
-      // Up to seven choices share one row; more are split over two rows of equal length.
-      strip.style.setProperty('--n', String(list.length > 7 ? Math.ceil(list.length / 2) : Math.max(1, list.length)));
+      // Up to seven choices share one row; more are split over two rows of equal length, and so are the longer times.
+      var two = list.length > (s.key === 'dryTime' ? 4 : 7);
+      strip.classList.toggle('m-rows2', two);
+      strip.style.setProperty('--n', String(two ? Math.ceil(list.length / 2) : Math.max(1, list.length)));
       strip.innerHTML = list.map(function (c) {
         return '<button type="button" data-value="' + esc(c) + '" aria-pressed="false">' + esc(meta.word(c)) + '</button>';
       }).join('');
@@ -2564,26 +2603,48 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     list.forEach(function (s) { paintMachineSetting(rows.querySelector('[data-setting="' + s.key + '"]'), s, can, ask.set[s.key]); });
   }
 
+  // Lets a grid's last tile take what is left of its row, whether two or three stand in one (app.css picks which), so no
+  // row of squares ends in a gap. "More" alone in its row is a line, beside squares a tile as tall as they are.
+  function fillRows(grid) {
+    var n = grid.children.length, last = grid.lastElementChild;
+    if (!last) { return; }
+    [2, 3].forEach(function (c) {
+      var span = c - (n - 1) % c;
+      last.style.setProperty('--span' + c, String(span));
+      last.classList.toggle('m-long' + c, span > 1);
+      last.classList.toggle('m-line' + c, span === c);
+    });
+  }
+
+  // A part folded behind its heading: open or not, and beside the heading why what is in it cannot be changed.
+  function paintMachineFold(part, open, has, why) {
+    var b = part.querySelector('.m-fold'), t = part.querySelector('.m-lock');
+    open = !!open && has;
+    if (b.getAttribute('aria-expanded') !== String(open)) { b.setAttribute('aria-expanded', String(open)); }
+    part.querySelector('.m-setsin').classList.toggle('open', open);
+    if (t.textContent !== why) { t.textContent = why; }
+    t.hidden = !why;
+  }
+
   // Puts the machine's latest report into the open sheet, in place.
   function paintMachine() {
     var id = sheet.target.id, m = machine(id), el = sheet.el, info = LAUNDRY[id];
-    var body = el.querySelector('.machine-body');
-    if (!m || !body) { return; }
-    var q = function (s) { return body.querySelector(s); };
+    var bodies = el.querySelectorAll('.machine-body');
+    if (!m || !bodies.length) { return; }
+    var q = function (s) { return el.querySelector(s); };
     var d = m.detail || null, cyc = m.cycle || null, care = m.care || null;
-    // Switched off at its button and out of reach look the same from here: nothing can be sent to either.
+    // Nothing can be sent to a machine that is off or out of reach, but the two are told apart.
     var on = m.available && m.state !== 'off';
     var running = on && m.state === 'running', paused = on && m.state === 'paused', done = on && m.state === 'finished';
     var busy = running || paused, idle = on && !busy, turning = tumbling(m);
     var ask = settleAsks(m);
     var fault = on && m.error ? (FAULTS[String(m.error).toUpperCase()] || 'Error ' + m.error) : '';
 
-    // The head: the state as a chip, then one chip per thing worth knowing, each only while it applies.
-    var chips = ask.power ? state(ask.power.value ? 'Switching on…' : 'Switching off…') : !on ? state('Off') : running ? state(STAGE_DOING[m.phase] || 'Running', true) : paused ? state('Paused')
-      : done ? state(d && d.wrinklePrevent ? 'Wrinkle Prevent' : 'Done', true) : state('Ready');
-    if (on && m.remoteStart) { chips += tag('Smart Control on'); }
-    if (fault) { chips += tag(fault, true); }
-    if (on && d && d.kidsLock) { chips += '<span class="tag">' + PADLOCK + 'Child lock</span>'; }
+    // The head: what is wrong with it, if anything, and its state, each as a chip on the one line there is.
+    var chips = (fault ? tag(fault, true) : '') +
+      (ask.power ? state(ask.power.value ? 'Switching on…' : 'Switching off…') : !m.available ? state('Out of reach') : !on ? state('Off')
+        : running ? state(STAGE_DOING[m.phase] || 'Running', true) : paused ? state('Paused')
+        : done ? state(d && d.wrinklePrevent ? 'Wrinkle Prevent' : 'Done', true) : state('Ready'));
     setHtml(el.querySelector('.head .sub'), chips);
     // The power button, where the machine can be switched from afar and is within reach.
     var pw = el.querySelector('.m-power'), remote = m.available && m.power === true;
@@ -2596,6 +2657,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (pw.disabled !== !!ask.power) { pw.disabled = !!ask.power; }
     // Programs and presets can be put on between cycles, and on a machine that is off if it can be switched on from here.
     var pick = idle || (remote && !on);
+    // Why something cannot be changed just now: `locked` for the programs, `fixed` for the settings.
+    var locked = !m.available ? 'Out of reach' : running ? 'Machine is already running' : paused ? 'Machine is paused'
+      : !pick ? 'Switch it on at the ' + id : '';
+    var fixed = locked || (turning ? 'Stop Wrinkle Prevent first' : !on ? 'Machine is off' : '');
 
     // Lit in the machine's colour while it runs or holds clean laundry, as its tile is.
     var lit = running || done;
@@ -2604,25 +2669,21 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var theme = lit ? pools(spread([info.tint]), done ? 40 : 55) : 'none';
     if (el.themeKey !== theme) { el.themeKey = theme; el.style.setProperty('--theme', theme); }
     var mode = busy ? 'busy' : idle ? 'idle' : 'off';
-    if (body.getAttribute('data-mode') !== mode) { body.setAttribute('data-mode', mode); }
-    body.classList.toggle('m-running', running);
+    [].forEach.call(bodies, function (b) {
+      if (b.getAttribute('data-mode') !== mode) { b.setAttribute('data-mode', mode); }
+      b.classList.toggle('m-running', running);
+    });
 
     // Now. Only the readout that is showing is written, so the one fading out keeps its last words until it is gone.
     paintMachineArt(q('.m-art'), m);
     if (busy) {
-      var left = m.minutesLeft, pct = d && d.progress != null ? d.progress : null;
+      var left = m.minutesLeft;
       q('.m-busy .m-cap').textContent = m.program || 'Time left';
-      setHtml(q('.m-left'), left == null ? '<b>–</b>'
-        : (left >= 60 ? '<b>' + Math.floor(left / 60) + '</b><small>h</small><b>' + ('0' + left % 60).slice(-2) + '</b>' : '<b>' + left + '</b>') +
-          '<small>' + (m.program ? 'min left' : 'min') + '</small>');
-      q('.m-bar').style.visibility = pct == null ? 'hidden' : '';
-      q('.m-bar').style.setProperty('--p', String((pct || 0) / 100));
+      setHtml(q('.m-left'), left == null ? '<b>–</b>' : leftHtml(left) + (m.program ? '<small>left</small>' : ''));
       // When it ends is only known while it runs; paused, the clock is standing still.
       var ends = running && m.finishAt ? new Date(m.finishAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
       q('.m-ends').hidden = !ends;
       q('.m-ends b').textContent = ends;
-      q('.m-pct').hidden = pct == null;
-      q('.m-pct b').textContent = pct == null ? '' : pct + '%';
     } else if (idle) {
       var takes = m.minutesLeft > 0 ? hoursMinutes(m.minutesLeft) : '';
       // A machine holding finished laundry says since when; otherwise what the name under it is.
@@ -2632,22 +2693,33 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       q('.m-takes').hidden = !(m.program && takes);
       q('.m-takes b').textContent = takes;
     } else {
-      var note = !m.available ? 'Out of reach' : remote ? 'Switched off' : 'Switch it on at the machine';
+      var note = !m.available ? 'Off at its button, or off the Wi-Fi' : remote ? 'Pick a program to switch it on' : 'Switch it on at the ' + id;
       if (q('.m-note').textContent !== note) { q('.m-note').textContent = note; }
     }
     // The stages: the ones behind it filled, the one it is in lit; all filled once it is done.
+    q('.m-way').classList.toggle('open', busy || done);
     var at = busy ? info.phases.indexOf(m.phase) : -1;
+    var along = busy && d && d.progress != null ? 'Stages, ' + d.progress + '% done' : 'Stages';
+    if (q('.m-stages').getAttribute('aria-label') !== along) { q('.m-stages').setAttribute('aria-label', along); }
     [].forEach.call(q('.m-stages').children, function (li, i) {
       var cls = done || (busy && i < at) ? 'past' : i === at ? 'now' : '';
       if (li.className !== cls) { li.className = cls; }
       if (i === at) { li.setAttribute('aria-current', 'step'); } else { li.removeAttribute('aria-current'); }
     });
 
-    // Care: the bar shows only while something is due.
-    q('.m-care').classList.toggle('open', !!(care && care.due));
-    var doneBtn = q('.m-done');
-    if (doneBtn.disabled !== !!ask.cleaned) { doneBtn.disabled = !!ask.cleaned; }
-    if (ask.cleaned) { doneBtn.setAttribute('aria-busy', 'true'); } else { doneBtn.removeAttribute('aria-busy'); }
+    // Care: the bar shows only while something is due, and the Care segment carries a dot for as long.
+    var due = !!(care && care.due), tab = q('[data-seg="care"]');
+    q('.m-care').classList.toggle('open', due);
+    tab.classList.toggle('m-dot', due);
+    if (due) { tab.setAttribute('aria-label', 'Care, ' + (id === 'washer' ? 'drum clean due' : 'clean the filter')); } else { tab.removeAttribute('aria-label'); }
+    [].forEach.call(el.querySelectorAll('.m-done'), function (b) {
+      if (b.disabled !== !!ask.cleaned) { b.disabled = !!ask.cleaned; }
+      if (ask.cleaned) { b.setAttribute('aria-busy', 'true'); } else { b.removeAttribute('aria-busy'); }
+    });
+    q('.m-kids').classList.toggle('open', !!(on && d && d.kidsLock));
+    // Why no program can be put on just now, over the squares.
+    q('.m-why').classList.toggle('open', !!locked);
+    if (locked && q('.m-why span').textContent !== locked) { q('.m-why span').textContent = locked; }
 
     // Presets: the one the machine stands on marked; a tap puts its program and settings on.
     var presets = m.presets || [], pgrid = q('.m-shown'), xgrid = q('.m-extra .m-pgrid');
@@ -2666,8 +2738,12 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var prkey = JSON.stringify(listed) + (twin ? twin.id : '');
     if (pgrid.__list !== prkey) {
       pgrid.__list = prkey;
-      pgrid.innerHTML = shown.map(function (p) { return presetHtml(p, id, p === twin); }).join('');
+      // "More" is the row's last tile where the squares leave a gap, else a line of its own under them.
+      pgrid.innerHTML = shown.map(function (p) { return presetHtml(p, id, p === twin); }).join('') + (!extra.length ? '' :
+        '<button class="m-more" type="button" data-more aria-expanded="false" aria-controls="m-extra"><span>More</span>' + MORE_DOWN + '</button>');
       xgrid.innerHTML = extra.map(function (p) { return presetHtml(p, id, false); }).join('');
+      fillRows(pgrid);
+      fillRows(xgrid);
     }
     // Folded each time the sheet opens, unless the preset the machine stands on is only among the folded ones.
     var stands = listed.filter(function (p) { return on && presetOn(p, d); });
@@ -2676,9 +2752,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       sheet.more = !standsShown.length && extra.some(function (p) { return stands.indexOf(p) >= 0; });
     }
     var more = q('.m-more'), unfolded = !!sheet.more && extra.length > 0;
-    if (more.hidden !== !extra.length) { more.hidden = !extra.length; }
-    more.setAttribute('aria-expanded', String(unfolded));
-    if (more.firstChild.textContent !== (unfolded ? 'Less' : 'More')) { more.firstChild.textContent = unfolded ? 'Less' : 'More'; }
+    if (more) {
+      more.setAttribute('aria-expanded', String(unfolded));
+      if (more.firstChild.textContent !== (unfolded ? 'Less' : 'More')) { more.firstChild.textContent = unfolded ? 'Less' : 'More'; }
+    }
     q('.m-extra').classList.toggle('open', unfolded);
     // The play button: between cycles, on one square the machine stands on. Where two stand for the same thing
     // ("Same again" and the preset it was) both are marked alike and the button goes to the one tapped last, else to
@@ -2689,7 +2766,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (plays && !unfolded && extra.indexOf(plays) >= 0) { plays = null; }
     sheet.playing = plays;
     var starting = !!act && act.what === 'start';
-    [].forEach.call(body.querySelectorAll('.m-preset'), function (box, i) {
+    [].forEach.call(el.querySelectorAll('.m-preset'), function (box, i) {
       var p = listed[i], b = box.querySelector('.m-pbtn'), play = box.querySelector('.m-play'), has = p === plays;
       b.setAttribute('aria-pressed', String(stands.indexOf(p) >= 0));
       if (b.disabled !== !pick) { b.disabled = !pick; }
@@ -2724,16 +2801,15 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // The dryer's anti-crease is always on (the server puts it back after every load), so it is no choice to show.
     var sets = ((d && d.settings) || []).filter(function (s) { return MACHINE_SETTINGS[s.key] && s.key !== 'wrinklePrevent'; });
     q('.m-sets').hidden = !sets.length;
-    // Folded each time the sheet opens.
-    var fold = q('.m-fold'), setsOpen = !!sheet.sets && sets.length > 0;
-    if (fold.getAttribute('aria-expanded') !== String(setsOpen)) { fold.setAttribute('aria-expanded', String(setsOpen)); }
-    q('.m-setsin').classList.toggle('open', setsOpen);
+    // Folded each time the sheet opens. (Why no program can be put on is said over the squares and not again here.)
+    paintMachineFold(q('.m-sets'), sheet.sets, sets.length > 0, locked ? '' : fixed);
     paintMachineRows(q('.m-sets .m-rows'), sets, idle && !turning, ask);
     // The machine's own settings, in the order they are listed here.
     var opts = MACHINE_OPTION_ORDER.map(function (k) {
       return ((d && d.options) || []).filter(function (o) { return o.key === k; })[0];
     }).filter(Boolean);
     q('.m-machine').hidden = !opts.length;
+    paintMachineFold(q('.m-machine'), sheet.own, opts.length > 0, fixed);
     paintMachineRows(q('.m-machine .m-rows'), opts, idle && !turning, ask);
     var rinse = q('.m-rinse'), hasRinse = !!rinse && typeof m.rinseAfter === 'boolean';
     if (rinse) {
@@ -2765,14 +2841,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (b.disabled !== !pick) { b.disabled = !pick; }
       b.classList.toggle('m-wait', !!ask.program && ask.program.code === p.code);
     });
-    // Why nothing here can be changed just now, said once, on the first of the headings that shows.
-    var locks = body.querySelectorAll('.m-lock'), said = false;
-    [].forEach.call(locks, function (t) {
-      var show = busy && !said && !t.closest('section').hidden;
-      t.hidden = !show;
-      said = said || show;
-    });
-
     // This cycle, or the last one: only what is known.
     var open = busy && !!cyc && cyc.endedAt == null, stats = [];
     var stat = function (icon, name, value) { return '<div class="m-stat"><span>' + icon + name + '</span><b>' + esc(value) + '</b></div>'; };
@@ -2793,23 +2861,24 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     setHtml(q('.m-stats'), stats.join(''));
     q('.m-stats').hidden = !stats.length;
 
-    // The washer counts its washes towards the next drum clean.
-    var drum = q('.m-drum');
-    if (drum) {
-      var counts = !!care && care.every > 0 && care.count != null;
-      drum.hidden = !counts;
-      if (counts) {
-        var got = Math.max(0, Math.min(care.every, care.count));
-        q('.m-count').textContent = got + ' of ' + care.every + ' washes';
-        var meter = q('.m-meter'), mkey = got + '/' + care.every;
-        if (meter.__key !== mkey) {
-          meter.__key = mkey;
-          meter.style.setProperty('--n', String(care.every));
-          var steps = '';
-          for (var n = 0; n < care.every; n++) { steps += n < got ? '<i class="got"></i>' : '<i></i>'; }
-          meter.innerHTML = steps;
-        }
-        drum.classList.toggle('due', !!care.due);
+    // What wants cleaning: the washer counts its washes towards the next drum clean, the dryer's filter wants it after
+    // every load.
+    var drum = q('.m-drum'), counts = !!care && care.every > 0 && care.count != null;
+    drum.hidden = !(id === 'washer' ? counts : care);
+    if (!drum.hidden) {
+      setHtml(q('.m-count'), (due ? tag(id === 'washer' ? 'Due' : 'Clean it', true) : '') +
+        (counts ? tag(care.count + ' of ' + care.every + ' washes') : due ? '' : '<span class="tag">' + CHECK + 'Clean</span>'));
+      drum.querySelector('.m-done').hidden = !due;
+      drum.classList.toggle('due', due);
+    }
+    if (counts && id === 'washer') {
+      var got = Math.max(0, Math.min(care.every, care.count)), meter = q('.m-meter'), mkey = got + '/' + care.every;
+      if (meter.__key !== mkey) {
+        meter.__key = mkey;
+        meter.style.setProperty('--n', String(care.every));
+        var steps = '';
+        for (var n = 0; n < care.every; n++) { steps += n < got ? '<i class="got"></i>' : '<i></i>'; }
+        meter.innerHTML = steps;
       }
     }
 
