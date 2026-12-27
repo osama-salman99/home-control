@@ -422,11 +422,135 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return pools(spread(cs), Math.round(45 + 55 * Math.sqrt(s.brightness / 254)), '#201412');
   }
 
-  // On a card the tile is the picture alone; the panel names it underneath.
-  function tileHtml(s, bare) {
-    return '<button class="tile" type="button" data-scene="' + esc(s.id) + '"' + (bare ? ' aria-label="' + esc(s.name) + '"' : '') + '>' +
-      '<span class="tile-art" style="background:' + sceneLook(s) + '"></span>' +
-      (bare ? '' : '<span class="tile-name">' + esc(s.name) + '</span>') + '</button>';
+  // On a card the tile is the picture alone; the panel has every scene, named, under its mood.
+  function tileHtml(s) {
+    return '<button class="tile" type="button" data-scene="' + esc(s.id) + '" aria-label="' + esc(s.name) + '">' +
+      '<span class="tile-art" style="background:' + sceneLook(s) + '"></span></button>';
+  }
+
+  // ── Scenes by mood: what the light is for comes first, its scenes one tap further ──
+
+  var MOODS = [
+    ['focus', 'Focus', '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>'],
+    ['cozy', 'Cozy', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z"/></svg>'],
+    ['night', 'Night', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>'],
+    ['lively', 'Lively', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8z"/><path d="M19 16v4M17 18h4"/></svg>'],
+    ['fresh', 'Fresh', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19C5 11 10 5 20 5c0 10-6 15-14 15"/><path d="M5 19c3-5 7-8 11-10"/></svg>']
+  ];
+  var MOOD_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+  // The mood open in each sheet when it was last seen, for a room that is dark or showing a look of its own.
+  var moodKept = {};
+
+  // The app says each scene's mood. A list kept from before it did, or a mood this page has never heard of, falls back
+  // on what the scene looks like, so no scene is ever left out.
+  function moodOf(s) {
+    if (MOODS.some(function (m) { return m[0] === s.mood; })) { return s.mood; }
+    return s.kind !== 'white' ? 'lively' : s.brightness < 60 ? 'night' : s.brightness < 200 ? 'cozy' : 'focus';
+  }
+
+  // A mood's bar: the light of its scenes side by side, each as bright as its scene.
+  function moodArt(list) {
+    var stops = [];
+    list.forEach(function (s) {
+      var cs = s.colours.length ? s.colours : [miredHex(s.warmth)], strength = Math.round(45 + 55 * Math.sqrt(s.brightness / 254));
+      (cs.length > 1 ? [cs[0], cs[cs.length - 1]] : cs).forEach(function (c) { stops.push('color-mix(in srgb, ' + c + ' ' + strength + '%, #201412)'); });
+    });
+    return 'linear-gradient(100deg, ' + stops.join(', ') + ')';
+  }
+
+  // Every mood as a bar, its scenes two to a row under it. One mood is open at a time; the page keeps room for the
+  // longest one (--rows), so the sheet stands at one height whichever is open.
+  function moodsHtml() {
+    var most = 0, count = 0;
+    var html = MOODS.map(function (m) {
+      var list = scenes.filter(function (s) { return moodOf(s) === m[0]; }), rows = Math.ceil(list.length / 2);
+      if (!list.length) { return ''; }
+      most = Math.max(most, rows);
+      count++;
+      return '<section class="mood" data-mood="' + m[0] + '">' +
+        '<button class="mood-bar" type="button" aria-expanded="false" aria-controls="mood-' + m[0] + '" style="background:' + moodArt(list) + '">' +
+          '<span class="mood-name">' + m[2] + m[1] + '</span><span class="mood-turn">' + MOOD_DOWN + '</span></button>' +
+        '<div class="mood-clip" id="mood-' + m[0] + '" inert><div class="mood-tiles" role="group" aria-label="' + m[1] + '" style="--rows:' + rows + '">' +
+          list.map(function (s) {
+            return '<button class="mtile" type="button" data-scene="' + esc(s.id) + '" aria-pressed="false" style="background:' + sceneLook(s) + '">' +
+              '<span class="mtile-name">' + esc(s.name) + '</span></button>';
+          }).join('') + '</div></div></section>';
+    }).join('');
+    return '<div class="moods" style="--moods:' + count + ';--rows:' + most + '">' + html + '</div>';
+  }
+
+  var MOOD_TURN = { duration: 300, easing: 'cubic-bezier(.2, .8, .2, 1)' };   // --t-panel and --ease, as the sheet itself moves
+
+  // How far up an element is drawn right now, in the middle of a move too.
+  function liftOf(el) {
+    var m = getComputedStyle(el).transform;
+    return m && m !== 'none' ? new DOMMatrixReadOnly(m).m42 : 0;
+  }
+
+  // Opens one mood (or none) and shuts the one that was open. Nothing is ever resized on the way: the page takes its new
+  // layout at once and every part then glides from where it was seen to where it now is, by transform and opacity alone,
+  // which the phone's graphics chip draws without the page's help. A mood's scenes are uncovered from the top down behind
+  // an edge that travels with the bar under them (.mood-clip moves one way, its scenes the other, so they stand still).
+  // A turn made during another starts from wherever the first one had got to.
+  function turnMood(root, key, still) {
+    var moods = [].slice.call(root.querySelectorAll('.mood'));
+    var to = key ? moods.filter(function (m) { return m.getAttribute('data-mood') === key; })[0] || null : null;
+    var glide = !still && !CALM.matches && typeof root.animate === 'function';
+    var was = moods.map(function (m) {
+      var clip = m.querySelector('.mood-clip'), seen = m.classList.contains('open') || m.classList.contains('closing');
+      return { top: m.getBoundingClientRect().top, lift: seen ? liftOf(clip) : null, fade: seen ? parseFloat(getComputedStyle(clip.firstChild).opacity) : 0 };
+    });
+    moods.forEach(function (m, i) {
+      (m.turning || []).forEach(function (a) { a.onfinish = null; a.cancel(); });
+      m.turning = [];
+      var open = m === to;
+      m.classList.toggle('closing', glide && !open && was[i].lift != null);
+      m.classList.toggle('open', open);
+      m.querySelector('.mood-bar').setAttribute('aria-expanded', String(open));
+      m.querySelector('.mood-clip').inert = !open;
+    });
+    // Its last scenes may now lie under the sheet's lower edge: the page scrolls just far enough, and back up as far as
+    // they allow, as part of the same move.
+    var scroller = root.closest('.left-col') || root.closest('.seg-page');
+    if (to && scroller) {
+      var view = scroller.getBoundingClientRect(), box = to.getBoundingClientRect();
+      var low = view.bottom - parseFloat(getComputedStyle(scroller).paddingBottom), high = view.top + 12;
+      scroller.scrollTop += Math.min(box.bottom - low, box.top - high);
+    }
+    if (!glide) {
+      // Asked to keep still, the phone gets a short fade and no movement.
+      if (!still && to && typeof root.animate === 'function') { to.querySelector('.mood-tiles').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease' }); }
+      return;
+    }
+    var now = moods.map(function (m) { return m.getBoundingClientRect().top; });
+    moods.forEach(function (m, i) {
+      var open = m === to, closing = m.classList.contains('closing'), dy = was[i].top - now[i];
+      if (Math.abs(dy) > .5) { m.turning.push(m.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'translateY(0)' }], MOOD_TURN)); }
+      if (!open && !closing) { return; }
+      var clip = m.querySelector('.mood-clip'), h = clip.offsetHeight, from = was[i].lift == null ? -h : was[i].lift, goal = open ? 0 : -h;
+      var how = { duration: MOOD_TURN.duration, easing: MOOD_TURN.easing, fill: closing ? 'forwards' : 'none' };
+      var edge = clip.animate([{ transform: 'translateY(' + from + 'px)' }, { transform: 'translateY(' + goal + 'px)' }], how);
+      var held = clip.firstChild.animate([{ transform: 'translateY(' + -from + 'px)', opacity: was[i].fade }, { transform: 'translateY(' + -goal + 'px)', opacity: open ? 1 : 0 }], how);
+      m.turning.push(edge, held);
+      // Shut: its scenes leave the page only now, and only then are the held last frames let go.
+      if (closing) { edge.onfinish = function () { m.classList.remove('closing'); edge.cancel(); held.cancel(); }; }
+    });
+  }
+
+  // A sheet's moods, once it knows what its lights are showing: the mood of the scene that is on stands open, else the
+  // one last looked at here, else the evening's.
+  function startMoods(panel, t) {
+    var root = panel.querySelector('.moods');
+    if (!root || !root.firstChild) { return; }
+    var on = root.querySelector('.mtile.picked'), has = function (k) { return k && root.querySelector('.mood[data-mood="' + k + '"]') ? k : null; };
+    turnMood(root, on ? on.closest('.mood').getAttribute('data-mood') : has(moodKept[t.name]) || has('cozy') || root.firstChild.getAttribute('data-mood'), true);
+    root.addEventListener('click', function (e) {
+      var bar = e.target.closest('.mood-bar');
+      if (!bar) { return; }
+      var m = bar.parentNode, key = m.classList.contains('open') ? null : m.getAttribute('data-mood');
+      if (key) { moodKept[t.name] = key; }
+      turnMood(root, key);
+    });
   }
 
   function showing(t) {
@@ -4723,7 +4847,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   function stripHtml() {
-    return '<div class="strip">' + quick().map(function (s) { return tileHtml(s, true); }).join('') +
+    return '<div class="strip">' + quick().map(tileHtml).join('') +
         '<button class="tile all" type="button" data-open aria-label="All scenes"><span class="tile-art">' + GRID + '</span></button>' +
       '</div>';
   }
@@ -5184,10 +5308,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function openSheet(t) {
     if (!settable(t)) { return; }
     var room = t.kind === 'room' ? t.name : null, area = room && areaOf(room);
-    var tiles = function (kind, title) {
-      var list = scenes.filter(function (s) { return s.kind === kind; });
-      return list.length ? '<section class="part" aria-label="' + title + '"><div class="tiles">' + list.map(function (s) { return tileHtml(s); }).join('') + '</div></section>' : '';
-    };
     var bulbRow = function (n, inRoom) {
       return '<div class="bulb" data-light="' + esc(n) + '"><span class="bname">' + esc(shortName(n, inRoom)) + '</span>' +
         sliderHtml('mini', n + ' brightness') + '<button class="sw" type="button" role="switch" aria-label="' + esc(n) + '"></button></div>';
@@ -5206,7 +5326,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       return '<section class="part">' + (room ? '' : '<h3>' + esc(g.name || 'Other') + '</h3>') +
         '<div class="bulbs">' + g.lights.map(function (n) { return bulbRow(n, g.name); }).join('') + '</div></section>';
     }).join('');
-    var segs = [['scenes', SCENE, 'Scenes'], ['colour', DROP, 'Colour']], pages = pageHtml('scenes', tiles('white', 'Whites') + tiles('colour', 'Colour scenes'), '', 'data-col="left"') +
+    var segs = [['scenes', SCENE, 'Scenes'], ['colour', DROP, 'Colour']], pages = pageHtml('scenes', moodsHtml(), '', 'data-col="left"') +
       pageHtml('colour', '<section class="part"><h3>Warmth</h3>' + sliderHtml('warmth', 'Cool', null, t.name + ' warmth') +
         '</section><section class="part"><h3>Any colour</h3><div class="swatches">' + COLOURS.map(function (c) {
           return '<button class="swatch" type="button" style="--s:' + c + '" data-colour="' + pure(c) + '" aria-label="Colour ' + c + '"></button>';
@@ -5256,6 +5376,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // The next frame, so it slides up rather than appearing.
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
     render();
+    startMoods(panel, t);
     startLow(panel);
   }
 
@@ -5921,6 +6042,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       b.classList.toggle('picked', on);
       b.setAttribute('aria-pressed', String(on));
     });
+    el.querySelectorAll('.mood').forEach(function (m) { m.classList.toggle('on-now', !!m.querySelector('.picked')); });
     el.querySelectorAll('.bulb').forEach(function (row) {
       var l = s.lights.filter(function (x) { return x.name === row.getAttribute('data-light'); })[0];
       if (!l) { return; }

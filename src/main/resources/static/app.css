@@ -339,7 +339,7 @@ html.ios-app .bar { padding-top: calc(clamp(14px, 4vw, 32px) + max(env(safe-area
     transition: opacity var(--t-panel) var(--ease);
 }
 .card.away { opacity: .55; }
-.away .slider, .away .tile, .away .power, .away .sw, .away .swatch, .card.away [data-open], .proom.shut { pointer-events: none; }
+.away .slider, .away .tile, .away .mtile, .away .power, .away .sw, .away .swatch, .card.away [data-open], .proom.shut { pointer-events: none; }
 /* A room with nothing to set loses its "open" arrow, so it no longer looks like it opens. */
 .head h2 svg { transition: opacity var(--t-state) var(--ease); }
 .card.away .head h2 svg { opacity: 0; }
@@ -498,9 +498,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .tile-art svg { width: 22px; height: 22px; fill: currentColor; }
 .strip .tile { width: auto; }
 .tile.all .tile-art { background: var(--fill); }
-.tile-name { font-size: var(--fs-1); line-height: 1.25; text-align: center; color: var(--soft); max-width: 100%; }
 .tile.picked .tile-art { box-shadow: 0 0 0 2px var(--text), 0 0 18px color-mix(in srgb, var(--c) 50%, transparent); }
-.tile.picked .tile-name { color: var(--text); font-weight: 700; }
 .tile:active { transform: scale(.97); transition-duration: var(--t-press); }
 .tile:focus-visible { outline: none; }
 .tile:focus-visible .tile-art { outline: 2px solid var(--gold); outline-offset: 2px; }
@@ -586,8 +584,6 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .part > .slider:first-child { margin-top: 0; }
 .panel-body > .part:first-child { margin-top: 10px; }
 .panel-body h3 + .slider { margin-top: 0; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); gap: 14px 10px; }
-.tiles .tile { width: auto; }
 .swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
 .swatch {
     aspect-ratio: 1;
@@ -746,7 +742,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
    elsewhere, so there the same look comes from :active instead: only while the finger is down. */
 @media (hover: hover) and (pointer: fine) {
     .btn:not(:disabled):hover { background: var(--fill-hi); }
-    .tile:hover .tile-art { filter: brightness(1.08); }
+    .tile:hover .tile-art, .mtile:hover, .mood-bar:hover { filter: brightness(1.08); }
     .close:hover { background: var(--fill-hi); color: var(--text); }
     .power:not(.on):hover { background: var(--fill-hi); color: var(--text); }
     .alloff:hover { box-shadow: 0 8px 24px var(--shadow), 0 0 28px color-mix(in srgb, var(--gold) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .5); }
@@ -758,7 +754,8 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 
 @media (prefers-reduced-motion: reduce) {
     .field { animation: none; }
-    .btn, .btn:active, .tile, .power, .alloff, .slider .fill, .slider .label, #panel, #scrim, .bri-slot, .bri-slot .slider { transition: none !important; }
+    .mtile::after { transform: none; }
+    .btn, .btn:active, .tile, .mtile, .mood-bar, .mood-turn, .power, .alloff, .slider .fill, .slider .label, #panel, #scrim, .bri-slot, .bri-slot .slider { transition: none !important; }
     .alloff, .alloff[hidden] { transition: opacity var(--t-state) var(--ease), visibility 0s !important; }
     .alloff[hidden], .alloff.away:not([hidden]) { transform: none; }
 }
@@ -1872,13 +1869,63 @@ html.kept .alloff:not([hidden]) { opacity: .62; pointer-events: none; }
 .lights-head .sub .tag.hue .dots { margin-right: 6px; vertical-align: -1px; padding: 0 2px; }
 #panel .pinned .slider { margin-top: 0; }
 
-/* Scenes: the picture is a low tile, so every scene is seen at once on the phone. */
-.lights-body .tiles, .left-col .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.seg-page[data-page="scenes"] > .part { padding: 10px; }
-.seg-page[data-page="scenes"] > .part + .part { margin-top: 8px; }
-.seg-page[data-page="scenes"] .tile { gap: 3px; min-width: 0; }
-.seg-page[data-page="scenes"] .tile-art { aspect-ratio: auto; height: 38px; border-radius: 14px; }
-.seg-page[data-page="scenes"] .tile-name { line-height: 14px; min-height: 16px; letter-spacing: -.02em; text-wrap: balance; }
+/* Scenes by mood (app.js, "Scenes by mood"): a bar for each mood in the light of its scenes, and under the open one its
+   scenes, two to a row. The page keeps room for the longest mood, so the sheet never changes height. Opening and shutting
+   move by transform and opacity alone (turnMood), so every part that moves stands on a layer of its own from the start:
+   .mood glides to its new place; .mood-clip is the edge its scenes are uncovered behind, with 7px to spare all round
+   for the ring of the scene that is on. The sizes are for room, not for fitting: on the phone a mood of two rows shows
+   whole with every bar (402 by 874), one of three rows sends the last bar under the edge, a short scroll away; a
+   laptop's 900px shows the longest mood without scrolling. */
+.panel-body > .seg-page[data-page="scenes"] { padding-bottom: max(24px, calc(8px + env(safe-area-inset-bottom))); }
+.moods {
+    --bar: 54px; --tile: 68px; --gap: 10px;
+    display: flex; flex-direction: column; gap: var(--gap);
+    min-height: calc(var(--moods) * (var(--bar) + var(--gap)) + var(--rows) * (var(--tile) + var(--gap)) - var(--gap));
+}
+.mood { position: relative; flex: none; will-change: transform; }
+.mood-bar {
+    display: flex; align-items: center; justify-content: space-between; width: 100%; height: var(--bar); padding: 0 10px;
+    border: 0; border-radius: var(--r-l); font: inherit; color: #fff; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
+    transition: transform var(--t-state) var(--ease);
+}
+.mood-bar:active { transform: scale(.98); transition-duration: var(--t-press); }
+/* A name on a picture: dark glass under white words, whatever the light behind it. White with dark words says "this is
+   on": the mood of the scene the room is showing, and that scene's own tile. */
+.mood-name, .mtile-name, .mood-turn { background: rgba(21, 14, 13, .66); color: #fff; transition: background-color var(--t-state) var(--ease), color var(--t-state) var(--ease); }
+.mood-name { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px 0 10px; border-radius: var(--r-pill); font-size: var(--fs-3); line-height: 22px; font-weight: 800; }
+.mood-bar svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mood-turn { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; transition: transform var(--t-panel) var(--ease); }
+.mood-turn svg { width: 18px; height: 18px; }
+.mood.open .mood-turn { transform: rotate(180deg); }
+.mood.on-now .mood-name, .mtile.picked .mtile-name { background: #fff; color: #150E0D; }
+.mood-clip { display: none; overflow: hidden; margin: calc(var(--gap) - 7px) -7px -7px; padding: 7px; pointer-events: none; will-change: transform; }
+.mood.open > .mood-clip, .mood.closing > .mood-clip { display: block; }
+/* Shutting, its scenes are out of the page's way at once and leave over what has already moved up. */
+.mood.closing > .mood-clip { position: absolute; left: -7px; right: -7px; top: calc(var(--bar) + var(--gap) - 7px); margin: 0; }
+.mood-tiles {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: var(--tile); gap: var(--gap);
+    height: calc(var(--rows) * (var(--tile) + var(--gap)) - var(--gap)); will-change: transform, opacity;
+}
+.mtile {
+    position: relative; min-width: 0; padding: 0; border: 0; border-radius: var(--r-l); font: inherit; cursor: pointer; pointer-events: auto;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+    transition: transform var(--t-state) var(--ease);
+}
+.mtile:active { transform: scale(.97); transition-duration: var(--t-press); }
+.mtile-name { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); padding: 4px 10px; border-radius: var(--r-pill); font-size: var(--fs-2); line-height: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The scene that is on wears a ring, which grows on rather than appearing. */
+.mtile::after {
+    content: ''; position: absolute; inset: -6px; border: 3px solid var(--text); border-radius: calc(var(--r-l) + 6px); pointer-events: none;
+    opacity: 0; transform: scale(.95); transition: opacity var(--t-state) var(--ease), transform var(--t-state) var(--ease);
+}
+.mtile.picked::after { opacity: 1; transform: none; }
+.mood-bar:focus-visible, .mtile:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+@media (min-width: 720px) and (min-height: 1000px) {
+    .moods { --bar: 64px; --tile: 84px; --gap: 10px; }
+    .mood-bar { padding: 0 14px; }
+    .mtile-name { left: 10px; bottom: 10px; max-width: calc(100% - 20px); }
+}
 
 /* A bulb: its name and signal, its brightness, its switch. */
 .lights-body .bulbs { gap: 6px; }
@@ -1905,12 +1952,6 @@ html.kept .alloff:not([hidden]) { opacity: .62; pointer-events: none; }
 .lights-body .every + .part { margin-top: 12px; }
 
 .lights-body .log ol { gap: 8px; }
-@media (min-width: 720px) and (min-height: 600px) {
-    .lights-body .tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    .left-col .tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-    .seg-page[data-page="scenes"] > .part { padding: 14px; }
-    .seg-page[data-page="scenes"] .tile-art { height: 50px; }
-}
 
 /* ── The machines' and the speaker's drawings: thin lines in the colour of their holder, which carries the state ──
    The holder (.mfig on the phone's card, .m-art in a machine's sheet, .sfig for the speaker) is greyed while the
@@ -2265,7 +2306,6 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
     }
     #sheet.up #panel { opacity: 1; transform: none; transition: transform var(--t-panel) var(--ease), opacity var(--t-state) var(--ease); }
     #panel .grab { visibility: hidden; height: 6px; margin-top: 4px; }
-    .tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
     .panel-body { padding-bottom: 24px; }
 }
 

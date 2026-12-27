@@ -9,6 +9,13 @@ import org.junit.jupiter.api.Test;
 class ScenesTest {
 
     @Test
+    void everySceneHasAMoodAndEveryMoodFillsWholeRowsOfTwo() {
+        assertThat(Scenes.ALL).allSatisfy(s -> assertThat(Scenes.MOODS).contains(s.mood()));
+        assertThat(Scenes.MOODS).allSatisfy(m -> assertThat(Scenes.ALL.stream().filter(s -> s.mood().equals(m)).count())
+                .as(m).isBetween(4L, 6L));
+    }
+
+    @Test
     void aRoomsBulbsGoInTheOrderTheyHang() {
         Room kitchen = new Room("Kitchen", List.of("Kitchen 3", "Kitchen 10", "Kitchen 1", "Kitchen 2"));
         assertThat(kitchen.lights()).containsExactly("Kitchen 1", "Kitchen 2", "Kitchen 3", "Kitchen 10");

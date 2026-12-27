@@ -12,9 +12,10 @@ public final class Scenes {
 
     /**
      * One scene. A white scene sets every bulb to {@code warmth} (mireds); a colour scene runs its
-     * {@code colours}, kept in hue order, along a room's bulbs as a gradient.
+     * {@code colours}, kept in hue order, along a room's bulbs as a gradient. Its {@code mood} is what it is for,
+     * one of {@link #MOODS}: the page groups the scenes by it.
      */
-    public record Scene(String id, String name, String kind, int brightness, Integer warmth, List<String> colours) {
+    public record Scene(String id, String name, String kind, String mood, int brightness, Integer warmth, List<String> colours) {
 
         /**
          * The colour bulb {@code i} of a room of {@code count} gets, or null for a white scene. A room with
@@ -37,12 +38,15 @@ public final class Scenes {
     private Scenes() {
     }
 
-    private static Scene white(String id, String name, int brightness, int warmth) {
-        return new Scene(id, name, "white", brightness, warmth, List.of());
+    /** What a scene is for, in the order the page shows the groups. */
+    public static final List<String> MOODS = List.of("focus", "cozy", "night", "lively", "fresh");
+
+    private static Scene white(String id, String name, String mood, int brightness, int warmth) {
+        return new Scene(id, name, "white", mood, brightness, warmth, List.of());
     }
 
-    private static Scene colour(String id, String name, int brightness, String... colours) {
-        return new Scene(id, name, "colour", brightness, null, byHue(List.of(colours)));
+    private static Scene colour(String id, String name, String mood, int brightness, String... colours) {
+        return new Scene(id, name, "colour", mood, brightness, null, byHue(List.of(colours)));
     }
 
     /**
@@ -78,30 +82,30 @@ public final class Scenes {
 
     /** In the order the page shows them. */
     public static final List<Scene> ALL = List.of(
-            white("energize", "Energize", 254, 156),
-            white("concentrate", "Concentrate", 254, 233),
-            white("read", "Read", 254, 346),
-            white("bright", "Bright", 254, 366),
-            white("relax", "Relax", 144, 447),
-            white("dimmed", "Dimmed", 77, 366),
-            white("rest", "Rest", 50, 500),
+            white("energize", "Energize", "focus", 254, 156),
+            white("concentrate", "Concentrate", "focus", 254, 233),
+            white("read", "Read", "focus", 254, 346),
+            white("bright", "Bright", "focus", 254, 366),
+            white("relax", "Relax", "cozy", 144, 447),
+            white("dimmed", "Dimmed", "cozy", 77, 366),
+            white("rest", "Rest", "night", 50, 500),
             // Hue's Nightlight is a deep orange at the lowest brightness, not a white.
-            new Scene("nightlight", "Nightlight", "white", 3, null, List.of("#ff6a1a")),
-            colour("savanna", "Savanna sunset", 200, "#ff6a2b", "#ffb347", "#ff3d3d", "#ff8f3a", "#ffd166"),
-            colour("tropical", "Tropical twilight", 180, "#6c4dff", "#ff5fa2", "#ff8a5c", "#a24bff", "#4a6bff"),
-            colour("arctic", "Arctic aurora", 190, "#2ee8c9", "#3fa7ff", "#6a5cff", "#4dffa1", "#1fd0ff"),
-            colour("blossom", "Spring blossom", 210, "#ff8fbf", "#ffd1e3", "#ff6fa8", "#ffe2a8", "#ffb3d1"),
-            colour("honolulu", "Honolulu", 210, "#ff6b3d", "#ffb02e", "#ff3f7a", "#ffd24a", "#ff8f5a"),
-            colour("fairfax", "Fairfax", 170, "#ffc68a", "#ff9e6b", "#ffd8a8", "#ff8a5c", "#ffb37a"),
-            colour("tokyo", "Tokyo", 200, "#ff2e88", "#5a2bff", "#2ec4ff", "#ff5fd1", "#7a3cff"),
-            colour("miami", "Miami", 210, "#ff4fa8", "#2ee6ff", "#ff8a3d", "#a35bff", "#47ffd1"),
-            colour("chinatown", "Chinatown", 200, "#ff2b2b", "#ff7a1a", "#ffb21a", "#ff3d5a", "#ffd23a"),
-            colour("golden", "Golden pond", 180, "#ffb84a", "#ff9a2e", "#ffd27a", "#e8a23a", "#ffc861"),
-            colour("ruby", "Ruby glow", 170, "#ff2045", "#ff6b5a", "#d4143a", "#ff4a6a", "#ff3a7a"),
-            colour("midsummer", "Midsummer sun", 254, "#fff1b3", "#ffd36b", "#ffe48a", "#ffbf4a", "#fff6cc"),
-            colour("autumn", "Autumn gold", 190, "#ff9b2e", "#d9701a", "#ffb84a", "#b8561a", "#ffcc66"),
-            colour("frosty", "Frosty dawn", 210, "#bfe3ff", "#9ccfff", "#ffd9e8", "#e6f3ff", "#b3c8ff"),
-            colour("nebula", "Nebula", 160, "#6a2bff", "#c13cff", "#2b4bff", "#ff4fd8", "#3c1fbf"));
+            new Scene("nightlight", "Nightlight", "white", "night", 3, null, List.of("#ff6a1a")),
+            colour("savanna", "Savanna sunset", "cozy", 200, "#ff6a2b", "#ffb347", "#ff3d3d", "#ff8f3a", "#ffd166"),
+            colour("tropical", "Tropical twilight", "lively", 180, "#6c4dff", "#ff5fa2", "#ff8a5c", "#a24bff", "#4a6bff"),
+            colour("arctic", "Arctic aurora", "fresh", 190, "#2ee8c9", "#3fa7ff", "#6a5cff", "#4dffa1", "#1fd0ff"),
+            colour("blossom", "Spring blossom", "fresh", 210, "#ff8fbf", "#ffd1e3", "#ff6fa8", "#ffe2a8", "#ffb3d1"),
+            colour("honolulu", "Honolulu", "lively", 210, "#ff6b3d", "#ffb02e", "#ff3f7a", "#ffd24a", "#ff8f5a"),
+            colour("fairfax", "Fairfax", "cozy", 170, "#ffc68a", "#ff9e6b", "#ffd8a8", "#ff8a5c", "#ffb37a"),
+            colour("tokyo", "Tokyo", "lively", 200, "#ff2e88", "#5a2bff", "#2ec4ff", "#ff5fd1", "#7a3cff"),
+            colour("miami", "Miami", "lively", 210, "#ff4fa8", "#2ee6ff", "#ff8a3d", "#a35bff", "#47ffd1"),
+            colour("chinatown", "Chinatown", "lively", 200, "#ff2b2b", "#ff7a1a", "#ffb21a", "#ff3d5a", "#ffd23a"),
+            colour("golden", "Golden pond", "cozy", 180, "#ffb84a", "#ff9a2e", "#ffd27a", "#e8a23a", "#ffc861"),
+            colour("ruby", "Ruby glow", "night", 170, "#ff2045", "#ff6b5a", "#d4143a", "#ff4a6a", "#ff3a7a"),
+            colour("midsummer", "Midsummer sun", "fresh", 254, "#fff1b3", "#ffd36b", "#ffe48a", "#ffbf4a", "#fff6cc"),
+            colour("autumn", "Autumn gold", "cozy", 190, "#ff9b2e", "#d9701a", "#ffb84a", "#b8561a", "#ffcc66"),
+            colour("frosty", "Frosty dawn", "fresh", 210, "#bfe3ff", "#9ccfff", "#ffd9e8", "#e6f3ff", "#b3c8ff"),
+            colour("nebula", "Nebula", "night", 160, "#6a2bff", "#c13cff", "#2b4bff", "#ff4fd8", "#3c1fbf"));
 
     /**
      * The bulbs of a room a colour scene spreads over: those still answering, so a bulb taken out of its
