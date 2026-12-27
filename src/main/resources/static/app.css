@@ -807,12 +807,9 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .air-body .plot .ref { stroke: rgba(var(--lift), .4); stroke-width: 1; stroke-dasharray: 4 4; }
 .air-body .plot .ref-name { font-weight: 500; }
 .air-body .plot .ref.now { stroke: rgba(var(--lift), .75); }
-.air-body .plot .ref-icon svg { fill: none; stroke: var(--soft); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; overflow: visible; }
-.air-body .plot .ref-icon.now svg { stroke: var(--text); }
+.air-body .plot .edge { fill: none; stroke: var(--soft); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 /* The aim is where the lamps are heading: the line's own colour, solid. */
 .air-body .plot .ref.aim { stroke: var(--tone, var(--gold-ink)); stroke-dasharray: none; opacity: .7; }
-.air-body .plot .ref-icon.aim svg { stroke: var(--tone, var(--gold-ink)); }
-.air-body .chart + .chart { margin-top: 28px; }
 .air-body .plot .note { margin: 0; text-align: center; font-size: var(--fs-2); font-weight: 500; line-height: 1.55; color: var(--soft); }
 .energy-body .note { margin: 24px 0 8px; font-size: var(--fs-2); font-weight: 500; line-height: 1.55; color: var(--soft); }
 
@@ -1585,31 +1582,55 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .set:active { background: var(--fill-hi); transition-duration: var(--t-press); }
 .set:has(select:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) { .set:hover { background: var(--fill-hi); } }
-.air-body .levels { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
-/* The part of the day it is now: its level chip is lit. */
-.air-body .set.now { background: color-mix(in srgb, var(--gold) 24%, transparent); }
-.air-body .set.now svg:not(.dd) { stroke: var(--gold-ink); opacity: 1; }
-/* The light now and the lamps' aim, under the ranges. */
-/* The lamps through the day as one recessed strip: three parts that fill to their level, the times between. */
-.air-body .levels.timeline { flex-wrap: nowrap; align-items: stretch; gap: 4px; padding: 4px; border-radius: calc(var(--r-l) - 4px); background: var(--strip); }
-.timeline .set { min-height: 52px; border-radius: calc(var(--r-l) - 8px); background: transparent; justify-content: center; padding: 0 6px; }
-.timeline .set select { top: 0; left: 0; width: 100%; height: 100%; }
-.timeline .set.seg { flex: 1; min-width: 0; flex-direction: column; gap: 3px; font-size: var(--fs-2); font-weight: 700; font-variant-numeric: tabular-nums;
-    background: linear-gradient(to top, color-mix(in srgb, var(--gold) 26%, transparent) var(--lvl, 0%), var(--key) var(--lvl, 0%));
-    box-shadow: 0 1px 4px rgba(0, 0, 0, .14); }
-.timeline .set.seg svg:not(.dd) { width: 16px; height: 16px; }
-.timeline .set.seg svg.dd { position: absolute; top: 7px; right: 7px; }
-.timeline .set.joint { flex: none; padding: 0 3px; gap: 3px; font-size: var(--fs-2); color: var(--soft); font-variant-numeric: tabular-nums; }
-.timeline .set.joint svg:not(.dd) { display: none; }
-.air-body .timeline .set.now { background: linear-gradient(to top, color-mix(in srgb, var(--gold) 72%, var(--key)) var(--lvl, 0%), color-mix(in srgb, var(--gold) 30%, var(--key)) var(--lvl, 0%)); }
-.timeline .set:active { background: rgba(var(--lift), .12); }
-.air-body .now-aim { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 14px 0 0; }
-.air-body .fact { display: inline-flex; align-items: center; gap: 6px; min-height: 22px; font-size: var(--fs-2); color: var(--soft); white-space: nowrap; }
-.air-body .fact[hidden] { display: none; }
-.air-body .fact b { font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
-.air-body .fact svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.air-body .fact.aim svg { stroke: var(--gold-ink); }
-.air-body .fact.now.there svg { stroke: var(--gold-ink); }
+
+/* ── The Air and Light sheets ──
+   The answer beside the name, the chart, three figures, then the settings each with its name. On a wide window the chart
+   stands at the left and the rest at the right. */
+.airhead .names { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; column-gap: 12px; }
+.airhead .sub { grid-column: 1 / -1; gap: 4px 10px; }
+.airhead .sub .fig { font-size: var(--fs-3); line-height: 22px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.airhead .whose { margin: 0; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: var(--fs-2); line-height: 20px; font-weight: 500; color: var(--soft); white-space: nowrap; }
+.airhead .whose svg, .figures .fname svg { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--tone, currentColor); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.airhead .lamps { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.airhead .lamps svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.airhead .lamps.there svg { stroke: var(--gold-ink); }
+.verdict { --c: #54C487; }
+.verdict.near { --c: var(--amber); }
+.verdict.bad { --c: var(--ember); }
+/* One height with a picked moment or without, so the chart never moves. */
+.readline { display: flex; align-items: center; gap: 10px; min-height: 36px; margin: -6px 0 8px; }
+.readline .readout { flex: 1; min-width: 0; margin: 0; min-height: 0; }
+.air-body .readline .readout { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+.air-body .readline .readout span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.air-body .readline .readout b { font-weight: 700; font-variant-numeric: tabular-nums; }
+/* The way back to now, and today: a button drawn 36 tall and touched 44. */
+.tonow { position: relative; flex: none; min-height: 36px; padding: 0 16px; border: 0; border-radius: var(--r-pill); background: var(--fill); color: var(--text); font: inherit; font-size: var(--fs-2); line-height: 20px; font-weight: 600; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-press) var(--ease); }
+.tonow[hidden] { display: none; }
+.tonow::before { content: ''; position: absolute; inset: -4px 0; }
+.tonow:active { background: var(--fill-hi); }
+.tonow:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .tonow:hover { background: var(--fill-hi); } }
+.air-body .plot[role="slider"] { touch-action: pan-y; border-radius: var(--r-s); }
+.air-body .plot[role="slider"]:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
+.seg-page > .air-body .ranges { margin-bottom: 0; }
+.figures { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; align-items: center; min-height: 84px; padding: 12px 16px; }
+.figures > div { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.figures .fname { display: flex; align-items: center; gap: 5px; font-size: var(--fs-1); line-height: 18px; font-weight: 500; color: var(--soft); white-space: nowrap; }
+.figures .fname > span { display: contents; }
+.figures b { font-size: var(--fs-3); line-height: 22px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.figures small { display: block; height: 18px; font-size: var(--fs-1); line-height: 18px; font-weight: 500; color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.figures .verdict { display: inline-flex; align-items: center; gap: 5px; }
+.figures .verdict::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.levels .lrow { position: relative; display: flex; align-items: center; gap: 8px; min-height: 48px; }
+.levels .lrow + .lrow::before { content: ''; position: absolute; top: 0; left: 28px; right: 0; height: 1px; background: rgba(var(--lift), .1); }
+.levels .lrow:last-child { margin-bottom: -8px; }
+.levels .lname { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: var(--fs-2); line-height: 18px; font-weight: 600; }
+.levels .lname svg { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--soft); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.levels .lname small { display: block; font-size: var(--fs-1); font-weight: 500; color: var(--soft); }
+.levels .from { font-size: var(--fs-2); color: var(--soft); }
+.levels .set { font-variant-numeric: tabular-nums; }
+/* The part of the day it is now is lit. */
+.levels .set.now { background: color-mix(in srgb, var(--gold) 26%, transparent); }
 
 /* ── A lit colour on the pale page keeps the colour the bulb really gives off, set off by a darker
    shade of that same colour, so white light still reads as lit (and as white) on a white page: a soft shadow in that

@@ -1028,27 +1028,28 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var RANGES = [['1h', '1 hour'], ['1d', '1 day'], ['7d', '7 days']];
   // Fresh air outside.
   var OUTSIDE = 420;
-  // The charts on the sheet, one per thing the sensor measures; the axis is kept at least this tall.
-  // Dashed lines mark what a value means instead of a sentence; a line marked "fit" stretches the axis to show it.
+  // The charts on the sheet, one per thing the sensor measures; the axis is kept at least this tall, so a steady room is
+  // a steady line. Dashed lines mark what a value means; their names stand beside the chart, never on it. A line marked
+  // "fit" stretches the axis to show it; any other out of its range leaves its name at that edge, with an arrow.
   var MEASURES = [
-    { what: 'co2', label: 'CO₂ level', fmt: co2, least: 200,
-      lines: function () { return [{ at: OUTSIDE, name: 'Outside', fit: true }, { at: levels.notifyAt, name: 'Notify' }, { at: STUFFY, name: 'Stuffy' }]; } },
+    { what: 'co2', label: 'CO₂ level', unit: 'CO₂ in ppm', fmt: co2, least: 200,
+      lines: function () { return [{ at: OUTSIDE, name: 'Outside', fit: true }, { at: levels.notifyAt, name: 'Alert' }, { at: STUFFY, name: 'Stuffy' }]; } },
     // Light flickers: a lamp's blink or a passing car would stretch the axis far above the light itself, so it is fitted to
     // its line alone and shown without the band.
-    { what: 'light', label: 'Light', fmt: lux, least: 1, spread: false,
-      // The brightest by day, marked with a sun, and by day where the lamps aim to keep the room: the picked share of it.
-      // Evening and night keep a fixed level, so no aim is drawn then.
+    { what: 'light', label: 'Light', unit: 'Light in lux', fmt: lux, least: function (top) { return Math.max(5, top * 0.25); }, spread: false,
+      // By day the brightest the room gets, and where the lamps aim to keep it: the picked share of that. Evening and
+      // night keep a fixed level, so no aim is drawn then and the brightest is only a mark at the edge.
       // They are the living room's, whose sensor the lamps go by.
       lines: function () {
         if (brightest == null || !lampsTab()) { return []; }
         var day = plan.part === 'DAY';
-        var out = [{ at: brightest, icon: SUN, name: 'Brightest by day', now: day, fit: true }];
-        if (day) { out.push({ at: brightest * plan.day / 100, icon: TARGET, name: 'Lamps aim for', now: true, aim: true, fit: true }); }
+        var out = [{ at: brightest, name: 'Brightest', now: day, fit: day }];
+        if (day) { out.push({ at: brightest * plan.day / 100, name: 'Lamps', now: true, aim: true, fit: true }); }
         return out;
       } }
   ];
 
-  function co2(v) { return Math.round(v) + ' ppm'; }
+  function co2(v) { return ppm(Math.round(v)); }
 
   // Night is a few lux, a sunny window thousands: tenths only while it is dim.
   function lux(v) { return (v < 10 ? (Math.round(v * 10) / 10) : Math.round(v)) + ' lux'; }
@@ -1061,7 +1062,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     STUFFY = next.stuffyAt;
     paintAirCard();
     paintAirLevels();
-    if (sheet && sheet.target.kind === 'air' && airSeries) { paintAir(); }
+    if (sheet && sheet.target.kind === 'air') { paintAir(); }
   }
 
   // ── Small chips that set a number: the chip shows it, and a tap opens the phone's own picker ──
@@ -1105,7 +1106,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   function secondsShort(v) { return v % 60 ? v + ' s' : (v / 60) + ' min'; }
   function secondsLong(v) { return v === 1 ? '1 second' : v % 60 ? v + ' seconds' : v === 60 ? '1 minute' : (v / 60) + ' minutes'; }
-  function ppm(v) { return v + ' ppm'; }
+  function ppm(v) { return v.toLocaleString('en-US') + ' ppm'; }
 
   function minutesShort(v) { return v === 0 ? 'Never' : v % 60 ? v + ' min' : (v / 60) + ' h'; }
 
@@ -1126,8 +1127,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function takePlan(next) {
     plan = next;
     paintAirLevels();
-    paintNowAim();
-    if (sheet && sheet.target.kind === 'air' && airSeries) { paintAir(); }
+    if (sheet && sheet.target.kind === 'air') { paintAir(); }
   }
 
   function paintAirLevels() {
@@ -1148,12 +1148,12 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // The part of the day it is now is lit.
     [['day', 'DAY'], ['evening', 'EVENING'], ['night', 'NIGHT']].forEach(function (p) {
       var el = box.querySelector('[data-set="' + p[0] + '"]');
-      if (el) { el.classList.toggle('now', plan.part === p[1]); el.style.setProperty('--lvl', (plan[p[0]] || 0) + '%'); }
+      if (el) { el.classList.toggle('now', plan.part === p[1]); }
     });
     paintSetter(box.querySelector('[data-set="notify"]'), NOTIFY_CHOICES, levels.notifyAt, ppm,
-      function (v) { return 'Notify above ' + v + ' ppm'; });
-    paintSetter(box.querySelector('[data-set="stuffy"]'), STUFFY_CHOICES, levels.stuffyAt,
-      function (v) { return 'Stuffy ' + v + ' ppm'; }, function (v) { return 'Stuffy from ' + v + ' ppm'; });
+      function (v) { return 'Tell me above ' + ppm(v); });
+    paintSetter(box.querySelector('[data-set="stuffy"]'), STUFFY_CHOICES, levels.stuffyAt, ppm,
+      function (v) { return 'Stuffy from ' + ppm(v); });
   }
 
   // The two gauges on the Sensor card: a big number, and a bar for where it sits. CO₂ runs from fresh outside air
@@ -1177,36 +1177,103 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     t.style.setProperty('--w', l == null ? '0%' : (Math.max(0.03, Math.log10(1 + l) / Math.log10(1 + top)) * 100) + '%');
     t.title = 'How bright the rooms are on average';
     paintSensorCard();
-    paintNowAim();
+    paintAirHead();
+    paintAirFigures();
   }
 
-  // The bottom of the Light sheet: the light now, and what the lamps do now. By day that is their aim (the picked share
-  // of the brightest), and the reading turns gold once it is within 8% of it, as near as the lamps go; in the evening
-  // and at night it is the fixed level, with the part's icon.
-  function paintNowAim() {
-    var box = sheet && sheet.target.kind === 'air' && sheet.el.querySelector('.now-aim');
+  // A CO₂ level in words, for the sheet's verdict and each room's figure.
+  var VERDICTS = { good: 'Fresh', near: 'Getting stuffy', bad: 'Stuffy' };
+
+  // The picked tab's own line; null while another tab's still stands there, faint, until this one's is read.
+  function airLine() { return airSeries && sheet.lineOf === sheet.tab ? airSeries[sheet.target.what] || null : null; }
+
+  // Since when the air shown is stuffy: read back along the line, kept while it stays so (the last hour's line alone may
+  // be stuffy from end to end).
+  var stuffyFrom = {};
+  function stuffySince() {
+    var s = airLine(), tab = sheet.tab;
+    if (!s) { return stuffyFrom[tab]; }
+    var k = s.mean.length - 1, first = null;
+    while (k >= 0 && (s.mean[k] == null || s.mean[k] >= STUFFY)) { if (s.mean[k] != null) { first = k; } k--; }
+    if (first == null) { delete stuffyFrom[tab]; } else if (k >= 0 || !stuffyFrom[tab]) { stuffyFrom[tab] = k >= 0 ? s.from + s.step * first : 0; }
+    return stuffyFrom[tab];
+  }
+
+  // The time while it is within the day, else the day.
+  function sinceWhen(lead, at) {
+    if (!at) { return lead; }
+    return Date.now() - new Date(at) < 72000000 ? lead + ' since ' + airTime(at, '1d') : offSince(lead, at);
+  }
+
+  // What the picked tab reads now: the whole home's figure, or its own sensor's; null while there is none.
+  function airNow(what) {
+    var of = sheet.tab && sensorOf(sheet.tab);
+    return !sheet.tab ? homeAir[what] : of && of.now && of.now.online ? of.now[what] : null;
+  }
+
+  // The sheet's answer, beside its name: how the air is in a word and its figure, or how light it is and what the lamps
+  // do now; and beside the name, which room that is.
+  function paintAirHead() {
+    var sub = sheet && sheet.target.kind === 'air' && sheet.el.querySelector('.head .sub');
+    if (!sub) { return; }
+    var air = sheet.target.what === 'co2', v = airNow(sheet.target.what), of = sheet.tab && sensorOf(sheet.tab), room = of && of.room;
+    var html = '';
+    if (of && of.now && !of.now.online) {
+      html = state(sinceWhen('Sensor off', of.now.quietSince));
+    } else if (v == null) {
+      html = state('No reading');
+    } else if (air) {
+      var level = co2Level(v);
+      html = '<span class="tag state on verdict ' + level + '">' + esc(level === 'bad' ? sinceWhen('Stuffy', stuffySince()) : VERDICTS[level]) + '</span><b class="fig">' + co2(v) + '</b>';
+      if (level !== 'bad') { delete stuffyFrom[sheet.tab]; }
+    } else {
+      html = '<b class="fig">' + lux(v) + '</b>' + lampsNow(v);
+    }
+    var whose = sheet.tab ? of && esc(sensorName(of)) : !air ? 'Average of the rooms' : '';
+    if (!sheet.tab && air && v != null && roomName(homeAir.room)) {
+      room = homeAir.room;
+      whose = esc(roomName(room)) + (sensorsWith('co2').length > 1 ? ' is stuffiest' : '');
+    }
+    setHtml(sub, html);
+    var by = sheet.el.querySelector('.whose');
+    by.setAttribute('data-room', room || '');
+    setHtml(by, (sensorRoom(room)[1] || '') + '<span>' + (whose || '') + '</span>');
+  }
+
+  // What the lamps do now. By day that is their aim (the picked share of the brightest), its icon gold once the room is
+  // within 8% of it, as near as the lamps go; in the evening and at night it is the fixed level, with the part's icon.
+  function lampsNow(v) {
+    var day = plan.part === 'DAY', aim = day && lampsTab() && brightest != null ? brightest * plan.day / 100 : null;
+    if (day && aim == null) { return ''; }
+    if (day) { return '<span class="lamps' + (Math.abs(v - aim) <= Math.max(aim * 0.08, 0.2) ? ' there' : '') + '">' + TARGET + 'Lamps aim for ' + lux(aim) + '</span>'; }
+    return '<span class="lamps">' + (plan.part === 'NIGHT' ? MOON : SUNSET) + 'Lamps come on at ' + (plan.part === 'NIGHT' ? plan.night : plan.evening) + '%</span>';
+  }
+
+  // Three figures under the chart: on All each room now, on a room's own tab the picked time's lowest, average and
+  // highest, with when.
+  function paintAirFigures() {
+    var box = sheet && sheet.target.kind === 'air' && sheet.el.querySelector('.figures');
     if (!box) { return; }
-    var of = sensorOf(sheet.tab), l = !sheet.tab ? homeAir.light : of && of.now && of.now.online ? of.now.light : null;
-    var day = plan.part === 'DAY';
-    var aim = day && lampsTab() && brightest != null ? brightest * plan.day / 100 : null;
-    var now = box.querySelector('.now'), at = box.querySelector('.aim');
-    now.querySelector('b').textContent = l == null ? '\u2013' : lux(l);
-    now.title = sheet.tab ? 'The sensor now' : 'The rooms now, on average';
-    var icon = day ? TARGET : plan.part === 'NIGHT' ? MOON : SUNSET;
-    if (at.getAttribute('data-icon') !== plan.part) {
-      at.innerHTML = icon + '<b></b>';
-      at.setAttribute('data-icon', plan.part);
+    var m = shownMeasures()[0], s = airLine(), rooms = sensorsWith(m.what), cells;
+    if (!sheet.tab && rooms.length > 1) {
+      cells = rooms.map(function (r) {
+        var v = r.now && r.now.online ? r.now[m.what] : null, level = m.what === 'co2' && v != null ? co2Level(v) : '';
+        return ['<span data-room="' + (r.room || '') + '">' + (sensorRoom(r.room)[1] || '') + '</span>' + esc(sensorName(r)), v == null ? '\u2013' : m.fmt(v),
+          level ? '<span class="verdict ' + level + '">' + VERDICTS[level] + '</span>' : r.now && r.now.online === false ? 'Off' : ''];
+      });
+    } else {
+      var low = null, high = null, sum = 0, n = 0, over = { '1h': 'Last hour', '1d': 'Last day', '7d': 'Last 7 days' }[airSeriesRange];
+      var lows = s && (m.spread === false ? s.mean : s.low), highs = s && (m.spread === false ? s.mean : s.high);
+      (s ? s.mean : []).forEach(function (v, k) {
+        if (v == null) { return; }
+        n++; sum += v;
+        if (low == null || lows[k] < lows[low]) { low = k; }
+        if (high == null || highs[k] > highs[high]) { high = k; }
+      });
+      var when = function (k) { return k == null ? '' : esc(airTime(s.from + s.step * k, airSeriesRange)); };
+      cells = [['Lowest', n ? m.fmt(lows[low]) : '\u2013', when(low)], ['Average', n ? m.fmt(sum / n) : '\u2013', n ? over : ''], ['Highest', n ? m.fmt(highs[high]) : '\u2013', when(high)]];
     }
-    at.hidden = day && aim == null;
-    if (day && aim != null) {
-      at.querySelector('b').textContent = lux(aim);
-      at.title = 'Lamps aim for ' + plan.day + '% of the brightest by day (' + lux(brightest) + ')';
-    } else if (!day) {
-      var p = plan.part === 'NIGHT' ? plan.night : plan.evening;
-      at.querySelector('b').textContent = p + '%';
-      at.title = plan.part === 'NIGHT' ? 'Lamps come on at ' + p + '% until sunrise' : 'Lamps come on at ' + p + '% until ' + hhmm(plan.bedtime);
-    }
-    now.classList.toggle('there', l != null && aim != null && Math.abs(l - aim) <= Math.max(aim * 0.08, 0.2));
+    setHtml(box, cells.map(function (c) { return '<div><span class="fname">' + c[0] + '</span><b>' + c[1] + '</b>' + (c[2] ? '<small>' + c[2] + '</small>' : '') + '</div>'; }).join(''));
   }
 
   // The brightest daytime minute comes on the live stream, before the daylight plan that ends its opening, so the light
@@ -1217,67 +1284,127 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (sheet && sheet.target.kind === 'air' && airSeries) { paintAir(); }
   }
 
+  // ── Reading a moment off a chart, the same on every sheet ──
+  // A finger or the mouse along it, or the arrow keys, picks what is under it; `back` (the Now or Today button) shows
+  // while something is picked and lets go of it. The listeners sit on `el`, which stays while its drawing is made anew,
+  // so an update never takes the chart from under a finger or the keys. The sheet's `pick` is what is shown, its `pin`
+  // what stays once the mouse has left; null is now.
+  // c.at(x) gives what is at that place on the screen, c.step(pick, key) what a key moves to (undefined for a key that
+  // does nothing here), c.show() draws the pick.
+  function readAlong(el, back, c) {
+    var mine = sheet, held = null, before = null, from = null;
+    function pick(v, stay) {
+      if (sheet !== mine) { return; }
+      mine.pick = v;
+      if (stay) { mine.pin = v; }
+      back.hidden = mine.pin == null;
+      c.show();
+    }
+    el.addEventListener('pointerdown', function (e) {
+      if (e.button > 0 || !c.ready()) { return; }
+      held = e.pointerId;
+      before = mine.pin;
+      from = e.pointerType === 'mouse' ? null : { x: e.clientX, y: e.clientY };
+      try { el.setPointerCapture(held); } catch (err) { /* already lifted */ }
+      pick(c.at(e.clientX), true);
+    });
+    el.addEventListener('pointermove', function (e) {
+      if (!c.ready()) { return; }
+      if (held !== e.pointerId) { if (e.pointerType === 'mouse') { pick(c.at(e.clientX), false); } return; }
+      // A finger that goes up or down first is scrolling, or pulling the sheet: it reads nothing.
+      if (from) {
+        var dx = Math.abs(e.clientX - from.x), dy = Math.abs(e.clientY - from.y);
+        if (dy > 8 && dy > dx * 1.5) { held = null; pick(before, true); return; }
+        if (dx > 8) { from = null; }
+      }
+      pick(c.at(e.clientX), true);
+    });
+    el.addEventListener('pointerup', function () { held = null; });
+    el.addEventListener('pointercancel', function (e) { if (held === e.pointerId) { held = null; pick(before, true); } });
+    el.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse' && held == null) { pick(mine.pin, false); } });
+    el.addEventListener('keydown', function (e) {
+      var to = c.ready() ? c.step(mine.pick, e.key) : undefined;
+      if (to === undefined) { return; }
+      e.preventDefault();
+      pick(to, true);
+    });
+    back.addEventListener('click', function () { pick(null, true); el.focus({ preventScroll: true }); });
+  }
+
   // The measure an open air sheet shows.
   function shownMeasures() { return MEASURES.filter(function (m) { return sheet && m.what === sheet.target.what; }); }
 
-  function openAir(what) {
-    var measure = MEASURES.filter(function (m) { return m.what === what; })[0];
+  // A named line of settings: what it is, then the capsule that sets it, and for the evening and the night the one that
+  // says from when.
+  function levelRow(icon, name, setters, small) {
+    return '<div class="lrow"><span class="lname">' + icon + '<span>' + name + (small ? '<small>' + small + '</small>' : '') + '</span></span>' + setters + '</div>';
+  }
+
+  // Opened on All, or on the room of the sensor numbered `tab`.
+  function openAir(what, tab) {
+    var m = MEASURES.filter(function (x) { return x.what === what; })[0];
     var panel = $('panel');
     plainPanel(panel);
+    // One page and so no row of segments: as a page it opens tall enough to be seen whole, and stands beside its chart
+    // on a wide window.
     panel.innerHTML =
       '<div class="grab" aria-hidden="true"></div>' +
-      '<div class="head"><div class="names"><h2 id="panel-title">' + (what === 'co2' ? 'Air' : 'Light') + '</h2><p class="sub"></p></div>' +
+      '<div class="head airhead"><div class="names"><h2 id="panel-title">' + (what === 'co2' ? 'Air' : 'Light') + '</h2><p class="whose"></p><p class="sub"></p></div>' +
         '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
       '<div class="stabs" role="tablist" aria-label="Which room" hidden></div>' +
-      '<div class="panel-body air-body">' +
-      (what === 'co2' ? '<div class="levels">' + setterHtml('notify', BELL, 'When the phone is told; at night it waits until 7 am') +
-        setterHtml('stuffy', AIR, 'Where stuffy starts') + '</div>'
-        // The day as it runs, drawn as one strip: the day's level, when the evening starts, its level, bedtime,
-        // the night's level. Each part fills to its level; the part it is now is outlined.
-        : '<div class="levels timeline" role="group" aria-label="The lamps through the day">' +
-          setterHtml('day', SUN, 'How bright the lamps keep the living room by day', 'seg') +
-          setterHtml('eveningFrom', WORK, 'When the evening starts at the earliest', 'joint') +
-          setterHtml('evening', SUNSET, 'How bright the lamps come on in the evening', 'seg') +
-          setterHtml('bedtime', BED, 'When the night starts', 'joint') +
-          setterHtml('night', MOON, 'How bright the lamps come on at night', 'seg') + '</div>') + '<div class="part">' + [measure].map(function (m) {
-        return '<section class="chart" data-what="' + m.what + '"><p class="readout"></p><div class="plot"></div></section>';
-      }).join('') +
-      '<div class="ranges" role="group" aria-label="How far back">' +
-        RANGES.map(function (r) { return '<button type="button" data-range="' + r[0] + '" aria-pressed="false">' + r[1] + '</button>'; }).join('') +
-      '</div>' +
-      // What the sensor reads now beside what the lamps aim for, kept live.
-      (what === 'light' ? '<div class="now-aim"><span class="fact now">' + SUN + '<b></b></span><span class="fact aim">' + TARGET + '<b></b></span></div>' : '') +
-      '</div></div>';
+      segmentsHtml([['now', what === 'co2' ? AIR : SUN, 'Now']], 'Part') +
+      '<div class="panel-body">' + pageHtml('now',
+        '<section class="part air-body" data-col="left">' +
+          '<div class="readline"><p class="readout"></p><button class="tonow" type="button" hidden>Now</button></div>' +
+          '<div class="plot" role="slider" tabindex="0" aria-label="' + m.label + ', a moment" aria-valuemin="0"></div>' +
+          '<div class="ranges" role="group" aria-label="How far back">' +
+            RANGES.map(function (r) { return '<button type="button" data-range="' + r[0] + '" aria-pressed="false">' + r[1] + '</button>'; }).join('') +
+          '</div></section>' +
+        '<section class="part figures"></section>' +
+        (what === 'co2' ? '<section class="part levels"><h3>Alerts</h3>' +
+          levelRow(BELL, 'Tell me at', setterHtml('notify', '', 'Tell me when the air stays above; at night it waits until 7 am')) +
+          levelRow(AIR, 'Stuffy from', setterHtml('stuffy', '', 'Where stuffy starts')) + '</section>'
+          : '<section class="part levels"><h3>Lamp levels</h3>' +
+          levelRow(SUN, 'Day', setterHtml('day', '', 'How bright the lamps keep the living room by day'), 'Living room only') +
+          levelRow(SUNSET, 'Evening', setterHtml('evening', '', 'How bright the lamps come on in the evening') + '<span class="from">from</span>' +
+            setterHtml('eveningFrom', '', 'When the evening starts at the earliest')) +
+          levelRow(MOON, 'Night', setterHtml('night', '', 'How bright the lamps come on at night') + '<span class="from">from</span>' +
+            setterHtml('bedtime', '', 'When the night starts')) + '</section>')) + '</div>';
+    dressSheet(panel, 'air');
     panel.querySelector('[data-close]').addEventListener('click', closeSheet);
-    ['day', 'eveningFrom', 'evening', 'bedtime', 'night'].forEach(function (key) {
-      var el = panel.querySelector('.levels [data-set="' + key + '"]');
-      if (el) { wireSetter(el, function (v) { var body = {}; body[key] = v; return post('/api/daylight/plan', body); }); }
-    });
-    panel.querySelectorAll('.levels [data-set="notify"], .levels [data-set="stuffy"]').forEach(function (el) {
-      var key = el.getAttribute('data-set') === 'notify' ? 'notifyAt' : 'stuffyAt';
-      wireSetter(el, function (v) { var body = {}; body[key] = v; return post('/api/air/levels', body); });
+    // A refused value goes back to the one that stands, in the picker too, so the same one can be picked again.
+    panel.querySelectorAll('.levels [data-set]').forEach(function (el) {
+      var key = el.getAttribute('data-set'), air = { notify: 'notifyAt', stuffy: 'stuffyAt' }[key];
+      wireSetter(el, function (v) {
+        var body = {};
+        body[air || key] = v;
+        return post(air ? '/api/air/levels' : '/api/daylight/plan', body)
+          .catch(function (e) { el.querySelector('select').value = String(air ? levels[air] : plan[key]); throw e; });
+      });
     });
     panel.querySelectorAll('[data-range]').forEach(function (b) {
       b.addEventListener('click', function () {
         if (airRange === b.getAttribute('data-range')) { return; }
         airRange = b.getAttribute('data-range');
-        sheet.pick = null;
+        letGoOfPick();
         paintRanges();
-        sheet.el.querySelector('.air-body').classList.toggle('loading', !!airSeries);
+        airWaiting(!!airSeries);
         loadAir();
       });
     });
     swipeToClose(panel);
-    sheet = { el: panel, target: { kind: 'air', what: what }, pick: null, tab: 0 };
-    paintAirTabs();
-    paintAirLevels();
-    paintNowAim();
-    showSheet();
-    startLow(panel, false, true);
-    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
+    sheet = { el: panel, target: { kind: 'air', what: what }, pick: null, pin: null, tab: 0, lineOf: 0 };
     airSeries = null;
     airKept = {};
+    if (!sensorList.length) { sensorList = expectedSensors(); }
+    if (tab && sensorOf(tab)) { sheet.tab = tab; }
+    paintAirTabs();
+    paintAirLevels();
     paintAir();
+    showSheet();
+    startLow(panel);
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
+    wireAirChart(panel);
     loadAir();
     loadAirSensors();
     clearInterval(airTimer);
@@ -1289,11 +1416,70 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     }, 15000);
   }
 
+  function letGoOfPick() {
+    sheet.pick = sheet.pin = null;
+    sheet.el.querySelector('.tonow').hidden = true;
+  }
+
+  function airWaiting(on) { sheet.el.querySelector('.air-body').classList.toggle('loading', on); }
+
+  // The picked moment is kept as a time, not as a place on the line: the line moves on under it.
+  function wireAirChart(panel) {
+    var plot = panel.querySelector('.plot');
+    var line = function () { return airSeries && airSeries[sheet.target.what]; };
+    var timeAt = function (k) { var s = line(); return s.from + s.step * k; };
+    readAlong(plot, panel.querySelector('.tonow'), {
+      ready: function () { return !!(sheet && sheet.choose && sheet.lineOf === sheet.tab); },
+      at: function (x) { var k = chartPlace(plot.querySelector('svg'), x, line().mean.length); return k >= lastOf(line().mean) ? null : timeAt(k); },
+      step: function (pick, key) {
+        var mean = line().mean, last = lastOf(mean), k = pick == null ? last : placeOf(line(), pick);
+        var way = { ArrowLeft: -1, ArrowDown: -1, PageDown: -12, ArrowRight: 1, ArrowUp: 1, PageUp: 12 }[key];
+        if (key === 'Home') { return timeAt(mean.findIndex(function (v) { return v != null; })); }
+        if (key === 'End') { return null; }
+        if (!way) { return undefined; }
+        for (k += way; k > 0 && k < last && mean[k] == null; k += way < 0 ? -1 : 1) { /* over a gap */ }
+        return k >= last ? null : timeAt(Math.max(0, k));
+      },
+      show: function () { if (sheet.choose) { sheet.choose(sheet.pick == null ? null : placeOf(line(), sheet.pick)); } }
+    });
+    // Drawn in the screen's own points, so its words keep their size: anew when its width changes (a phone turned, a
+    // window made wider).
+    if (window.ResizeObserver) {
+      var wide = plot.clientWidth, look = new ResizeObserver(function () {
+        if (!sheet || sheet.el !== panel || !panel.contains(plot) || Math.abs(plot.clientWidth - wide) < 1) { return; }
+        wide = plot.clientWidth;
+        paintAir();
+      });
+      look.observe(plot);
+      sheet.dispose = function () { look.disconnect(); };
+    }
+  }
+
+  function lastOf(vals) { for (var k = vals.length - 1; k > 0 && vals[k] == null; k--) { /* back to the newest */ } return k; }
+  function placeOf(s, at) { return Math.max(0, Math.min(s.mean.length - 1, Math.round((at - s.from) / s.step))); }
+
   // The sheet's tabs, as on the Sensors sheet: All, then each room whose sensor measures this (the
   // kitchen's has no CO₂ part). The home's line is the stuffiest room's CO₂, or the rooms' average light.
   var airKept = {};
 
-  function measures(s, what) { return !!(s.now && s.now[what] != null) || !!airKept[what + s.number]; }
+  // What each sensor measured when it last answered, kept on the device: one that is off keeps its tab, and says so there.
+  var airParts = {};
+  try { airParts = JSON.parse(localStorage.getItem('airParts')) || {}; } catch (e) { /* none kept */ }
+
+  function measures(s, what) {
+    if (s.now && s.now[what] != null || airKept[what + s.number]) { return true; }
+    // Never asked on this device: taken to measure it until the answer is in.
+    return airParts[s.number] ? airParts[s.number][what] : !!s.now && s.now[what] === undefined;
+  }
+  function sensorsWith(what) { return sensorList.filter(function (s) { return measures(s, what); }); }
+
+  // Before the sensors have answered for the first time: the ones the page hears of, so the tabs stand there from the
+  // first frame and nothing moves once the answer is in.
+  function expectedSensors() {
+    return inOrder(sensorsNow.map(function (s) {
+      return { number: s.number, room: s.room, now: { online: s.online, present: s.present, quietSince: s.quietSince } };
+    }));
+  }
 
   // Whether the tab shown is the one the lamps' plan goes by: the living room's sensor.
   function lampsTab() {
@@ -1311,23 +1497,27 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function showAirTab(n) {
     if (!sheet || sheet.target.kind !== 'air' || sheet.tab === n) { return; }
     sheet.tab = n;
-    sheet.pick = null;
+    letGoOfPick();
     // Its line from last time at once, else the last tab's stays, faint, until this one's is read.
     var had = airKept[sheet.target.what + n];
-    sheet.el.querySelector('.air-body').classList.toggle('loading', !had || had.range !== airRange);
-    if (had) { airSeries = had.series; airSeriesRange = had.range; }
+    airWaiting(!had || had.range !== airRange);
+    if (had) { airSeries = had.series; airSeriesRange = had.range; sheet.lineOf = n; }
     paintAirTabs();
-    paintNowAim();
     paintAir();
     loadAir();
   }
 
-  // Which sensors there are and what each reads now, for the tabs and the light's own reading.
+  // Which sensors there are and what each reads now, for the tabs and each room's own figure.
   function loadAirSensors() {
     if (document.hidden) { return; }
     fetch('/api/sensors', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('no answer')); })
-      .then(function (list) { sensorList = inOrder(list); paintAirTabs(); paintNowAim(); if (airSeries && sheet && sheet.target.kind === 'air') { paintAir(); } })
+      .then(function (list) {
+        sensorList = inOrder(list);
+        list.forEach(function (s) { if (s.now && s.now.online) { airParts[s.number] = { co2: s.now.co2 != null, light: s.now.light != null }; } });
+        try { localStorage.setItem('airParts', JSON.stringify(airParts)); } catch (e) { /* not kept */ }
+        if (sheet && sheet.target.kind === 'air') { paintAirTabs(); paintAir(); }
+      })
       .catch(function () { /* the last answer stays */ });
   }
 
@@ -1339,7 +1529,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     learnSpan(key, '/api/sensors/' + (tab ? tab + '/' : '') + 'air?what=' + measures[0].what + '&range=7d', function (moved) {
       if (sheet !== mine || sheet.tab !== tab || shownMeasures()[0] !== measures[0]) { return; }
       paintRanges();
-      if (moved) { sheet.pick = null; sheet.el.querySelector('.air-body').classList.toggle('loading', !!airSeries); loadAir(); }
+      if (moved) { letGoOfPick(); airWaiting(!!airSeries); loadAir(); }
     });
     Promise.all(measures.map(function (m) {
       return fetch('/api/sensors/' + (tab ? tab + '/' : '') + 'air?what=' + m.what + '&range=' + range, { credentials: 'same-origin' })
@@ -1349,15 +1539,16 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (range !== airRange || !sheet || sheet.target.kind !== 'air' || sheet.tab !== tab) { return; }
       if (all.indexOf(null) >= 0) {
         // Nothing drawn yet: say so, rather than "Reading the recordings…" for good. The 15-second look asks again.
-        if (!airSeries) { sheet.el.querySelectorAll('.air-body .plot').forEach(function (p) { p.innerHTML = '<p class="note">' + READ_FAIL + '</p>'; }); }
+        if (!airSeries) { sheet.failed = true; paintAir(); }
         return;
       }
       if (shownMeasures()[0] !== measures[0]) { return; }
       airSeries = {};
       airSeriesRange = range;
+      sheet.lineOf = tab;
       measures.forEach(function (m, i) { airSeries[m.what] = all[i]; });
       airKept[measures[0].what + tab] = { range: range, series: airSeries };
-      sheet.el.querySelector('.air-body').classList.remove('loading');
+      airWaiting(false);
       paintAir();
     });
   }
@@ -1453,34 +1644,43 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   function paintAir() {
-    var body = sheet.el.querySelector('.air-body');
     paintRanges();
-    var measures = shownMeasures();
-    var charts = measures.map(function (m) {
-      return paintChart(body.querySelector('[data-what="' + m.what + '"]'), m, airSeries && airSeries[m.what], airSeriesRange,
-        function (k) { if (sheet) { sheet.pick = k; } });
-    });
-    var choose = function (k) { charts.forEach(function (ch) { if (ch) { ch(k); } }); };
-    charts.forEach(function (ch, i) {
-      if (!ch) { return; }
-      touchChart(body.querySelector('[data-what="' + measures[i].what + '"] svg'), airSeries[measures[i].what].mean.length, choose);
-    });
-    choose(sheet.pick);
+    paintAirHead();
+    paintAirFigures();
+    var m = shownMeasures()[0], box = sheet.el.querySelector('.air-body'), plot = box.querySelector('.plot'), s = airSeries && airSeries[m.what];
+    sheet.choose = paintChart(box, Object.assign({ read: readAir }, m), s, airSeriesRange, function () { });
+    plot.tabIndex = sheet.choose ? 0 : -1;
+    if (!s && sheet.failed) { plot.firstChild.textContent = READ_FAIL; }
+    if (!sheet.choose) { return; }
+    plot.setAttribute('aria-valuemax', s.mean.length - 1);
+    sheet.choose(sheet.pick == null ? null : placeOf(s, sheet.pick));
+  }
+
+  // The line over the chart: what it shows, or the picked moment with its value; the whole home's CO₂ is one room's at
+  // each moment: which. The header keeps saying how it is now.
+  function readAir(readout, m, s, range, k, now) {
+    var of = s.sensor && s.sensor[k] != null && sensorOf(s.sensor[k]), when = airTime(s.from + s.step * k, range), plot = sheet.el.querySelector('.plot');
+    setHtml(readout, now ? '<span>' + m.unit + '</span>' : '<b>' + esc(when) + '</b><b>' + m.fmt(s.mean[k]) + '</b>' + (of ? '<span>' + esc(sensorName(of)) + '</span>' : ''));
+    plot.setAttribute('aria-valuenow', k);
+    plot.setAttribute('aria-valuetext', (now ? 'Now' : when) + ', ' + m.fmt(s.mean[k]) + (of ? ', ' + sensorName(of) : ''));
+  }
+
+  // Which point of a drawn chart is nearest a place on the screen.
+  function chartPlace(svg, clientX, n) {
+    var r = svg.getBoundingClientRect(), at = svg.plotAt;
+    return Math.max(0, Math.min(n - 1, Math.round(((clientX - r.left) / r.width * at.w - at.left) / at.wide * (n - 1))));
   }
 
   // A finger or the mouse on a chart picks the moment under it.
   function touchChart(svg, n, choose) {
-    var at = function (e) {
-      var r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * 340;
-      return Math.max(0, Math.min(n - 1, Math.round((px - 38) / (340 - 38 - 6) * (n - 1))));
-    };
-    svg.addEventListener('pointermove', function (e) { choose(at(e)); });
-    svg.addEventListener('pointerdown', function (e) { choose(at(e)); });
+    svg.addEventListener('pointermove', function (e) { choose(chartPlace(svg, e.clientX, n)); });
+    svg.addEventListener('pointerdown', function (e) { choose(chartPlace(svg, e.clientX, n)); });
     svg.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') { choose(null); } });
   }
 
   // One measure's chart: its band and line, and a function that puts the crosshair on a point (null for the latest).
-  // Draws one series and hands back what picks a moment on it (null for the latest); keep is told each pick.
+  // Draws one series and hands back what picks a moment on it (null for the latest); keep is told each pick. The words
+  // over it are m.read's to write, when the sheet has its own way to say them.
   function paintChart(el, m, s, range, keep) {
     var plot = el.querySelector('.plot');
     var readout = el.querySelector('.readout');
@@ -1498,13 +1698,19 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var last = n - 1;
     while (last > 0 && s.mean[last] == null) { last--; }
     var calm = calmed(s.mean, Math.max(1, Math.round(600000 / s.step))).concat(s.mean[last]).filter(function (v) { return v != null; });
-    var calmLo = Math.min.apply(null, calm), calmHi = Math.max.apply(null, calm), calmSpan = Math.max(calmHi - calmLo, m.least);
+    var calmLo = Math.min.apply(null, calm), calmHi = Math.max.apply(null, calm);
+    var tall = typeof m.least === 'function' ? m.least(calmHi) : m.least, calmSpan = Math.max(calmHi - calmLo, tall);
     if (hi - calmHi > calmSpan / 2) { hi = calmHi + calmSpan * 0.1; }
     if (calmLo - lo > calmSpan / 2) { lo = calmLo - calmSpan * 0.1; }
     var marks = m.lines();
     marks.forEach(function (r) { if (r.fit) { lo = Math.min(lo, r.at); hi = Math.max(hi, r.at); } });
-    var ticks = airAxis(lo, hi, m.least), y0 = ticks[0], y1 = ticks[ticks.length - 1];
-    var W = 340, H = 160, L = 38, R = 6, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
+    var ticks = airAxis(lo, hi, tall), y0 = ticks[0], y1 = ticks[ticks.length - 1];
+    // Drawn at its own size on the screen, so its words are as large on a computer as on the phone. The lines' names
+    // stand in a margin of their own at the right.
+    var W = Math.max(240, plot.clientWidth || 340), H = Math.round(W * 160 / 340);
+    var beyondTop = marks.some(function (r) { return r.at > y1; });
+    var L = 40, R = marks.length ? 14 + 6.4 * Math.max.apply(null, marks.map(function (r) { return r.name.length + (r.at > y1 || r.at < y0 ? 1.8 : 0); })) : 8;
+    var T = beyondTop ? 20 : 10, B = 22, pw = W - L - R, ph = H - T - B;
     var x = function (i) { return L + (n > 1 ? i / (n - 1) : 0) * pw; };
     var y = function (v) { return T + (1 - (v - y0) / (y1 - y0)) * ph; };
     var line = '', band = '', run = [];
@@ -1519,8 +1725,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     flush();
     // Where the line leaves the chart: one small arrow per spike, at its peak. Two spikes a few pixels apart (the
     // whole home's line takes each room's) share the taller one's arrow.
-    // An arrow under the lines' names would run through them: the names move to the left edge then.
-    var off = '', crowded = false;
+    var off = '';
     [true, false].forEach(function (up) {
       var of = up ? (spread ? s.high : s.mean) : (spread ? s.low : s.mean), peaks = [], peak = null;
       var beyond = function (a, c) { return up ? of[a] > of[c] : of[a] < of[c]; };
@@ -1535,29 +1740,26 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       }
       var edge = up ? T - 2 : T + ph + 2, tip = up ? T - 6 : T + ph + 6;
       peaks.forEach(function (k) {
-        if (up && x(k) > W - R - 64) { crowded = true; }
         off += '<path class="off" d="M' + (x(k) - 4).toFixed(1) + ' ' + edge + 'L' + x(k).toFixed(1) + ' ' + tip + 'L' + (x(k) + 4).toFixed(1) + ' ' + edge + '">' +
           '<title>' + esc(m.fmt(of[k])) + '</title></path>';
       });
     });
     var grid = ticks.map(function (v) {
       return '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '"/>' +
-        '<text x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end">' + (Math.round(v * 10) / 10) + '</text>';
+        '<text x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end">' + (Math.round(v * 10) / 10).toLocaleString('en-US') + '</text>';
     }).join('');
-    // Two lines close together would stack their names: from the lowest up, each name keeps clear of the one below it.
-    var clear = Infinity;
-    var refs = marks.filter(function (r) { return r.at >= y0 && r.at <= y1; }).sort(function (a, b) { return a.at - b.at; }).map(function (r, k) {
-      var ref = '<line class="ref' + (r.now ? ' now' : '') + (r.aim ? ' aim' : '') + '" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(r.at).toFixed(1) + '" y2="' + y(r.at).toFixed(1) + '"/>';
-      // An icon instead of a name, each a step further left so two lines close together don't stack their icons.
-      // Above its line, or just below it when the line runs along the top.
-      if (r.icon) {
-        var iy = y(r.at) - 18 < 0 ? y(r.at) + 4 : y(r.at) - 18;
-        return ref + '<g class="ref-icon' + (r.now ? ' now' : '') + (r.aim ? ' aim' : '') + '"><title>' + esc(r.name + ': ' + m.fmt(r.at)) + '</title>' +
-          r.icon.replace('<svg ', '<svg x="' + (W - R - 16 - k * 20) + '" y="' + iy.toFixed(1) + '" width="14" height="14" ') + '</g>';
-      }
-      var ty = Math.min(y(r.at) - 4, clear - 12);
-      clear = ty;
-      return ref + '<text class="ref-name" x="' + (crowded ? L + 6 : W - R - 9) + '" y="' + ty.toFixed(1) + '" text-anchor="' + (crowded ? 'start' : 'end') + '">' + esc(r.name) + '</text>';
+    // The names in the margin, from the highest down, each at its line and clear of the one above it; then back up from
+    // the foot, so the lowest stays on the chart. One out of range stands at the edge it lies beyond, with an arrow.
+    var names = marks.map(function (r) { return { r: r, out: r.at > y1 ? 1 : r.at < y0 ? -1 : 0 }; }).sort(function (a, b) { return b.r.at - a.r.at; });
+    names.forEach(function (a, k) {
+      a.y = Math.max(a.out > 0 ? 10 : a.out ? T + ph + 4 : y(a.r.at) + 4, k ? names[k - 1].y + 14 : 0);
+    });
+    for (var k = names.length - 1, foot = T + ph + 6; k >= 0; k--) { names[k].y = foot = Math.min(names[k].y, foot); foot -= 14; }
+    var refs = names.map(function (a) {
+      var r = a.r, cls = (r.now ? ' now' : '') + (r.aim ? ' aim' : ''), gx = W - R + 8, tip = a.out > 0 ? -1 : 1;
+      return (a.out ? '<path class="edge" d="M' + gx + ' ' + (a.y - 4 - tip * 2) + 'l3.5 ' + tip * 4 + 'l3.5 ' + -tip * 4 + '"/>'
+        : '<line class="ref' + cls + '" x1="' + L + '" x2="' + (W - R + 4) + '" y1="' + y(r.at).toFixed(1) + '" y2="' + y(r.at).toFixed(1) + '"/>') +
+        '<text class="ref-name' + cls + '" x="' + (gx + (a.out ? 11 : 0)) + '" y="' + a.y.toFixed(1) + '"><title>' + esc(r.name + ': ' + m.fmt(r.at)) + '</title>' + esc(r.name) + '</text>';
     }).join('');
     var axis = '<text x="' + L + '" y="' + (H - 4) + '">' + esc(airTime(s.from, range, true)) + '</text>' +
       '<text x="' + (L + pw / 2) + '" y="' + (H - 4) + '" text-anchor="middle">' + esc(airTime(s.from + s.step * n / 2, range, true)) + '</text>' +
@@ -1568,7 +1770,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       grid + refs + '<g clip-path="url(#' + clip + ')">' + band + '<path class="line" d="' + line + '"/></g>' + off + axis +
       '<line class="cross" y1="' + T + '" y2="' + (T + ph) + '" hidden/><circle class="dot" r="4" hidden/>' +
       '<rect class="hit" x="' + L + '" y="0" width="' + pw + '" height="' + H + '"/></svg>';
-    var svg = plot.querySelector('svg'), cross = svg.querySelector('.cross'), dot = svg.querySelector('.dot');
+    var svg = plot.querySelector('svg');
+    svg.plotAt = { w: W, left: L, wide: pw };
+    var cross = svg.querySelector('.cross'), dot = svg.querySelector('.dot');
     var latest = last;
     // The nearest point with something recorded, either side of where the finger is.
     return function (k) {
@@ -1580,12 +1784,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       }
       if (s.mean[k] == null) { return; }
       keep(k === latest ? null : k);
+      if (m.read) { m.read(readout, m, s, range, k, k === latest); }
       // The latest one is only "now" while the sensor still speaks; otherwise it says when that was.
       // One number: the faint band around the line already shows how far it swung.
-      readout.innerHTML = '<b>' + (k === latest && n - latest < 4 ? m.now || 'Now' : esc(airTime(s.from + s.step * k, range))) + '</b><span>' + m.fmt(s.mean[k]) + '</span>' +
+      else { readout.innerHTML = '<b>' + (k === latest && n - latest < 4 ? m.now || 'Now' : esc(airTime(s.from + s.step * k, range))) + '</b><span>' + m.fmt(s.mean[k]) + '</span>' +
         // The whole home's CO₂ is one room's: which.
-        (s.sensor && s.sensor[k] != null && sensorOf(s.sensor[k]) ? '<span>' + esc(sensorName(sensorOf(s.sensor[k]))) + '</span>' : '');
-      cross.setAttribute('x1', x(k).toFixed(1)); cross.setAttribute('x2', x(k).toFixed(1)); cross.removeAttribute('hidden');
+        (s.sensor && s.sensor[k] != null && sensorOf(s.sensor[k]) ? '<span>' + esc(sensorName(sensorOf(s.sensor[k]))) + '</span>' : ''); }
+      cross.setAttribute('x1', x(k).toFixed(1)); cross.setAttribute('x2', x(k).toFixed(1)); cross.toggleAttribute('hidden', !!m.read && k === latest);
       dot.setAttribute('cx', x(k).toFixed(1)); dot.setAttribute('cy', Math.max(T, Math.min(T + ph, y(s.mean[k]))).toFixed(1)); dot.removeAttribute('hidden');
     };
   }
