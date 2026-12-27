@@ -1263,7 +1263,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     .say:not(.picked):hover { background: var(--fill); }
 }
 
-/* The sheet's tabs: the home, then each sensor by its number, its dot lit while it sees someone. They stay put while the
+/* The sheet's tabs: All, then each sensor by its room's icon, its dot lit while it sees someone. They stay put while the
    view under them scrolls, and the sheet keeps its height, so a tab never moves from under the finger. */
 #panel:has(> .sensor-body) { height: 200vh; }
 #panel > .sensor-body { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
@@ -1271,7 +1271,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 @media (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 480px) { #panel:has(> .sensor-body) { height: auto; } }
 .stabs { position: relative; z-index: 1; flex: none; display: flex; gap: 4px; margin: 6px 20px 10px; padding: 4px; border-radius: var(--r-pill); background: var(--strip); }
 .stabs[hidden], .home-view[hidden] { display: none; }
-.stabs button { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 6px; white-space: nowrap; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--soft); font: inherit; font-size: var(--fs-2); font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-press) var(--ease), color var(--t-press) var(--ease); }
+.stabs button { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 6px; white-space: nowrap; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--soft); font: inherit; font-size: var(--fs-2); font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-press) var(--ease), color var(--t-press) var(--ease); }
 /* A room's colour, on its tab and on everything under it. */
 [data-room=""] { --tone: initial; }
 [data-room="LIVING_ROOM"] { --tone: var(--living); }
@@ -1280,6 +1280,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .stabs button[aria-selected="true"] { background: color-mix(in srgb, var(--tone, var(--key)) 22%, var(--key)); color: var(--text); font-weight: 600; box-shadow: 0 1px 4px rgba(0, 0, 0, .14); }
 .stabs button:active { background: rgba(var(--lift), .12); }
 .stabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.stabs svg { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .stabs i { width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--tone, var(--soft)); transition: background var(--t-state) var(--ease), border-color var(--t-state) var(--ease); }
 .stabs .lit i { background: var(--tone, var(--gold)); box-shadow: 0 0 6px var(--tone, var(--gold)); }
 .stabs .off i { visibility: hidden; }

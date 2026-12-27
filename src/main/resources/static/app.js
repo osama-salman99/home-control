@@ -1291,7 +1291,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     }, 15000);
   }
 
-  // The sheet's tabs, as on the Sensors sheet: the home as a whole, then each room whose sensor measures this (the
+  // The sheet's tabs, as on the Sensors sheet: All, then each room whose sensor measures this (the
   // kitchen's has no CO₂ part). The home's line is the stuffiest room's CO₂, or the rooms' average light.
   var airKept = {};
 
@@ -2877,7 +2877,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   // The sensor's sheet: what it sees, straight away, then "Where are you?" and where it stands.
-  // asking: opened from the phone's "Where are you?", whose answers are on the home's tab.
+  // asking: opened from the phone's "Where are you?", whose answers are on the All tab.
   function openSensorSheet(asking) {
     asking = asking === true;
     var panel = $('panel');
@@ -2954,10 +2954,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   // ── The sensors by number ──
-  // The sheet has a tab for the home as a whole and one for each sensor, numbered like the stickers on them. A sensor's
+  // The sheet has a tab for all of them together and one for each sensor, with its room's icon. A sensor's
   // tab shows what it sees from where it hangs, its last days to look back through, and its own CO₂; its room is a
   // label that switches no light, set on the server and only read here. Every tab's dot is lit while that sensor sees someone.
-  // Asked twice a second on a sensor's tab, every two seconds on the home's.
+  // Asked twice a second on a sensor's tab, every two seconds on the All tab.
   var sensorList = [], timelineMod = null;
   // The rooms in the order the page lists them everywhere on the sheet: tabs and answers.
   var SENSOR_ROOMS = [['LIVING_ROOM', SOFA, 'Living room'], ['BEDROOM', BED, 'Bedroom'], ['KITCHEN', POT, 'Kitchen']];
@@ -2994,21 +2994,23 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return list.slice().sort(function (a, b) { return rank(a) - rank(b) || a.number - b.number; });
   }
 
-  function roomName(room) { return (SENSOR_ROOMS.filter(function (r) { return r[0] === room; })[0] || [])[2]; }
+  function sensorRoom(room) { return SENSOR_ROOMS.filter(function (r) { return r[0] === room; })[0] || []; }
+
+  function roomName(room) { return sensorRoom(room)[2]; }
 
   // A sensor goes by its room's name once it has one, else by its number.
   function sensorName(s) { return roomName(s.room) || 'Sensor ' + s.number; }
 
   function sensorOf(number) { return sensorList.filter(function (s) { return s.number === number; })[0]; }
 
-  // The tab opened last, so a look at one sensor is a tap away next time too. 0 is the home.
+  // The tab opened last, so a look at one sensor is a tap away next time too. 0 is All.
   function lastSensorTab() {
     var n = 0;
-    try { n = +localStorage.getItem('sensorTab') || 0; } catch (e) { /* no storage: the home */ }
+    try { n = +localStorage.getItem('sensorTab') || 0; } catch (e) { /* no storage: All */ }
     return sensorOf(n) ? n : 0;
   }
 
-  // Where a tab stands in the row: the home first, then the sensors in their order.
+  // Where a tab stands in the row: All first, then the sensors in their order.
   function tabPlace(n) { return n ? 1 + sensorList.indexOf(sensorOf(n)) : 0; }
 
   function paintSensorTabs() {
@@ -3023,10 +3025,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     });
   }
 
-  // A row of tabs: the home, then these sensors by their rooms' names. extra dresses a sensor's tab with a dot of its own
-  // and gives what its spoken name adds.
+  // A row of tabs: All, then these sensors by their rooms' icons, or by its number for one with no room. extra dresses a
+  // sensor's tab with a dot of its own and gives what its spoken name adds.
   function paintTabs(bar, list, pick, extra) {
-    // The whole sheet takes the colour of the room it is about; the home has none.
+    // The whole sheet takes the colour of the room it is about; All has none.
     var now = sheet.tab && sensorOf(sheet.tab), of = now && now.room;
     if (of) { sheet.el.setAttribute('data-room', of); } else { sheet.el.removeAttribute('data-room'); }
     bar.hidden = list.length < 2;
@@ -3034,7 +3036,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var order = list.map(function (s) { return s.number; }).join();
     if (bar.order !== order) {
       bar.order = order;
-      bar.innerHTML = '<button type="button" role="tab" data-tab="0">Home</button>' + list.map(function (s) {
+      bar.innerHTML = '<button type="button" role="tab" data-tab="0">All</button>' + list.map(function (s) {
         return '<button type="button" role="tab" data-tab="' + s.number + '"><span></span>' + (extra ? '<i></i>' : '') + '</button>';
       }).join('');
       bar.querySelectorAll('[data-tab]').forEach(function (b) {
@@ -3045,9 +3047,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       var n = +b.getAttribute('data-tab'), s = n && sensorOf(n);
       b.setAttribute('aria-selected', String(n === sheet.tab));
       if (!s) { return; }
-      b.setAttribute('data-room', s.room || '');
-      var label = b.querySelector('span'), short = roomName(s.room) || String(n);
-      if (label.textContent !== short) { label.textContent = short; }
+      if (b.getAttribute('data-room') !== (s.room || '')) {
+        b.setAttribute('data-room', s.room || '');
+        b.querySelector('span').innerHTML = sensorRoom(s.room)[1] || n;
+        b.title = sensorName(s);
+      }
       b.setAttribute('aria-label', sensorName(s) + (extra ? extra(b, s) : ''));
     });
   }
