@@ -722,6 +722,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .air-body .plot .grid { stroke: rgba(var(--lift), .09); stroke-width: 1; }
 .air-body .plot text { fill: var(--soft); font-size: var(--fs-1); font-weight: 500; }
 .air-body .plot .line { fill: none; stroke: var(--tone, var(--gold-ink)); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.air-body .plot .off { fill: none; stroke: var(--tone, var(--gold-ink)); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .air-body .plot .band { fill: var(--tone, var(--gold-ink)); opacity: .14; }
 .air-body .plot .cross { stroke: rgba(var(--lift), .35); stroke-width: 1; }
 .air-body .plot .dot { fill: var(--tone, var(--gold-ink)); stroke: var(--part); stroke-width: 2; }

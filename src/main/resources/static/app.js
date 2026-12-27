@@ -1383,6 +1383,18 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     }
   }
 
+  // A line with anything shorter than its window smoothed away: each point becomes the middle value of the points up to
+  // k either side of it. A step (a window opened) stays a step; a needle goes.
+  function calmed(vals, k) {
+    return vals.map(function (v, i) {
+      if (v == null) { return null; }
+      var near = [];
+      for (var j = Math.max(0, i - k); j <= Math.min(vals.length - 1, i + k); j++) { if (vals[j] != null) { near.push(vals[j]); } }
+      near.sort(function (a, b) { return a - b; });
+      return near[Math.floor((near.length - 1) / 2)];
+    });
+  }
+
   function paintRanges() {
     sheet.el.querySelectorAll('.air-body [data-range]').forEach(function (b) {
       b.setAttribute('aria-pressed', String(b.getAttribute('data-range') === airRange));
@@ -1425,8 +1437,19 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var n = s.mean.length;
     if (!s.mean.some(function (v) { return v != null; })) { readout.innerHTML = ''; plot.innerHTML = '<p class="note">Nothing recorded in this time yet.</p>'; return null; }
     var spread = m.spread !== false;
-    var lo = Math.min.apply(null, (spread ? s.low : s.mean).filter(function (v) { return v != null; }));
-    var hi = Math.max.apply(null, (spread ? s.high : s.mean).filter(function (v) { return v != null; }));
+    var least = Math.min.apply(null, (spread ? s.low : s.mean).filter(function (v) { return v != null; }));
+    var most = Math.max.apply(null, (spread ? s.high : s.mean).filter(function (v) { return v != null; }));
+    var lo = least, hi = most;
+    // A spike of a few minutes (a breath on the sensor, a hand over it) would stretch the axis far beyond everything
+    // else, and a day's air became a flat line under one needle. So the axis follows the line with anything shorter
+    // than ten minutes smoothed away, and the latest value; a spike that would take more than a third of the chart is
+    // cut at the edge instead, with a mark where it leaves. Touching it still gives its real value.
+    var last = n - 1;
+    while (last > 0 && s.mean[last] == null) { last--; }
+    var calm = calmed(s.mean, Math.max(1, Math.round(600000 / s.step))).concat(s.mean[last]).filter(function (v) { return v != null; });
+    var calmLo = Math.min.apply(null, calm), calmHi = Math.max.apply(null, calm), calmSpan = Math.max(calmHi - calmLo, m.least);
+    if (hi - calmHi > calmSpan / 2) { hi = calmHi + calmSpan * 0.1; }
+    if (calmLo - lo > calmSpan / 2) { lo = calmLo - calmSpan * 0.1; }
     var marks = m.lines();
     marks.forEach(function (r) { if (r.fit) { lo = Math.min(lo, r.at); hi = Math.max(hi, r.at); } });
     var ticks = airAxis(lo, hi, m.least), y0 = ticks[0], y1 = ticks[ticks.length - 1];
@@ -1443,6 +1466,29 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     };
     for (var i = 0; i < n; i++) { if (s.mean[i] == null) { flush(); } else { run.push(i); } }
     flush();
+    // Where the line leaves the chart: one small arrow per spike, at its peak. Two spikes a few pixels apart (the
+    // whole home's line takes each room's) share the taller one's arrow.
+    // An arrow under the lines' names would run through them: the names move to the left edge then.
+    var off = '', crowded = false;
+    [true, false].forEach(function (up) {
+      var of = up ? (spread ? s.high : s.mean) : (spread ? s.low : s.mean), peaks = [], peak = null;
+      var beyond = function (a, c) { return up ? of[a] > of[c] : of[a] < of[c]; };
+      for (var i = 0; i <= n; i++) {
+        if (i < n && of[i] != null && (up ? of[i] > y1 : of[i] < y0)) {
+          if (peak == null || beyond(i, peak)) { peak = i; }
+        } else if (peak != null) {
+          var before = peaks[peaks.length - 1];
+          if (before != null && x(peak) - x(before) < 12) { if (beyond(peak, before)) { peaks[peaks.length - 1] = peak; } } else { peaks.push(peak); }
+          peak = null;
+        }
+      }
+      var edge = up ? T - 2 : T + ph + 2, tip = up ? T - 6 : T + ph + 6;
+      peaks.forEach(function (k) {
+        if (up && x(k) > W - R - 64) { crowded = true; }
+        off += '<path class="off" d="M' + (x(k) - 4).toFixed(1) + ' ' + edge + 'L' + x(k).toFixed(1) + ' ' + tip + 'L' + (x(k) + 4).toFixed(1) + ' ' + edge + '">' +
+          '<title>' + esc(m.fmt(of[k])) + '</title></path>';
+      });
+    });
     var grid = ticks.map(function (v) {
       return '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '"/>' +
         '<text x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end">' + (Math.round(v * 10) / 10) + '</text>';
@@ -1460,18 +1506,19 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       }
       var ty = Math.min(y(r.at) - 4, clear - 12);
       clear = ty;
-      return ref + '<text class="ref-name" x="' + (W - R - 9) + '" y="' + ty.toFixed(1) + '" text-anchor="end">' + esc(r.name) + '</text>';
+      return ref + '<text class="ref-name" x="' + (crowded ? L + 6 : W - R - 9) + '" y="' + ty.toFixed(1) + '" text-anchor="' + (crowded ? 'start' : 'end') + '">' + esc(r.name) + '</text>';
     }).join('');
     var axis = '<text x="' + L + '" y="' + (H - 4) + '">' + esc(airTime(s.from, range, true)) + '</text>' +
       '<text x="' + (L + pw / 2) + '" y="' + (H - 4) + '" text-anchor="middle">' + esc(airTime(s.from + s.step * n / 2, range, true)) + '</text>' +
       '<text x="' + (W - R) + '" y="' + (H - 4) + '" text-anchor="end">Now</text>';
-    plot.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(m.label + ', ' + m.fmt(lo) + ' to ' + m.fmt(hi)) + '">' +
-      grid + refs + band + '<path class="line" d="' + line + '"/>' + axis +
+    var clip = 'plot-' + m.what;
+    plot.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(m.label + ', ' + m.fmt(least) + ' to ' + m.fmt(most)) + '">' +
+      '<clipPath id="' + clip + '"><rect x="' + L + '" y="' + (T - 1.5) + '" width="' + pw + '" height="' + (ph + 3) + '"/></clipPath>' +
+      grid + refs + '<g clip-path="url(#' + clip + ')">' + band + '<path class="line" d="' + line + '"/></g>' + off + axis +
       '<line class="cross" y1="' + T + '" y2="' + (T + ph) + '" hidden/><circle class="dot" r="4" hidden/>' +
       '<rect class="hit" x="' + L + '" y="0" width="' + pw + '" height="' + H + '"/></svg>';
     var svg = plot.querySelector('svg'), cross = svg.querySelector('.cross'), dot = svg.querySelector('.dot');
-    var latest = n - 1;
-    while (latest > 0 && s.mean[latest] == null) { latest--; }
+    var latest = last;
     // The nearest point with something recorded, either side of where the finger is.
     return function (k) {
       if (!sheet) { return; } // closed while its chart was still settling
@@ -1488,7 +1535,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         // The whole home's CO₂ is one room's: which.
         (s.sensor && s.sensor[k] != null && sensorOf(s.sensor[k]) ? '<span>' + esc(sensorName(sensorOf(s.sensor[k]))) + '</span>' : '');
       cross.setAttribute('x1', x(k).toFixed(1)); cross.setAttribute('x2', x(k).toFixed(1)); cross.removeAttribute('hidden');
-      dot.setAttribute('cx', x(k).toFixed(1)); dot.setAttribute('cy', y(s.mean[k]).toFixed(1)); dot.removeAttribute('hidden');
+      dot.setAttribute('cx', x(k).toFixed(1)); dot.setAttribute('cy', Math.max(T, Math.min(T + ph, y(s.mean[k]))).toFixed(1)); dot.removeAttribute('hidden');
     };
   }
 
