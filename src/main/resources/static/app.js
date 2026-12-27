@@ -3887,7 +3887,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   function paintFollow(el) {
-    var box = el.querySelector('.reflex');
+    // A room's own switch only: the whole home's box has no room, and is painted by paintFollowAll().
+    var box = el.querySelector('.reflex[data-room]');
     if (!box) { return; }
     box.hidden = !reflex;
     if (!reflex) { return; }
