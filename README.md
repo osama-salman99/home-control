@@ -19,7 +19,9 @@ and off by itself. It is a Spring Boot app (Java 25) that installs on a phone's 
   day of recordings to scroll back through.
 - **The calibration walk.** The page shows one dot after another on the floor plan; you stand on each for six seconds
   and every sensor is read. All sensors are then placed together: where each hangs, which way it faces and how far it
-  leans, also using every moment two of them saw you on the way. A place that does no better than the old one is not used.
+  leans, also using every moment two of them saw you on the way. A place that does no better than the old one is not used,
+  and what a sensor reads from beyond its rated six metres is left out. When a release brings a better way of placing
+  them, the last walk is worked out again by itself, once, so nobody has to walk for it.
   A month after the last walk the phone is reminded to walk again.
 - Between walks the app checks itself each night: it looks through the day's recordings for the moments two sensors
   held the same person and at how far apart they put them. A small drift is corrected, a step a night and only when

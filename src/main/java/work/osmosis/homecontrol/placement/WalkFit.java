@@ -34,6 +34,18 @@ final class WalkFit {
     record Pair(int a, double[] atA, int b, double[] atB) {
     }
 
+    /**
+     * The way of fitting, one higher each time it improves: the last walk is then fitted again by itself ({@link Walk}).
+     * 2: what a sensor reads from beyond its {@link #REACH} is left out.
+     */
+    static final int VERSION = 2;
+    /**
+     * How far a tracker is rated to see (m, from the sensor itself). What it reads from further away is not to be
+     * trusted: on a real walk one held a frozen ghost nearly 7 m off for half a minute while the person stood on two
+     * other dots, and another read a dot the better part of a metre nearer than it was. Both pulled the fit over.
+     */
+    static final double REACH = 6.0;
+
     /** How far off a tracker reads, standing on a dot and walking (m). */
     private static final double READ = 0.25, WALKING = 0.5;
     /** How far a sensor may be from where it was said to hang (m), its height (m), its facing and its lean (degrees). */
@@ -85,6 +97,11 @@ final class WalkFit {
      */
     static Map<Integer, Placement> nudge(List<Pair> pairs, Map<Integer, Placement> at) {
         return new WalkFit(List.of(), List.of(), pairs, at, null, true).fit(Set.of(), -1);
+    }
+
+    /** Whether a tracker's reading is of something near enough for it to be trusted. */
+    static boolean within(double x, double y) {
+        return Math.hypot(x, y) <= REACH;
     }
 
     /** The place of every sensor; those in {@code kept} stay where they were, and {@code without} is left out (-1 for none). */

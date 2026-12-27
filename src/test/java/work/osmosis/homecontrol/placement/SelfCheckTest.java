@@ -142,6 +142,19 @@ class SelfCheckTest {
     }
 
     @Test
+    void startsAfreshWhenTheWalkWasFittedAgain() throws Exception {
+        // Kept by a release that fitted the walk the first way; the places are of the same walk, fitted anew.
+        java.nio.file.Files.writeString(dir.resolve("self-check.json"),
+                "{\"walk\": " + placements.state().walked() + ", \"first\": 0.01, \"nights\": [], \"wantsWalk\": true}");
+        SelfCheck c = check();
+        assertThat(c.state().wantsWalk()).isTrue();
+        assertThat(c.wantsWalk()).as("said of the older places").isFalse();
+        SelfCheck.Night n = night(c);
+        assertThat(c.state().first()).isEqualTo(n.all()).isGreaterThan(0.01);
+        assertThat(check().state().of(placements.state())).isTrue();
+    }
+
+    @Test
     void twoPeopleInDifferentRoomsAreNotTakenForOne() {
         SelfCheck c = check();
         double alone = night(c).all();

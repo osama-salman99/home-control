@@ -27,6 +27,8 @@ class WalkTest {
     /** Where the person is, or null for out of sight; and the sensors that are off. */
     double[] person;
     final List<Integer> off = new ArrayList<>();
+    /** Whether the second sensor holds a frozen ghost far off whenever it does not see the person. */
+    boolean ghost;
     final Map<Integer, Placement> hangs = new HashMap<>(Map.of(1, LIVING, 2, OTHER));
 
     Walk walk(Path dir) {
@@ -40,6 +42,9 @@ class WalkTest {
             if (t[1] > 0.3 && Math.hypot(t[0], t[1]) < 7 && Math.abs(Math.atan2(t[0], t[1])) < Math.toRadians(62)) {
                 seen.add(new Reading.Target(1, t[0] + random.nextGaussian() * 0.06, t[1] + random.nextGaussian() * 0.06, 0, 0.36));
             }
+        }
+        if (ghost && n == 2 && seen.isEmpty()) {
+            seen.add(new Reading.Target(1, -2.4, 6.4, 0, 0.36));
         }
         return new Reading(!off.contains(n), Instant.ofEpochMilli(now), new Reading.Tracker(!seen.isEmpty(), false, false, seen), null, null);
     }
@@ -177,6 +182,23 @@ class WalkTest {
         assertThat(w.view().found().get(1)).isEqualTo(new Walk.Found(2, 0, null, null, Walk.Outcome.UNSEEN));
         assertThat(placements.others().get(2)).isEqualTo(was);
         assertThat(w.view().found().get(0).placed()).isTrue();
+    }
+
+    @Test
+    void aGhostBeyondASensorsReachDoesNotPullItOver() {
+        ghost = true;
+        Walk w = walk(null);
+        w.start();
+        while (w.view().stage() != Walk.Stage.DONE) {
+            stand(w, false);
+        }
+        Walk.Found f = w.view().found().get(1);
+        assertThat(f.placed()).as("%s", f).isTrue();
+        assertThat(f.after()).as("%s", f).isLessThan(0.15);
+        assertThat(turned(placements.others().get(2), OTHER)).as("%s", placements.others()).isLessThan(6);
+        // The dots it only held the ghost on count as not seen by it.
+        assertThat(f.dots()).isLessThan((int) w.view().dots().stream().filter(d -> d.pose() == Walk.Pose.STAND).count());
+        assertThat(w.view().dots()).filteredOn(d -> d.pose() == Walk.Pose.STAND && d.seen().contains(2)).hasSize(f.dots());
     }
 
     @Test

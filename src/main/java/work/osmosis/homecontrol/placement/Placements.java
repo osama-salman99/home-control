@@ -49,10 +49,10 @@ public class Placements implements Handover {
      * Everything kept: the living room's sensor and since when it hangs there, its recalibrations, newest first, the
      * other sensors a walk has placed, by number, when the last walk that told anything was finished (null: never), and
      * where every sensor hung when it was, by number and the living room's under 0: how far the nightly corrections
-     * have taken them since.
+     * have taken them since. Last, which way of fitting ({@link WalkFit#VERSION}) made that walk's places; null: the first.
      */
     public record State(Placement placement, long since, List<Recalibration> recalibrations, Map<Integer, Placement> others, Long walked,
-                        Map<Integer, Placement> walkedAt) {
+                        Map<Integer, Placement> walkedAt, Integer fitter) {
     }
 
     private final ObjectMapper json;
@@ -121,6 +121,14 @@ public class Placements implements Handover {
     }
 
     /**
+     * What the walk finished at {@code walk} says now that it was fitted again a better way. The places are new from
+     * {@code at}, and the walk stays as old as it is.
+     */
+    void refitted(long at, long walk, Placement living, int spots, double error, Map<Integer, Placement> others) {
+        change(at, walk, "calibration walk, fitted again", living, spots, error, others);
+    }
+
+    /**
      * A nightly correction ({@link SelfCheck}): small by its nature, so every sensor is taken to have hung there all
      * along. The walk stays the one it was.
      */
@@ -143,6 +151,7 @@ public class Placements implements Handover {
             all.putAll(others);
             Long walked = walk != null ? walk : s.walked();
             Map<Integer, Placement> stood = s.walkedAt();
+            Integer fitter = walk != null ? Integer.valueOf(WalkFit.VERSION) : s.fitter();
             if (walk != null) {
                 // Where each stood after this walk: the others as placed now, the living room's under 0.
                 Map<Integer, Placement> now = new TreeMap<>(others());
@@ -151,16 +160,16 @@ public class Placements implements Handover {
                 stood = Map.copyOf(now);
             }
             if (living == null) {
-                keep(new State(s.placement(), s.since(), s.recalibrations(), Map.copyOf(all), walked, stood));
+                keep(new State(s.placement(), s.since(), s.recalibrations(), Map.copyOf(all), walked, stood, fitter));
             } else {
                 Placement was = s.placement();
                 boolean moved = Math.hypot(living.x() - was.x(), living.z() - was.z()) > MOVED
                         || Math.abs(Math.IEEEremainder(living.facing() - was.facing(), 360)) > TURNED;
-                long from = moved ? at : s.since();
+                long from = !moved ? s.since() : walk != null ? walk : at;
                 List<Recalibration> list = new ArrayList<>(KEEP);
                 list.add(new Recalibration(at, from, why, was, living, spots, Math.round(error * 100) / 100.0));
                 s.recalibrations().stream().limit(KEEP - 1).forEach(list::add);
-                keep(new State(living, from, List.copyOf(list), Map.copyOf(all), walked, stood));
+                keep(new State(living, from, List.copyOf(list), Map.copyOf(all), walked, stood, fitter));
             }
             log.info("The {} placed the living room's sensor at {} and the others at {}", why, living, others);
         }
@@ -187,7 +196,7 @@ public class Placements implements Handover {
     }
 
     private State load() {
-        State first = new State(Placement.first(), 0, List.of(), Map.of(), null, null);
+        State first = new State(Placement.first(), 0, List.of(), Map.of(), null, null, null);
         if (file == null || !Files.exists(file)) {
             return first;
         }
@@ -197,7 +206,7 @@ public class Placements implements Handover {
                 return first;
             }
             return new State(s.placement(), s.since(), s.recalibrations() == null ? List.of() : List.copyOf(s.recalibrations()),
-                    s.others() == null ? Map.of() : Map.copyOf(s.others()), s.walked(), s.walkedAt());
+                    s.others() == null ? Map.of() : Map.copyOf(s.others()), s.walked(), s.walkedAt(), s.fitter());
         } catch (IOException | JacksonException e) {
             log.warn("Could not read {}; the sensors hang where they were first fitted: {}", file, e.getMessage());
             return first;

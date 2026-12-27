@@ -10,6 +10,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -59,9 +60,13 @@ public class SelfCheck implements Handover {
 
     /**
      * What is kept: the walk this belongs to, how far apart the sensors were on the first night after it, the last
-     * nights, newest first, and whether a walk is wanted.
+     * nights, newest first, whether a walk is wanted, and which way of fitting made the walk's places (null: the first).
      */
-    public record State(Long walk, Double first, List<Night> nights, boolean wantsWalk) {
+    public record State(Long walk, Double first, List<Night> nights, boolean wantsWalk, Integer fitter) {
+        /** Whether this is about the places the sensors have now: of the same walk, fitted the same way. */
+        boolean of(Placements.State p) {
+            return walk != null && walk.equals(p.walked()) && Objects.equals(fitter, p.fitter());
+        }
     }
 
     private record Shared(long at, WalkFit.Pair pair) {
@@ -97,7 +102,7 @@ public class SelfCheck implements Handover {
     private final Supplier<Instant> clock;
     private final ObjectMapper json = new ObjectMapper();
     private Standby standby = Standby.alone();
-    private State state = new State(null, null, List.of(), false);
+    private State state = new State(null, null, List.of(), false, null);
 
     @Autowired
     public SelfCheck(Placements placements, MoreSensors sensors, Standby standby,
@@ -126,7 +131,7 @@ public class SelfCheck implements Handover {
 
     /** Whether the sensors have come to disagree so much that only a walk puts it right; over once one is done. */
     public synchronized boolean wantsWalk() {
-        return state.wantsWalk() && state.walk() != null && state.walk().equals(placements.state().walked());
+        return state.wantsWalk() && state.of(placements.state());
     }
 
     /** Each hour: in the small hours, once a night. */
@@ -154,11 +159,13 @@ public class SelfCheck implements Handover {
     /** Looks at the last day, corrects the places if that holds up, and keeps what it found. */
     synchronized Night check() {
         long now = clock.get().toEpochMilli();
-        Long walk = placements.state().walked();
+        Placements.State places = placements.state();
+        Long walk = places.walked();
         if (walk == null) {
             return null;
         }
-        State s = walk.equals(state.walk()) ? state : new State(walk, null, List.of(), false);
+        // A new walk, or the last one fitted again, starts afresh: how far apart the sensors were before says nothing now.
+        State s = state.of(places) ? state : new State(walk, null, List.of(), false, places.fitter());
         Map<Integer, Placement> at = placements.all(living);
         // Only what was recorded since the walk: before it the sensors hung, or were taken to hang, elsewhere.
         List<Shared> shared = gather(Math.max(now - 24L * HOUR * 1000, walk), now, at);
@@ -197,7 +204,7 @@ public class SelfCheck implements Handover {
         if (wants && !s.wantsWalk()) {
             log.info("The sensors have come to disagree ({} m apart, {} after the walk): a calibration walk is wanted", night.all(), first);
         }
-        state = new State(walk, first, List.copyOf(nights), wants);
+        state = new State(walk, first, List.copyOf(nights), wants, places.fitter());
         save();
         return night;
     }
@@ -314,7 +321,7 @@ public class SelfCheck implements Handover {
         }
         try {
             State s = json.readValue(Files.readString(file, StandardCharsets.UTF_8), State.class);
-            state = new State(s.walk(), s.first(), s.nights() == null ? List.of() : List.copyOf(s.nights()), s.wantsWalk());
+            state = new State(s.walk(), s.first(), s.nights() == null ? List.of() : List.copyOf(s.nights()), s.wantsWalk(), s.fitter());
         } catch (IOException | JacksonException e) {
             log.warn("Could not read {}: {}", file, e.getMessage());
         }
