@@ -2,8 +2,11 @@
 // arrows for the day before and after, and play at a chosen speed until it catches up with now. The 3D view of the home
 // and each sensor's own view both use it; each draws the moments it hands over in its own way.
 //
-// Its controls are found in root by class: .sv-strip, .sv-day, .sv-live, .sv-when, .sv-play, .sv-speed.
+// Its controls are found in root by class: .sv-strip, .sv-day, .sv-status, .sv-live, .sv-when, .sv-play, .sv-speed.
+// "Live" is only a word while it is live; looking back, the button back to it stands in its place.
 //   api      where the recording is read: api itself, and api + '/frames?at=&seconds='
+//   at       a moment to begin at, or null for now: the moment stays when another sensor's tab is opened
+//   opened   the sheet has just been opened (the cue counts openings, not tabs)
 //   show     draws one recorded moment; ms is how long until the next one (0 for a jump)
 //   jumped   a moment elsewhere is about to be shown (trails no longer join up)
 //   live     back to what the sensor sees now
@@ -11,28 +14,38 @@ const DAY = 86400000;
 const CHUNK_S = 30;                    // playback is fetched this many seconds at a time
 const FRAME_MS = 200;                  // five frames a second, as recorded
 const SPEEDS = [1, 2, 4, 8];           // playback speeds, stepped through by the speed button
+const MINUTE = 60000;
+const KNOB = 5;                        // the round end of the line that marks the moment shown
+const CUES = 4;                        // "Drag to look back" is said on the first few openings, until it is done once
 const RANK = { '0': 1, 's': 2, '1': 3, '2': 3, '3': 3 };
 
 function pad(n) { return String(n).padStart(2, '0'); }
 
-// "Today 18:42:05", "Yesterday 18:42:05", or the weekday.
+// "18:42:05" today, else with its weekday: "Sat 18:42:05".
 function when(t) {
-  const d = new Date(t), now = new Date();
-  const day = (x) => x.getFullYear() * 1000 + x.getMonth() * 40 + x.getDate();
-  const yd = new Date(now);
-  yd.setDate(now.getDate() - 1);
-  const name = day(d) === day(now) ? 'Today' : day(d) === day(yd) ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'short' });
-  return name + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  const d = new Date(t);
+  const day = d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString([], { weekday: 'short' }) + ' ';
+  return day + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
 }
 
-export function timeline({ root, api, show, jumped, live }) {
+// How often the cue was shown; past CUES it is known.
+const cues = () => { try { return +localStorage.getItem('lookBackCue') || 0; } catch (e) { return CUES; } };
+const keepCues = (n) => { try { localStorage.setItem('lookBackCue', String(n)); } catch (e) { /* said again next time */ } };
+
+export function timeline({ root, api, at, opened, show, jumped, live }) {
   const strip = root.querySelector('.sv-strip');
   const sctx = strip.getContext('2d');
+  const statusEl = root.querySelector('.sv-status');
   const liveBtn = root.querySelector('.sv-live');
   const playBtn = root.querySelector('.sv-play');
   const speedBtn = root.querySelector('.sv-speed');
   const whenEl = root.querySelector('.sv-when');
   const dayBtns = root.querySelectorAll('.sv-day');
+  // The controls outlive this one (the next tab's takes them over), so its listeners go with it.
+  const off = new AbortController();
+  const on = (el, name, f) => el.addEventListener(name, f, { signal: off.signal });
+  let cue = cues() < CUES;
+  if (cue && opened) { keepCues(cues() + 1); }
   const style = getComputedStyle(document.documentElement);
   const colour = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
   const lift = colour('--lift', '255,255,255'), soft = colour('--soft', '#AE9B98'), ink = colour('--text', '#F7ECEA');
@@ -70,7 +83,7 @@ export function timeline({ root, api, show, jumped, live }) {
     const { start, end } = span();
     const now = Date.now();
     const head = 16, barH = h - head - 4;
-    const tone = getComputedStyle(root).getPropertyValue('--tone').trim() || ink;
+    const tone = getComputedStyle(strip).getPropertyValue('--tone').trim() || ink;
     const step = outline ? outline.step : DAY;
     for (let x = 0; x < w; x++) {
       const t0 = start + x / w * DAY, t1 = start + (x + 1) / w * DAY;
@@ -100,10 +113,15 @@ export function timeline({ root, api, show, jumped, live }) {
       sctx.fillStyle = soft;
       sctx.fillText(label, x + 4, 2);
     }
-    if (looking && wanted != null && wanted >= start && wanted <= end) {
-      const x = Math.round((wanted - start) / DAY * w);
+    // The moment shown, as a line with a knob to take hold of; while live it stands at the end, now.
+    const shown = looking ? wanted : dayBack ? null : end;
+    if (shown != null && shown >= start && shown <= end) {
+      const x = Math.min(w - KNOB - 1, Math.max(KNOB + 1, Math.round((shown - start) / DAY * w)));
       sctx.fillStyle = ink;
       sctx.fillRect(x - 1, 0, 2, h);
+      sctx.beginPath();
+      sctx.arc(x, h / 2 + 4, KNOB, 0, Math.PI * 2);
+      sctx.fill();
     }
     sctx.restore();
   };
@@ -124,7 +142,10 @@ export function timeline({ root, api, show, jumped, live }) {
   };
   let whenText = '';
   const paintTime = () => {
-    liveBtn.setAttribute('aria-pressed', String(!looking));
+    statusEl.hidden = looking;
+    // The button goes once it is pressed: whoever pressed it by keyboard goes on from the strip.
+    if (!looking && document.activeElement === liveBtn) { strip.focus({ preventScroll: true }); }
+    liveBtn.hidden = !looking;
     playBtn.hidden = !looking;
     playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
     // An svg has no hidden property, so the attribute is set directly.
@@ -133,8 +154,13 @@ export function timeline({ root, api, show, jumped, live }) {
     speedBtn.hidden = !looking;
     speedBtn.textContent = speed + '\u00d7';
     speedBtn.setAttribute('aria-label', 'Playback speed: ' + (speed === 1 ? 'normal' : speed + ' times'));
-    const text = looking && wanted != null ? when(wanted) : 'Now';
-    if (text !== whenText) { whenEl.textContent = text; whenText = text; }
+    const text = looking && wanted != null ? when(wanted) : dayBack ? dayBack * 24 + ' to ' + (dayBack + 1) * 24 + ' hours ago'
+      : cue ? 'Drag to look back' : 'Last 24 hours';
+    if (text !== whenText) { whenEl.textContent = text; whenText = text; whenEl.classList.toggle('cue', !looking && !dayBack && cue); }
+    strip.setAttribute('aria-valuemax', '0');
+    strip.setAttribute('aria-valuemin', '-1440');
+    strip.setAttribute('aria-valuenow', String(looking && wanted != null ? Math.max(-1440, Math.round((wanted - Date.now()) / MINUTE)) : 0));
+    strip.setAttribute('aria-valuetext', looking && wanted != null ? when(wanted) : 'Now');
   };
 
   // One frame at a time while dragging: the latest asked for wins, one request in flight.
@@ -159,6 +185,7 @@ export function timeline({ root, api, show, jumped, live }) {
   };
   const seek = (t) => {
     pause();
+    if (cue) { cue = false; keepCues(CUES); }
     looking = true;
     wanted = Math.min(t, Date.now() - 1000);
     jumped();
@@ -226,36 +253,51 @@ export function timeline({ root, api, show, jumped, live }) {
     paintTime();
     load();
   };
-  liveBtn.addEventListener('click', () => { if (looking) { goLive(); } });
-  playBtn.addEventListener('click', () => { if (playing) { pause(); } else { play(); } });
-  speedBtn.addEventListener('click', () => {
+  on(liveBtn, 'click', () => { if (looking) { goLive(); } });
+  on(playBtn, 'click', () => { if (playing) { pause(); } else { play(); } });
+  on(speedBtn, 'click', () => {
     // Mid-play, carry on from where it is now at the new speed.
     if (playing) { from += (performance.now() - began) * speed; began = performance.now(); }
     speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
     paintTime();
   });
-  dayBtns.forEach((b) => b.addEventListener('click', () => {
+  dayBtns.forEach((b) => on(b, 'click', () => {
     const d = Number(b.dataset.day);
     dayBack = Math.max(0, dayBack + d);
     paintDays();
-    if (looking && wanted != null) { seek(wanted - d * DAY); } else { draw(); }
+    if (looking && wanted != null) { seek(wanted - d * DAY); } else { paintTime(); draw(); }
   }));
   let scrubbing = false;
   const scrubTo = (e) => {
     const r = strip.getBoundingClientRect();
     const { start, end } = span();
-    const t = start + Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width))) * DAY;
-    seek(Math.min(t, end));
+    const x = Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width)));
+    // Let go at the end, where now is: back to live, not to a second ago.
+    if (!dayBack && (1 - x) * r.width < 2 * KNOB) { if (looking) { goLive(); } return; }
+    seek(Math.min(start + x * DAY, end));
   };
-  strip.addEventListener('pointerdown', (e) => {
+  on(strip, 'pointerdown', (e) => {
     strip.setPointerCapture(e.pointerId);
     scrubbing = true;
     scrubTo(e);
   });
-  strip.addEventListener('pointermove', (e) => { if (scrubbing) { scrubTo(e); } });
+  on(strip, 'pointermove', (e) => { if (scrubbing) { scrubTo(e); } });
   const scrubEnd = () => { scrubbing = false; };
-  strip.addEventListener('pointerup', scrubEnd);
-  strip.addEventListener('pointercancel', scrubEnd);
+  on(strip, 'pointerup', scrubEnd);
+  on(strip, 'pointercancel', scrubEnd);
+  // By keys: five minutes a step, an hour with Page Up and Down, Home a day back, End back to now.
+  on(strip, 'keydown', (e) => {
+    const by = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageUp: -60, PageDown: 60 }[e.key];
+    if (by == null && e.key !== 'Home' && e.key !== 'End') { return; }
+    e.preventDefault();
+    const { start, end } = span();
+    const t = e.key === 'Home' ? start : e.key === 'End' ? Infinity : (looking && wanted != null ? wanted : end) + by * MINUTE;
+    if (t >= Date.now() - 1000) { if (looking) { goLive(); } return; }
+    if (t < start && dayBtns[0].disabled) { seek(start); return; }
+    if (t < start) { dayBack++; } else if (t > end && dayBack) { dayBack--; }
+    paintDays();
+    seek(t);
+  });
 
   // The sheet slides and the phone turns: the strip follows its own size.
   const sized = new ResizeObserver(draw);
@@ -263,7 +305,12 @@ export function timeline({ root, api, show, jumped, live }) {
   const refresh = setInterval(() => { if (!looking && !document.hidden) { load(); } }, 60000);
   const onVisible = () => { if (document.hidden) { pause(); } else if (!looking) { load(); } };
   document.addEventListener('visibilitychange', onVisible);
+  if (at != null && at < Date.now() - 1000) {
+    dayBack = Math.floor((Date.now() - at) / DAY);
+    seek(at);
+  }
   paintTime();
+  paintDays();
   load();
 
   return {
@@ -273,30 +320,10 @@ export function timeline({ root, api, show, jumped, live }) {
     close() {
       closed = true;
       pause();
+      off.abort();
       clearInterval(refresh);
       sized.disconnect();
       document.removeEventListener('visibilitychange', onVisible);
     }
   };
 }
-
-// The controls' own markup, for whoever draws the picture above the strip.
-export const CLOCK =
-  '<div class="sv-clock">' +
-    '<button type="button" class="sv-live" aria-pressed="true" title="Back to what it sees now">Live</button>' +
-    '<span class="sv-when"></span>' +
-  '</div>';
-export const REPLAY =
-  '<div class="sv-replay">' +
-    '<button type="button" class="sv-play" aria-label="Play" hidden>' +
-      '<svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>' +
-      '<svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' +
-    '</button>' +
-    '<button type="button" class="sv-speed" aria-label="Playback speed: normal" hidden>1\u00d7</button>' +
-  '</div>';
-export const STRIP =
-  '<div class="sv-striprow">' +
-    '<button type="button" class="sv-day" data-day="1" aria-label="The day before">\u2039</button>' +
-    '<canvas class="sv-strip" aria-label="The last 24 hours; drag along it to look back"></canvas>' +
-    '<button type="button" class="sv-day" data-day="-1" aria-label="The day after" disabled>\u203a</button>' +
-  '</div>';

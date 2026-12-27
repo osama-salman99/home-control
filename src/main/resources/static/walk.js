@@ -1,6 +1,6 @@
 // The calibration walk (/api/sensors/walk): one dot after another on the floor plan to stand on, while every sensor is
-// read; with the last one all of them are placed together. The server keeps the walk, so closing the sheet and opening it
-// again comes back to the same dot. Loaded by app.js when a walk is opened.
+// read; with the last one the readings of all of them are corrected together. The server keeps the walk, so closing the
+// sheet and opening it again comes back to the same dot. Loaded by app.js when a walk is opened.
 const EVERY = 400;
 const TICK = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.4l2.3 2.3 4.7-5"/></svg>';
 const CLOCK = '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5"/><path d="M6 3.5V6l1.8 1.2"/></svg>';
@@ -115,7 +115,7 @@ export function walk({ root, sub, flat, sensors, places, post, start, done, chan
     $('.wk-acts').hidden = over || view.stage === 'WORKING';
     say(error ? '<b class="wk-bad">' + esc(error) + '</b>' : going ? '<b>' + esc(ask(d)) + '</b><span>' + CLOCK + view.seconds + ' seconds</span>'
       : holding ? (resting ? '<b>Stay as you are</b>' : view.left ? '<b>Stay there, sway a little</b>' : '<b>No sensor sees you, move a little</b>')
-        : view.stage === 'WORKING' ? '<b>Placing the sensors\u2026</b>' : over ? '<b>' + verdict() + '</b>' : '');
+        : view.stage === 'WORKING' ? '<b>Comparing the readings\u2026</b>' : over ? '<b>' + verdict() + '</b>' : '');
     const found = $('.wk-found');
     found.hidden = !over;
     if (over && !found.innerHTML) { drawFound(found); }
@@ -132,14 +132,15 @@ export function walk({ root, sub, flat, sensors, places, post, start, done, chan
     return n === view.found.length ? 'All sensors calibrated' : n ? n + ' of ' + view.found.length + ' sensors calibrated' : 'Nothing changed';
   }
 
-  // How far off each sensor puts a person, before and now; the bar is that distance, up to a metre.
+  // How far off each sensor's readings were, before and now (only its readings: nothing moves a sensor);
+  // the bar is that distance, up to a metre.
   function drawFound(box) {
     const bar = (m, cls) => '<i class="' + cls + '" style="width:' + Math.max(3, Math.min(100, m * 100)).toFixed(0) + '%"></i>';
     const order = sensors().map((s) => s.number);
     box.innerHTML = view.found.slice().sort((a, b) => order.indexOf(a.sensor) - order.indexOf(b.sensor)).map((f) =>
       '<div class="wk-one" data-room="' + esc(roomOf(f.sensor)) + '"><div class="wk-line"><i class="wk-who"></i><b>' + esc(nameOf(f.sensor)) + '</b><span>' +
       (f.outcome === 'UNSEEN' ? 'Saw nobody' : f.outcome === 'PLACED' ? 'Off by <s>' + cm(f.before) + '</s> <strong>' + cm(f.after) + '</strong>'
-        : f.outcome === 'FEW' ? 'Saw too few dots' : f.outcome === 'MOVED' ? 'Seems to have moved or turned' : f.outcome === 'UNKNOWN' ? 'Its place isn\u2019t known yet' : f.outcome === 'KEPT' ? 'Already right, ' + cm(f.before) : 'Couldn\u2019t tell, left as it was') + '</span></div>' +
+        : f.outcome === 'FEW' ? 'Saw too few dots' : f.outcome === 'MOVED' ? 'Moved or turned?' : f.outcome === 'UNKNOWN' ? 'Its place isn\u2019t known yet' : f.outcome === 'KEPT' ? 'Already right, off by ' + cm(f.before) : 'Couldn\u2019t tell, left as it was') + '</span></div>' +
       (f.outcome === 'PLACED' ? '<div class="wk-bars">' + bar(f.before, 'was') + bar(f.after, 'now') + '</div>' : f.outcome === 'KEPT' ? '<div class="wk-bars">' + bar(f.before, 'now') + '</div>' : '') + '</div>').join('') +
       '<button type="button" class="wk-soft wk-again">Walk again</button>';
     box.querySelector('.wk-again').addEventListener('click', () => { box.innerHTML = ''; send('start'); });

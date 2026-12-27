@@ -4,22 +4,23 @@
 // move a little; its range radar (LD2412) has no sense of direction and only says how far away something still is. So
 // the home is drawn to scale, the fan of floor each tracker can see is cut off by the walls and let through the door
 // gaps, each person is drawn where each tracker puts them (two sensors seeing one person draw two figures, a step
-// apart), a still echo is an arc at its distance, and the floor that has been walked on fills in over time. A strip
-// along the bottom holds the last 24 hours of the recording: drag along it to look back, press play to watch it unfold.
+// apart), a still echo is an arc at its distance, and the floor that has been walked on fills in over time.
+//
+// Only the picture is here. The sheet round it (app.js) holds the buttons and the day's strip, and tells the picture
+// what to show (show, live, jumped), from where to look (look) and when a tap on the floor marks a spot (mark, spot).
 import * as THREE from '/vendor/three-0.170.0.module.min.js';
 // The floor plan, at the same version as this file (the page loads both as ?v=<release>), so a new release never
 // mixes with an old cached copy and the page and this view share the one module.
 const { WIDTH, DEPTH, INNER, WALLS, GLAZING, AREAS, OTHER_ROOMS, areaAt } = await import('/flat.js' + new URL(import.meta.url).search);
-// The last days to look back through, as each sensor's own view has them.
-const { timeline, CLOCK, REPLAY, STRIP } = await import('/timeline.js' + new URL(import.meta.url).search);
 
 const TRACKER_HALF = Math.PI / 3;      // the tracker sees 60 degrees either side
 const RANGE_HALF = Math.PI * 75 / 180; // the range radar 75
 const REACH = 6;                       // metres the tracker reaches
 const SAME_M = 1.2;                    // two sensors seeing someone this near each other see the same person
 // Where a sensor is, in metres from the plan's top-left corner: +x to the right, +z down, y up, and the way it faces.
-// Home Control keeps them all, as the calibration walk placed them (/api/sensor/placement), with how far each leans
-// sideways, in degrees with its right side dipped, and what its tracker reads wrong (offset, bearing). Until that answers, the living room's is at the server's neutral first spot
+// Home Control keeps them all, as measured by hand, with the calibration walk's corrections (/api/sensor/placement): how
+// far each leans sideways, in degrees with its right side dipped, and what its tracker reads wrong (offset, bearing).
+// Until that answers, the living room's is at the server's neutral first spot
 // (Placement.FIRST): the top-left corner, two metres up, facing diagonally across the floor.
 // The radars measure straight-line distance from up there; a body's middle is about a metre off the floor (drop).
 function placed(p) {
@@ -60,7 +61,10 @@ const loadPlaces = () => Promise.all([ask('/api/sensor/placement'), ask('/api/se
 // of it merge), however far from it they stand. A body cannot be in a wall, so nobody is drawn closer than this.
 const WALL_GAP = 0.6;
 const WALL_H = 0.5;
-const CONTROLS_PX = 54;                                // the strip along the top of the picture its controls float in                                      // walls drawn low, like a model, so every room shows
+// The room the sheet's buttons take in the picture: a row along the top of a tall one, a column beside the flat in a
+// wide one (which is which: tallView; the sheet's style and app.js's drawFlatWait go by the same shape).
+const CONTROLS_TOP = 56, CONTROLS_SIDE = 88;
+const tallView = (w, h) => h > w * 1.15;
 // What the tracker's view is cut off by: every wall, and the inside of the outer walls (windows are glass to the
 // eye, not to the floor the sensor watches).
 const CLIP = WALLS.concat([[INNER.x0, INNER.z0, INNER.x1, INNER.z0], [INNER.x1, INNER.z0, INNER.x1, INNER.z1],
@@ -70,27 +74,46 @@ const HERE = '#ffd84a';                // the user's dot, where they say they ar
 const GRAB_M = 0.5;                    // a finger this near the dot moves it instead of turning the view
 const TAP_PX = 8;                      // a finger that moves less than this is a tap
 const TAP_MS = 600;                    // and lifts again within this
-const SAVED_MS = 2000;                 // a saved dot stays this long, then goes
 const TRAIL_POINTS = 80;               // five readings a second for eight seconds, with room to spare
 
 let view = null;
+// What the sheet asked for, kept so a picture drawn afresh (or not drawn yet) starts from it: the moment of the
+// recording shown (null for now), where to look from, and whether a tap on the floor marks a spot.
+let want = {};
 
-// Drawn into the page's own sheet: the scene and its controls in host, what is seen as chips in sayEl.
-export function open(host, sayEl) {
+// Drawn into the page's own sheet, filling host. tell: said(rooms) for a moment of the recording, the rooms with
+// someone in them then ([{ id, name, people }], or null when nothing was recorded); turned() once a finger has turned
+// the view away from where it was told to look; spotted(on) as the spot is put down.
+export function open(host, tell) {
   if (view) { return; }
   const mine = view = {};
+  want = { mode: 'above' };
   loadPlaces().then(([p, list]) => {
     // Put away before it was drawn, or put away and opened again since: only the latest opening draws.
     if (view !== mine || !host.isConnected) { if (view === mine) { view = null; } return; }
     usePlaces(p, list);
-    view = build(host, sayEl);
+    view = build(host, tell);
   });
 }
 
 export function close() {
   if (view && view.close) { view.close(); }
   view = null;
+  want = {};
 }
+
+// One moment of the recording; the next one follows on from it.
+export function show(f) { want.frame = f; if (view && view.show) { view.show(f); } }
+// Back to what the sensors see now.
+export function live() { want.frame = null; if (view && view.live) { view.live(); } }
+// A moment elsewhere comes next: the trails no longer join up.
+export function jumped() { if (view && view.jumped) { view.jumped(); } }
+// From 'above', or as the sensor with this number sees it ('eye').
+export function look(mode, number) { want.mode = mode; want.eye = number; if (view && view.look) { view.look(mode, number); } }
+// Whether a tap on the floor marks where the user is; off takes the dot away.
+export function mark(on) { want.marking = on; if (view && view.mark) { view.mark(on); } }
+// The marked spot, with what every sensor saw then, as the server keeps it. at: the moment shown, or null for now.
+export function spot(at) { return view && view.spot ? view.spot(at) : null; }
 
 function css(name, fallback) {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -184,43 +207,17 @@ function ribbon(p, r, half, width, n) {
   return g;
 }
 
-function build(host, sayEl) {
+function build(host, tell) {
   const root = document.createElement('div');
   root.id = 'sensorview';
-  // The picture first, with what one does to it floating on it like a video's controls: live or a moment back at the
-  // top left, where to look from at the top right, play and speed at the bottom while looking back. Below it the day.
-  root.innerHTML =
-    '<div class="sv-stage">' +
-      '<canvas class="sv-canvas" aria-label="The flat, with what the sensors see"></canvas>' +
-      CLOCK +
-      '<div class="sv-modes" role="group" aria-label="Look from">' +
-        '<button type="button" data-mode="above" aria-label="From above" title="The whole flat from above">' +
-          '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="3" width="15" height="18" rx="2"/><path d="M4.5 12.5h8.5M13 3v13"/></svg></button>' +
-        '<button type="button" data-mode="eye" aria-label="A sensor\u2019s eye" title="As a sensor sees it, 120\u00b0 across">' +
-          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.8"/></svg></button>' +
-      '</div>' +
-      REPLAY +
-    '</div>' +
-    STRIP +
-    // Where the user really is: tap the floor for a dot, then say so. Kept with what the sensor saw, for tuning.
-    '<div class="sv-here">' +
-      '<button type="button" class="sv-here-clear" aria-label="Take the dot away" title="Take the dot away" hidden>' +
-        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>' +
-      '<button type="button" class="sv-here-go" disabled><i aria-hidden="true"></i>' +
-        '<svg class="i-done" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' +
-        '<span>Tap the floor where you are</span></button>' +
-    '</div>' +
-    // Which colour is whose; a tap looks out of that sensor.
-    '<div class="sv-legend" role="group" aria-label="Look out of a sensor">' + eyes.map((e) =>
-      '<button type="button" data-eye="' + e.n + '" data-room="' + (e.room || '') + '" aria-pressed="false" title="As this sensor sees it"><i></i>' + e.name + '</button>').join('') +
-    '</div>';
+  root.innerHTML = '<canvas class="sv-canvas" aria-label="The flat, with what the sensors see"></canvas>';
   // Laid over the drawing that held its place, which then fades out under it: no empty frame between the two.
   const held = [...host.children];
   host.appendChild(root);
   held.forEach((el) => { el.classList.add('sv-gone'); setTimeout(() => el.remove(), 320); });
 
   const canvas = root.querySelector('.sv-canvas');
-  const stage = root.querySelector('.sv-stage');
+  const stage = root;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   // A page grown by html zoom (a TV) draws at its grown size, not blurred up from the smaller one.
   renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * (canvas.currentCSSZoom || 1), 2));
@@ -417,15 +414,8 @@ function build(host, sayEl) {
   const clearTrails = () => eyes.forEach((e) => e.people.forEach((p) => { p.history.length = 0; p.snap = true; }));
 
   // What is shown: what every sensor sees now, or saw at a moment of the recording.
-  let known = false;
-  let heardAt = 0;
   let lastLive = null;
-  // What is seen, as chips in the sheet's head: lit while someone is there.
-  const chip = (text, on, room) => '<span class="tag state' + (on ? ' on' : '') + '"' + (room ? ' data-room="' + room + '"' : '') + '>' + text + '</span>';
-  const tell = (chips) => { sayEl.innerHTML = chips.join(''); };
-  const named = (x, z) => areaAt(x, z) || 'Beyond the wall';
   const take = (all) => {
-    known = true;
     const now = performance.now();
     for (const e of eyes) {
       const mine = all.find((s) => s.number === e.n);
@@ -443,16 +433,10 @@ function build(host, sayEl) {
         p.history.push({ at: now, x: at.x, z: at.z });
       }
       e.people.forEach((p, n) => { if (!here.has(n)) { p.goal = null; } });
-      const key = root.querySelector('[data-eye="' + e.n + '"]');
-      key.classList.toggle('off', !e.seen);
-      key.classList.toggle('lit', !!e.seen && (e.seen.people.length > 0 || e.seen.still != null || e.seen.moving != null));
     }
-    say();
   };
   const nothing = () => {
-    known = false;
     eyes.forEach((e) => { e.seen = null; e.people.forEach((p) => { p.goal = null; }); });
-    tell([chip('Nothing recorded then')]);
   };
   // Everyone seen, each once however many sensors see them: the nearest dots of two sensors are one person.
   const persons = () => {
@@ -481,40 +465,31 @@ function build(host, sayEl) {
     }
     return out;
   };
-  const say = () => {
-    if (!known) { return; }
-    if (eyes.every((e) => !e.seen)) { tell([chip(eyes.length > 1 ? 'Sensors off' : 'Sensor off')]); return; }
-    // One chip a room, in the room's colour, with how many when more than one: short enough to stay on one line.
-    const rooms = new Map(), add = (room, k) => rooms.set(room, (rooms.get(room) || 0) + k);
-    persons().forEach((p) => add(named(p.x, p.z), 1));
+  // The rooms with someone in them at the moment shown. (Now, the page has the server's own word for it.)
+  const rooms = () => {
+    const seen = new Map(), add = (name, k) => seen.set(name, (seen.get(name) || 0) + k);
+    persons().forEach((p) => add(areaAt(p.x, p.z) || 'Beyond the wall', 1));
     // Someone only the range radar feels is in the sensor's own room, or so close behind its wall that it is the best guess.
     eyes.forEach((e) => {
       const s = e.seen;
-      if (s && !s.people.length && s.still != null && !rooms.has(e.name)) { add(e.name, 1); }
+      if (s && !s.people.length && s.still != null && !seen.has(e.name)) { add(e.name, 1); }
     });
     const order = AREAS.map((a) => a.name), rank = (name) => (order.indexOf(name) + 99) % 99;
-    const chips = [...rooms].sort((a, b) => rank(a[0]) - rank(b[0])).map(([name, k]) => chip(name + (k > 1 ? ' ' + k : ''), true, (AREAS.find((a) => a.name === name) || {}).id));
-    if (!chips.length) { chips.push(chip('Nobody seen')); }
-    tell(chips);
+    return [...seen].sort((a, b) => rank(a[0]) - rank(b[0]))
+      .map(([name, people]) => ({ id: (AREAS.find((a) => a.name === name) || {}).id, name, people }));
   };
 
   // Where to look from. Dragging turns the view around from wherever it is; pinching or the wheel goes nearer.
   const target = new THREE.Vector3(WIDTH / 2, 0, DEPTH / 2);
   let mode = 'above';
   let orbit = { theta: 0, phi: 0.6, dist: 12 };
-  const modeBtns = root.querySelectorAll('[data-mode]');
-  const eyeBtns = root.querySelectorAll('[data-eye]');
   let from = eyes[0];
   const setMode = (m, of) => {
     mode = m;
     from = of || from;
     // Looking out of a sensor, its own case would fill the picture.
     eyes.forEach((e) => { e.body.visible = m !== 'eye' || e !== from; e.metreArcs.visible = m === 'eye' && e === from; });
-    eyeBtns.forEach((b) => b.setAttribute('aria-pressed', String(m === 'eye' && +b.dataset.eye === from.n)));
-    modeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
-    // The sensor's eye is a wide panorama, so the picture turns wide for it; the flat from above is tall.
-    stage.classList.toggle('wide', m === 'eye');
-    if (m === 'around') { return; }
+    if (m === 'around') { tell.turned(); return; }
     place();
   };
   const place = () => {
@@ -531,12 +506,13 @@ function build(host, sayEl) {
       target.set(p.x + p.ahead.x * Math.cos(pitch), p.height + Math.sin(pitch), p.z + p.ahead.z * Math.cos(pitch));
       camera.lookAt(target);
     } else if (mode === 'above') {
-      // The whole flat from above, fitted below the controls floating along the top of the picture.
+      // The whole flat from above, clear of the buttons floating on the picture.
       camera.fov = 50;
       const w = Math.max(1, stage.clientWidth), h = Math.max(1, stage.clientHeight);
-      const perPx = Math.max((DEPTH + 0.6) / Math.max(1, h - CONTROLS_PX), (WIDTH + 0.6) / w);
+      const top = tallView(w, h) ? CONTROLS_TOP : 0, side = tallView(w, h) ? 0 : CONTROLS_SIDE;
+      const perPx = Math.max((DEPTH + 0.6) / Math.max(1, h - top), (WIDTH + 0.6) / Math.max(1, w - 2 * side));
       const height = perPx * h / (2 * Math.tan(camera.fov * Math.PI / 360));
-      target.set(WIDTH / 2, 0, DEPTH / 2 - perPx * CONTROLS_PX / 2);
+      target.set(WIDTH / 2, 0, DEPTH / 2 - perPx * top / 2);
       camera.up.set(0, 0, -1);
       camera.position.set(target.x, height, target.z);
       camera.lookAt(target);
@@ -549,11 +525,10 @@ function build(host, sayEl) {
     }
     camera.updateProjectionMatrix();
   };
-  modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
-  eyeBtns.forEach((b) => b.addEventListener('click', () => {
-    const e = eyes.find((x) => x.n === +b.dataset.eye);
-    if (mode === 'eye' && from === e) { setMode('above'); } else { setMode('eye', e); }
-  }));
+  const lookFrom = (m, number) => {
+    const e = eyes.find((x) => x.n === number);
+    if (m === 'eye' && e) { setMode('eye', e); } else { setMode('above'); }
+  };
 
   // Where a tap lands on the floor, kept inside the flat's outer walls.
   const ray = new THREE.Raycaster();
@@ -579,69 +554,23 @@ function build(host, sayEl) {
   hereDot.renderOrder = 5;
   hereDot.visible = false;
   world.add(hereDot);
-  const hereRow = root.querySelector('.sv-here');
-  const hereGo = hereRow.querySelector('.sv-here-go');
-  const hereClear = hereRow.querySelector('.sv-here-clear');
-  const here = { spot: null, state: 'none', timer: 0 };
-  const HERE_SAY = { none: 'Tap the floor where you are', placed: 'I\u2019m here', saving: 'Saving\u2026', saved: 'Saved',
-    failed: 'Not saved, try again' };
-  const showHere = (state) => {
-    here.state = state;
-    hereRow.dataset.state = state;
-    hereGo.querySelector('span').textContent = HERE_SAY[state];
-    hereGo.querySelector('.i-done').toggleAttribute('hidden', state !== 'saved');
-    hereGo.querySelector('i').hidden = state === 'saved';
-    hereGo.disabled = state === 'none' || state === 'saving' || state === 'saved';
-    hereClear.hidden = state === 'none' || state === 'saving' || state === 'saved';
-    hereDot.visible = state !== 'none';
-    hereRing.visible = state !== 'saved';
-    hereDisc.material.opacity = state === 'saved' ? 1 : 0.85;
-  };
+  let marked = null;
   const putSpot = (f) => {
-    if (here.state === 'saving' || here.state === 'saved') { return; }
-    here.spot = f;
-    hereDot.position.x = f.x;
-    hereDot.position.z = f.z;
-    showHere('placed');
+    marked = f;
+    hereDot.visible = !!f;
+    if (f) { hereDot.position.x = f.x; hereDot.position.z = f.z; }
+    tell.spotted(!!f);
   };
-  const clearSpot = () => {
-    clearTimeout(here.timer);
-    here.spot = null;
-    showHere('none');
-  };
-  // The page's anti-forgery token, fetched again once if the one held has gone stale.
-  let token = null;
-  const send = (body, again) => (token && !again ? Promise.resolve(token)
-    : fetch('/api/csrf', { credentials: 'same-origin', redirect: 'manual' }).then((r) => {
-      if (!r.ok) { throw new Error('no token'); }
-      return r.json();
-    }).then((t) => { token = t; return t; }))
-    .then((t) => fetch('/api/sensor/spot', { method: 'POST', credentials: 'same-origin', redirect: 'manual',
-      headers: { 'Content-Type': 'application/json', [t.headerName]: t.token }, body: JSON.stringify(body) }))
-    .then((r) => {
-      if (r.status === 403 && !again) { return send(body, true); }
-      if (!r.ok) { throw new Error('not kept'); }
-      return r.json();
-    });
-  const saveSpot = () => {
-    if (!here.spot || here.state === 'saving' || here.state === 'saved') { return; }
+  const spotSeen = (at) => {
+    if (!marked) { return null; }
     const seen = eyes.flatMap((e) => (e.seen ? e.seen.people : []).map((t) => {
       const f = toFloor(t.x, t.y, e.shown);
       return { n: t.n, sensorX: t.x, sensorY: t.y, x: f.x, z: f.z, sensor: e.n };
     }));
     const p = (eyes.find((e) => e.followed) || eyes[0]).shown;
-    const body = { x: here.spot.x, z: here.spot.z, at: time.at != null ? Math.round(time.at) : Date.now(), seen,
+    return { x: marked.x, z: marked.z, at: at != null ? Math.round(at) : Date.now(), seen,
       placement: { x: p.x, z: p.z, height: p.height, facing: p.facing * 180 / Math.PI } };
-    showHere('saving');
-    send(body).then(() => {
-      if (!view) { return; }
-      showHere('saved');
-      here.timer = setTimeout(clearSpot, SAVED_MS);
-    }).catch(() => { if (view) { showHere('failed'); } });
   };
-  hereGo.addEventListener('click', saveSpot);
-  hereClear.addEventListener('click', clearSpot);
-  showHere('none');
 
   const pointers = new Map();
   let pinch = 0;
@@ -661,7 +590,7 @@ function build(host, sayEl) {
     if (pointers.size === 1) {
       const f = floorAt(e);
       gesture = { x: e.clientX, y: e.clientY, at: performance.now(), moved: false,
-        drag: !!(here.spot && here.state !== 'saved' && f && Math.hypot(f.x - here.spot.x, f.z - here.spot.z) < GRAB_M) };
+        drag: !!(want.marking && marked && f && Math.hypot(f.x - marked.x, f.z - marked.z) < GRAB_M) };
     } else if (gesture) {
       gesture.moved = true;
       gesture.drag = false;
@@ -700,7 +629,7 @@ function build(host, sayEl) {
     pinch = 0;
     if (pointers.size) { return; }
     gesture = null;
-    if (e.type === 'pointerup' && g && !g.moved && !g.drag && performance.now() - g.at < TAP_MS) {
+    if (want.marking && e.type === 'pointerup' && g && !g.moved && !g.drag && performance.now() - g.at < TAP_MS) {
       const f = floorAt(e);
       if (f) { putSpot(f); }
     }
@@ -714,19 +643,15 @@ function build(host, sayEl) {
     place();
   }, { passive: false });
 
-  // The last days, to look back through under the picture.
-  const time = timeline({
-    root, api: '/api/sensors/history',
-    show: (f) => {
-      eyes.forEach((e) => { e.shown = e.followed ? placedAt(f.at, e.place) : e.place; });
-      if (f.sensors && f.sensors.some((s) => s.seen)) { take(f.sensors); } else { nothing(); }
-    },
-    jumped: clearTrails,
-    live: () => {
-      eyes.forEach((e) => { e.shown = e.place; });
-      if (lastLive) { take(lastLive); } else { sayEl.textContent = 'Waiting for the sensors…'; }
-    }
-  });
+  // A moment of the recording, or back to now.
+  const showFrame = (f) => {
+    eyes.forEach((e) => { e.shown = e.followed ? placedAt(f.at, e.place) : e.place; });
+    if (f.sensors && f.sensors.some((s) => s.seen)) { take(f.sensors); tell.said(rooms()); } else { nothing(); tell.said(null); }
+  };
+  const showLive = () => {
+    eyes.forEach((e) => { e.shown = e.place; });
+    if (lastLive) { take(lastLive); } else { nothing(); }
+  };
 
   const resize = () => {
     const w = stage.clientWidth, h = stage.clientHeight;
@@ -787,7 +712,7 @@ function build(host, sayEl) {
     renderer.render(scene, camera);
   };
 
-  // Live readings while the view is open; they keep coming while looking back, and show again on Live.
+  // Live readings while the view is open; they keep coming while looking back, and show again once back to now.
   let es = null;
   let retry = 0;
   const connect = () => {
@@ -797,8 +722,7 @@ function build(host, sayEl) {
       let r;
       try { r = JSON.parse(e.data); } catch (err) { return; /* the next one is whole */ }
       lastLive = r;
-      heardAt = performance.now();
-      if (!time.looking) { take(r); }
+      if (!want.frame) { take(r); }
     });
     es.onerror = () => {
       if (es.readyState === 2) { clearTimeout(retry); retry = setTimeout(connect, 3000); }
@@ -812,15 +736,12 @@ function build(host, sayEl) {
   const where = (list) => JSON.stringify(list.map((e) => [e.n, e.room, e.place.x, e.place.z, e.place.height, e.place.facing]));
   const placementTimer = setInterval(() => {
     loadPlaces().then(([p, list]) => {
-      if (!p || !list || view !== me || time.looking) { return; }
+      if (!p || !list || view !== me || want.frame) { return; }
       const was = eyes, before = where(eyes);
       usePlaces(p, list);
       if (where(eyes) !== before) { close(true); } else { eyes = was; }
     });
   }, 60000);
-  const staleTimer = setInterval(() => {
-    if (!time.looking && lastLive && performance.now() - heardAt > 30000) { tell([chip('No word for a while')]); }
-  }, 5000);
 
   const onVisible = () => {
     if (document.hidden) { cancelAnimationFrame(frame); frame = 0; if (es) { es.close(); es = null; } }
@@ -831,11 +752,8 @@ function build(host, sayEl) {
   // Again: closed only to be drawn afresh from where the sensors now hang.
   const close = (again) => {
     cancelAnimationFrame(frame);
-    clearTimeout(here.timer);
     clearInterval(placementTimer);
-    time.close();
     clearInterval(footTimer);
-    clearInterval(staleTimer);
     clearTimeout(retry);
     if (es) { es.close(); }
     sized.disconnect();
@@ -847,12 +765,15 @@ function build(host, sayEl) {
     renderer.dispose();
     root.remove();
     view = null;
-    if (again === true) { view = build(host, sayEl); }
+    if (again === true) { view = build(host, tell); }
   };
 
-  setMode('above');
+  lookFrom(want.mode, want.eye);
   resize();
+  if (want.frame) { showFrame(want.frame); }
+  if (want.marking) { putSpot(null); }
   tick();
-  const me = { close };
+  const me = { close, show: showFrame, live: showLive, jumped: clearTrails, look: lookFrom, spot: spotSeen,
+    mark: (on) => { if (!on) { putSpot(null); } } };
   return me;
 }

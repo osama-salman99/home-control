@@ -819,80 +819,9 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 /* ── Speaker: while it switches, the button waits for the speaker to answer ── */
 .card.busy .power { opacity: .6; pointer-events: none; }
 
-/* ── The sensor's 3D view ──
-   The picture in a rounded well with its controls floating on it, like a video's; under it the day, sunk into the
-   sheet like the chart's ranges. Tall for the flat from above, wide for the sensor's own panorama. */
-#sensorview .sv-stage { position: relative; height: min(50vh, 440px); margin-top: 6px; border-radius: var(--r-l); overflow: hidden; transition: height var(--t-state) var(--ease); }
-#sensorview .sv-stage.wide { height: auto; aspect-ratio: 16 / 10; }
+/* ── The sensors' 3D view: the picture alone, filling the block the Sensors sheet gives it ── */
+#sensorview { position: relative; overflow: hidden; border-radius: inherit; }
 #sensorview .sv-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-/* The floating controls: small glass capsules over the picture. */
-:is(#sensorview, .seen-view) .sv-clock, #sensorview .sv-modes, :is(#sensorview, .seen-view) .sv-replay { position: absolute; z-index: 1; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--r-pill); background: var(--glass-touch); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: inset 0 1px 0 var(--rim-hi), 0 2px 10px var(--shadow); }
-:is(#sensorview, .seen-view) .sv-clock { top: 10px; left: 10px; }
-#sensorview .sv-modes { top: 10px; right: 10px; }
-:is(#sensorview, .seen-view) .sv-replay { bottom: 10px; left: 50%; transform: translateX(-50%); }
-:is(#sensorview, .seen-view) .sv-replay:not(:has(button:not([hidden]))) { display: none; }
-:is(#sensorview, .seen-view) .sv-live, :is(#sensorview, .seen-view) .sv-play, :is(#sensorview, .seen-view) .sv-speed, :is(#sensorview, .seen-view) .sv-day, #sensorview .sv-modes button {
-    position: relative; font: inherit; font-size: var(--fs-2); font-weight: 500; min-height: 38px; padding: 0 12px; border-radius: var(--r-pill); border: 0; cursor: pointer;
-    touch-action: manipulation; -webkit-tap-highlight-color: transparent; color: var(--soft); background: transparent; transition: background var(--t-state), color var(--t-state);
-}
-/* The pill's own edge takes the tap too, so each button is touched 44 tall. */
-:is(#sensorview, .seen-view) .sv-clock button::after, #sensorview .sv-modes button::after, :is(#sensorview, .seen-view) .sv-replay button::after { content: ''; position: absolute; inset: -4px 0; }
-#sensorview .sv-modes button { width: 44px; padding: 0; display: grid; place-items: center; }
-#sensorview .sv-modes svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-#sensorview .sv-modes button[aria-pressed="true"] { color: var(--text); background: rgba(var(--lift), .14); }
-:is(#sensorview, .seen-view) .sv-live { display: inline-flex; align-items: center; gap: 7px; padding-left: 11px; }
-:is(#sensorview, .seen-view) .sv-live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--soft); box-sizing: border-box; }
-:is(#sensorview, .seen-view) .sv-live[aria-pressed="true"] { color: var(--text); }
-:is(#sensorview, .seen-view) .sv-live[aria-pressed="true"]::before { border: 0; background: var(--gold); box-shadow: 0 0 8px var(--gold); }
-/* Live needs no clock beside it; looking back, the moment shown does. */
-:is(#sensorview, .seen-view) .sv-when { padding: 0 8px 0 2px; font-size: var(--fs-2); color: var(--text); font-variant-numeric: tabular-nums; }
-:is(#sensorview, .seen-view) .sv-live[aria-pressed="true"] + .sv-when { display: none; }
-:is(#sensorview, .seen-view) .sv-play { width: 34px; padding: 0; display: grid; place-items: center; color: var(--text); }
-:is(#sensorview, .seen-view) .sv-play[hidden], :is(#sensorview, .seen-view) .sv-speed[hidden], :is(#sensorview, .seen-view) .sv-play svg[hidden] { display: none; }
-:is(#sensorview, .seen-view) .sv-play svg { width: 18px; height: 18px; fill: currentColor; }
-:is(#sensorview, .seen-view) .sv-speed { min-width: 40px; padding: 0 8px; font-variant-numeric: tabular-nums; }
-/* The day, sunk into the sheet; the arrows step a day either way. */
-:is(#sensorview, .seen-view) .sv-striprow { display: flex; align-items: stretch; gap: 2px; margin-top: 10px; padding: 4px; border-radius: calc(var(--r-l) - 4px); background: var(--strip); }
-:is(#sensorview, .seen-view) .sv-day { width: 44px; min-height: 0; padding: 0; font-size: var(--fs-4); line-height: 1; }
-:is(#sensorview, .seen-view) .sv-strip { flex: 1; min-width: 0; height: 52px; display: block; touch-action: none; cursor: ew-resize; }
-:is(#sensorview, .seen-view) button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-:is(#sensorview, .seen-view) .sv-live:active, :is(#sensorview, .seen-view) .sv-play:active, :is(#sensorview, .seen-view) .sv-speed:active, :is(#sensorview, .seen-view) .sv-day:active, #sensorview .sv-modes button:active { background: rgba(var(--lift), .12); }
-:is(#sensorview, .seen-view) button:disabled { opacity: .3; cursor: default; }
-/* Where the user really is: the dot's own yellow on the button, a cross beside it to take the dot away. */
-#sensorview .sv-here { --here: #ffd84a; display: flex; gap: 8px; margin-top: 10px; }
-#sensorview .sv-here-go, #sensorview .sv-here-clear {
-    font: inherit; font-size: var(--fs-3); font-weight: 600; min-height: 44px; border-radius: var(--r-pill); cursor: pointer; color: var(--text);
-    background: var(--fill); border: 0; touch-action: manipulation;
-    -webkit-tap-highlight-color: transparent; transition: background var(--t-state), opacity var(--t-state);
-}
-#sensorview .sv-here-go { flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 0 16px; }
-#sensorview .sv-here-go:disabled { opacity: 1; color: var(--soft); background: var(--fact); }
-#sensorview .sv-here-go i { width: 10px; height: 10px; flex: none; border-radius: 50%; border: 1.5px solid var(--here); box-sizing: border-box; }
-#sensorview .sv-here-go i[hidden], #sensorview .sv-here-go svg[hidden], #sensorview .sv-here-clear[hidden] { display: none; }
-#sensorview .sv-here:is([data-state="placed"], [data-state="saving"], [data-state="failed"]) .sv-here-go i { border: 0; background: var(--here); box-shadow: 0 0 8px var(--here); }
-#sensorview .sv-here[data-state="placed"] .sv-here-go { background: color-mix(in srgb, var(--here) 26%, transparent); }
-#sensorview .sv-here[data-state="saving"] .sv-here-go { color: var(--soft); }
-#sensorview .sv-here[data-state="saved"] .sv-here-go { color: var(--text); }
-#sensorview .sv-here-go svg { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--here); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-#sensorview .sv-here-clear { width: 44px; flex: none; padding: 0; display: grid; place-items: center; color: var(--soft); }
-#sensorview .sv-here-clear svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-#sensorview .sv-here-go:not(:disabled):active, #sensorview .sv-here-clear:active { background: var(--fill-hi); transition-duration: var(--t-press); }
-/* Whose colour is whose: a dot filled while that sensor sees someone; a tap looks out of it. */
-#sensorview .sv-legend { display: flex; justify-content: center; gap: 4px; margin: 6px 0 0; }
-#sensorview .sv-legend button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--soft); font: inherit; font-size: var(--fs-2); font-weight: 500; white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-state) var(--ease), color var(--t-state) var(--ease); }
-#sensorview .sv-legend i { width: 9px; height: 9px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--tone, var(--soft)); transition: background var(--t-state) var(--ease); }
-#sensorview .sv-legend .lit i { background: var(--tone, var(--soft)); }
-#sensorview .sv-legend .off { opacity: .5; }
-#sensorview .sv-legend button[aria-pressed="true"] { color: var(--text); background: color-mix(in srgb, var(--tone, var(--soft)) 22%, transparent); }
-#sensorview .sv-legend button:active { background: rgba(var(--lift), .12); }
-/* The whole home's day is nobody's colour. */
-#sensorview { --tone: color-mix(in srgb, var(--text) 78%, transparent); }
-/* Someone seen lights the chip in the sensor's colour. */
-#panel:has(#sensorview) { --c: var(--gold); }
-@media (hover: hover) and (pointer: fine) {
-    #sensorview .sv-here-go:not(:disabled):hover, #sensorview .sv-here-clear:hover { background: var(--fill-hi); }
-    :is(#sensorview, .seen-view) .sv-live:hover, :is(#sensorview, .seen-view) .sv-play:hover, :is(#sensorview, .seen-view) .sv-speed:hover, :is(#sensorview, .seen-view) .sv-day:not(:disabled):hover, #sensorview .sv-modes button:hover, #sensorview .sv-legend button:hover { color: var(--text); }
-}
 
 /* ── Sensor card: a small map of the flat lit where people are, the air beside it, one switch for every room ── */
 /* ── The plan: the flat on its side, each room lit in its bulbs' own colours, a dot for each person ── */
@@ -1338,26 +1267,133 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     .m-btn { min-height: 46px; }
 }
 
-/* ── Sensor sheet: what it sees, then "Where are you?" and where it stands ── */
-/* As tall as the picture, with room below for the day strip and its legend (10 + 60 + 10 + 18), kept as padding so the
-   heading's margin below adds to it rather than merging with it. */
+/* ── The Sensors sheet ──
+   .sn-see    the picture: .sn-home (All: the 3D view in .sv-host, its buttons, the Key) or .sn-one (one sensor's fan and
+              where it hangs); it takes whatever height the rest leaves, so every tab is one screen and no tab moves another
+   .sn-time   live or the moment looked at, and the strip of 24 hours
+   .sn-under  "Where are you?" on All, a sensor's air on its own tab, both as tall
+   .sn-cards  calibration, the questions, how often the lights were right: the Setup page, or under the rest when wide */
+#panel:has(> .sensor-body) { height: 200vh; }
+@media (min-width: 720px) and (min-height: 600px) { #panel:has(> .sensor-body) { height: min(900px, 100%); } }
+#panel:has(> .sensor-body) > .segs { margin-top: 0; }
+#panel > .sensor-body { flex: 1 1 auto; }
+.sn-now.seg-page { align-self: stretch; display: flex; flex-direction: column; gap: 10px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+.sn-see { position: relative; flex: 1 1 0; min-height: 230px; display: grid; border-radius: var(--r-l); background: var(--night); container: see / size; }
+.sn-home, .sn-one { grid-area: 1 / 1; position: relative; min-width: 0; min-height: 0; border-radius: inherit; overflow: hidden; }
+.sn-home { display: grid; }
+:is(.sn-home, .sn-one, .sn-ask, .sn-air, .sn-mark, .ask, .sn-from, .sn-key, .sn-cards)[hidden] { display: none; }
 /* While the 3D view starts, the flat is drawn flat in its place, exactly where the view will put it; the view is laid
-   over it in the same grid cell and fades in as the drawing fades out. The 152px below hold the room of the day strip, the tap button and the key. */
-.sensor-body .sv-host { display: grid; }
-.sensor-body .sv-host > * { grid-area: 1 / 1; min-width: 0; }
-.sensor-body .sv-wait { position: relative; height: min(50vh, 440px); margin: 6px 0 152px; border-radius: var(--r-l); overflow: hidden; background: var(--night); display: grid; place-items: center; padding: 20px; text-align: center; font-size: var(--fs-2); color: var(--soft); }
-.sensor-body .sv-wait svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.sensor-body .sv-wait .wall { stroke: color-mix(in srgb, var(--soft) 45%, transparent); stroke-width: .012; }
-.sensor-body .sv-gone { opacity: 0; transition: opacity var(--t-state) var(--ease); pointer-events: none; }
+   over it in the same grid cell and fades in as the drawing fades out. */
+.sv-host { display: grid; grid-area: 1 / 1; min-width: 0; min-height: 0; border-radius: inherit; }
+.sv-host > * { grid-area: 1 / 1; min-width: 0; min-height: 0; }
+.sv-wait { position: relative; border-radius: inherit; overflow: hidden; background: var(--night); display: grid; place-items: center; text-align: center; font-size: var(--fs-2); color: var(--soft); }
+.sv-wait svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sv-wait span { padding: 20px 96px; }
+.sv-wait .wall { stroke: color-mix(in srgb, var(--soft) 45%, transparent); stroke-width: .012; }
+.sv-gone { opacity: 0; transition: opacity var(--t-state) var(--ease); pointer-events: none; }
 #sensorview { animation: sv-in var(--t-state) var(--ease) both; }
 @keyframes sv-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { #sensorview { animation: none; } .sensor-body .sv-gone { transition: none; } }
-.sensor-body h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 19px; }
+@media (prefers-reduced-motion: reduce) { #sensorview { animation: none; } .sv-gone { transition: none; } }
+
+/* Where to look from, and the Key: soft glass on the picture, each with its word. In a column beside the flat, or in a
+   row above it where the picture is taller than the flat (app.js's drawFlatWait and the 3D view leave the same room). */
+.sn-views { position: absolute; z-index: 1; top: 8px; right: 8px; bottom: 8px; width: 76px; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
+.sn-view, .sn-keyb, .sn-from { pointer-events: auto; background: var(--glass-touch); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: inset 0 1px 0 var(--rim-hi), 0 2px 10px var(--shadow); }
+.sn-view { display: flex; flex-direction: column; gap: 2px; padding: 3px; border-radius: 22px; }
+.sn-views button, .sn-from button { font: inherit; font-size: var(--fs-1); line-height: 15px; font-weight: 600; color: var(--text); border: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-state) var(--ease); }
+.sn-views button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; padding: 6px 4px; border-radius: 19px; }
+.sn-view button, .sn-from button { background: transparent; }
+.sn-views svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sn-keyb svg circle { fill: currentColor; stroke: none; }
+.sn-keyb { border-radius: 22px; }
+.sn-views button[aria-pressed="true"], .sn-keyb[aria-expanded="true"] { background: rgba(var(--lift), .18); }
+.sn-from { position: absolute; z-index: 1; left: 8px; bottom: 8px; max-width: calc(100% - 100px); display: flex; padding: 3px; border-radius: var(--r-pill); }
+.sn-from button { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 9px; border-radius: var(--r-pill); white-space: nowrap; }
+.sn-from i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone, var(--soft)); }
+.sn-from .off { color: var(--soft); }
+.sn-from .off i { background: none; border: 1.5px solid var(--soft); }
+.sn-from button[aria-pressed="true"] { background: color-mix(in srgb, var(--tone, var(--soft)) 30%, transparent); }
+@container see (max-width: 340px) { .sn-from { max-width: calc(100% - 90px); } .sn-from i { display: none; } .sn-from button { padding: 0 6px; } }
+.sn-views button:active, .sn-from button:active { background: rgba(var(--lift), .24); transition-duration: var(--t-press); }
+@container see (max-aspect-ratio: 20 / 23) {
+    .sn-views { left: 8px; bottom: auto; width: auto; flex-direction: row-reverse; }
+    .sn-view { flex-direction: row; border-radius: var(--r-pill); }
+    .sn-views button { flex-direction: row; gap: 7px; min-height: 44px; padding: 0 13px; border-radius: var(--r-pill); font-size: var(--fs-2); }
+    .sn-from { max-width: calc(100% - 16px); }
+}
+/* What the picture's marks are, laid over it; a tap puts it away. */
+.sn-key { position: absolute; z-index: 2; inset: 0 92px 0 0; display: grid; align-items: center; padding: 10px 14px; background: color-mix(in srgb, var(--sheet) 94%, transparent); color: var(--text); overflow-y: auto; scrollbar-width: none; cursor: pointer; animation: sv-in var(--t-state) var(--ease); }
+.sn-key dl { margin: 0; display: grid; gap: 6px; }
+.sn-key dl > div { display: flex; align-items: center; gap: 12px; }
+.sn-key dt { flex: none; display: grid; }
+.sn-key dd { margin: 0; font-size: var(--fs-2); line-height: 18px; font-weight: 600; }
+.sn-key svg { width: 28px; height: 28px; fill: var(--living); }
+.sn-key .soft { opacity: .35; }
+.sn-key .line { fill: none; stroke: var(--living); stroke-width: 1.6; stroke-linecap: round; }
+.sn-key .line.thick { stroke-width: 3.4; }
+@container see (max-aspect-ratio: 20 / 23) { .sn-key { inset: 56px 0 0; padding: 14px 24px; } .sn-key dl { gap: 12px; } }
+/* Waiting for the tap that marks the spot: the picture itself asks for it. */
+.sn-home::after { content: ''; position: absolute; z-index: 1; inset: 0; border-radius: inherit; box-shadow: inset 0 0 26px 3px #ffd84a; opacity: 0; pointer-events: none; transition: opacity var(--t-state) var(--ease); }
+.sn-home.marking::after { opacity: .75; }
+.sn-home.marking .sv-canvas { cursor: crosshair; }
+
+/* Live, or the moment looked at with the way back to live, and the strip under it. */
+.sn-time { flex: none; padding: 4px; border-radius: var(--r-l); background: var(--strip); }
+#panel:not([data-room]) .sn-time { --tone: color-mix(in srgb, var(--text) 78%, transparent); }
+.sv-clock { display: flex; align-items: center; gap: 2px; min-height: 44px; }
+.sv-status { display: inline-flex; align-items: center; gap: 7px; padding-left: 10px; font-size: var(--fs-2); font-weight: 600; color: var(--text); }
+.sv-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--tone, var(--text)); }
+.sv-status.none { color: var(--soft); }
+.sv-status.none::before { background: none; box-sizing: border-box; border: 1.5px solid var(--soft); }
+.sv-when { margin-left: auto; padding: 0 10px 0 6px; font-size: var(--fs-2); color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sv-when.cue { color: var(--text); font-weight: 600; }
+.sv-when.cue::before { content: '\2190'; display: inline-block; margin-right: 7px; animation: sn-cue 1.6s var(--ease) 3; }
+@keyframes sn-cue { 50% { transform: translateX(-7px); } }
+@media (prefers-reduced-motion: reduce) { .sv-when.cue::before, .sn-key { animation: none; } }
+.sv-live:not([hidden]) ~ .sv-when { padding-right: 4px; color: var(--text); }
+.sv-clock button, .sv-day { font: inherit; font-size: var(--fs-2); font-weight: 600; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--text); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-state) var(--ease); }
+.sv-clock button { min-width: 44px; min-height: 44px; padding: 0; }
+.sv-clock .sv-live { padding: 0 15px; background: var(--fill); }
+.sv-clock .sv-play { display: grid; place-items: center; }
+.sv-clock .sv-play svg { width: 20px; height: 20px; fill: currentColor; }
+.sv-clock [hidden] { display: none; }
+.sv-clock .sv-speed { font-variant-numeric: tabular-nums; }
+.sv-striprow { display: flex; align-items: stretch; gap: 2px; }
+.sv-day { width: 44px; flex: none; padding: 0; font-size: var(--fs-4); line-height: 1; }
+.sv-strip { flex: 1; min-width: 0; height: 48px; display: block; border-radius: 8px; touch-action: none; cursor: ew-resize; }
+.sv-day:disabled { opacity: .3; cursor: default; }
+.sv-clock button:active, .sv-day:not(:disabled):active { background: rgba(var(--lift), .2); transition-duration: var(--t-press); }
+
+/* "Where are you?" and, on a sensor's tab, its air: one height, so the strip above stays where it is. */
+.sn-under { flex: none; min-height: 100px; }
+.sn-ask h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; margin: 0 4px 6px; }
+.sn-mark { display: flex; gap: 8px; align-items: center; min-height: 72px; }
+.sn-mark button { font: inherit; font-size: var(--fs-3); font-weight: 700; min-height: 52px; padding: 0 20px; border: 0; border-radius: var(--r-pill); background: var(--fill); color: var(--text); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-state) var(--ease); }
+.sn-mark .sn-here { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 10px; background: #ffd84a; color: #2B2205; }
+.sn-mark .sn-here:disabled { background: transparent; color: var(--text); cursor: default; }
+.sn-mark .sn-here i { width: 12px; height: 12px; border-radius: 50%; background: #ffd84a; box-shadow: 0 0 0 5px color-mix(in srgb, #ffd84a 30%, transparent); }
+.sn-mark button:not(:disabled):active { background: var(--fill-hi); transition-duration: var(--t-press); }
+.sn-mark .sn-here:not(:disabled):active { background: #e8c23a; }
+.sn-air button { width: 100%; min-height: 60px; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 16px; border: 0; border-radius: var(--r-l); background: var(--part); box-shadow: var(--card-shadow); color: var(--text); font: inherit; font-size: var(--fs-2); font-weight: 700; text-align: left; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-state) var(--ease); }
+.sn-air svg { flex: none; width: 22px; height: 22px; fill: none; stroke: var(--soft); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sn-air b { margin-left: auto; font-size: var(--fs-3); font-variant-numeric: tabular-nums; }
+.sn-air em { display: inline-flex; align-items: center; gap: 6px; font-style: normal; font-weight: 600; }
+.sn-air em::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #34C77B; }
+.sn-air .near em::before { background: var(--amber); }
+.sn-air .bad em::before { background: var(--ember); }
+.sn-air svg:last-child { width: 18px; height: 18px; }
+.sn-air button:active { background: color-mix(in srgb, var(--text) 12%, var(--part)); transition-duration: var(--t-press); }
+:is(.sn-see, .sn-time, .sn-under) :is(button, canvas):focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+    .sn-views button:not([aria-pressed="true"]):hover, .sn-from button:not([aria-pressed="true"]):hover, .sv-day:not(:disabled):hover, .sv-clock .sv-play:hover, .sv-clock .sv-speed:hover { background: rgba(var(--lift), .1); }
+    .sn-air button:hover { background: color-mix(in srgb, var(--text) 7%, var(--part)); }
+    .sv-clock .sv-live:hover, .sn-cancel:hover { background: var(--fill-hi); }
+}
 .tag.done { color: var(--text); }
 .tag.done svg { fill: none; stroke: var(--gold-ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* "Where are you?": four tiles in a row, each the thing one is near in that room; the picked one lights up. */
-.ask { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+/* "Where are you?": a row of tiles, each the thing one is near in that room; the picked one lights up. */
+.ask { display: grid; grid-template-columns: minmax(0, 1.18fr) repeat(4, minmax(0, 1fr)); gap: 6px; }
 .say {
     font: inherit;
     color: var(--text);
@@ -1372,7 +1408,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     padding: 10px 1px;
     border-radius: var(--r-m);
     border: 0;
-    background: var(--well);
+    background: var(--fill);
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
     transition: background var(--t-state) var(--ease), transform var(--t-state) var(--ease);
@@ -1384,17 +1420,12 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .say.picked { background: color-mix(in srgb, var(--gold) 30%, var(--part)); }
 .say.picked svg { stroke: var(--gold-ink); }
 @media (hover: hover) and (pointer: fine) {
-    .say:not(.picked):hover { background: var(--fill); }
+    .say:not(.picked):hover { background: var(--fill-hi); }
 }
 
-/* The sheet's tabs: All, then each sensor by its room's icon, its dot lit while it sees someone. They stay put while the
-   view under them scrolls, and the sheet keeps its height, so a tab never moves from under the finger. */
-#panel:has(> .sensor-body) { height: 200vh; }
-#panel > .sensor-body { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
-@media (min-width: 720px) and (min-height: 600px) { #panel:has(> .sensor-body) { height: auto; } #panel > .sensor-body { padding-bottom: 24px; } }
-@media (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 480px) { #panel:has(> .sensor-body) { height: auto; } }
+/* The sheet's tabs: All, then each sensor by its room's icon, its dot lit while someone is in that room. */
 .stabs { position: relative; z-index: 1; flex: none; display: flex; gap: 4px; margin: 6px 20px 10px; padding: 4px; border-radius: var(--r-pill); background: var(--strip); }
-.stabs[hidden], .home-view[hidden] { display: none; }
+.stabs[hidden] { display: none; }
 .stabs button { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 6px; white-space: nowrap; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--soft); font: inherit; font-size: var(--fs-2); font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-press) var(--ease), color var(--t-press) var(--ease); }
 /* A room's colour, on its tab and on everything under it. */
 [data-room=""] { --tone: initial; }
@@ -1407,7 +1438,11 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .stabs svg { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .stabs i { width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--tone, var(--soft)); transition: background var(--t-state) var(--ease), border-color var(--t-state) var(--ease); }
 .stabs .lit i { background: var(--tone, var(--gold)); box-shadow: 0 0 6px var(--tone, var(--gold)); }
-.stabs .off i { visibility: hidden; }
+.stabs .off span { opacity: .45; }
+.stabs .off i { width: auto; height: auto; border: 0; border-radius: 0; font-style: normal; font-size: var(--fs-1); line-height: 15px; }
+.stabs .off i::after { content: 'off'; }
+/* The dots are about now: while a past moment is shown they are away. */
+.stabs.then i { opacity: 0; }
 @media (hover: hover) and (pointer: fine) { .stabs button:hover { color: var(--text); } }
 .from-right { animation: from-right var(--t-state) var(--ease); }
 .from-left { animation: from-left var(--t-state) var(--ease); }
@@ -1419,18 +1454,22 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 /* One line whatever is seen, so the tabs under it never move. */
 #panel:has(> .sensor-body) .head .sub { flex-wrap: nowrap; overflow: hidden; }
 
-/* One sensor: the moment shown, what it sees from where it hangs, its last days, its CO₂. */
-.seen-view .nhead { display: flex; align-items: center; min-height: 46px; }
-#panel .seen-view .sv-clock { position: static; box-shadow: none; }
-.seen-view .seen-stage { position: relative; margin-top: 8px; }
-/* In the corner beside the fan, where the sensor sees nothing. */
-#panel .seen-view .sv-replay { left: 0; bottom: 0; transform: none; }
-.seen-view .fan { display: block; width: 100%; max-width: 330px; margin: 0 auto; transition: opacity 250ms ease; }
-.seen-view.off .fan { opacity: .4; }
+/* One sensor: what it sees from where it hangs, and above it where in the flat that is and which way it looks. */
+.sn-one { display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; padding: 14px 10px 12px; }
+.sn-one .fan { order: 2; flex: none; display: block; width: min(100%, 640px, 118cqh); margin: 0 auto; transition: opacity var(--t-state) var(--ease); }
+.sn-one.off .fan { opacity: .4; }
+.sn-room { flex: 1 1 0; min-height: 0; display: block; width: 100%; }
+/* Its lengths stay readable: larger in the drawing's own units where it is drawn small, smaller where it is large. */
+@container see (min-width: 500px) { .sn-one .fan text { font-size: 8.5px; } }
+@container see (max-height: 300px) { .sn-one { gap: 8px; } .sn-one .fan { width: min(100%, 100cqh); } .sn-one .fan text { font-size: 17px; } }
+.sn-room line { stroke: var(--soft); stroke-linecap: square; opacity: .55; }
+.sn-room polygon { fill: var(--tone, var(--soft)); opacity: .34; }
+.sn-room circle { fill: var(--tone, var(--soft)); }
 /* Its own prefix on every part: the page's drifting glow is .field, and once pulled the shaded area off its rings. */
 .fan .fan-field { fill: var(--tone, var(--soft)); opacity: .13; }
 .fan .fan-ring { fill: none; stroke: rgba(var(--lift), .13); stroke-width: 1; }
-.fan text { fill: var(--soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.fan { overflow: visible; }
+.fan text { fill: var(--soft); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .fan .fan-eye { fill: var(--tone, var(--soft)); }
 .fan .fan-who, .fan .fan-echo { opacity: 0; }
 .fan .fan-who { transition: transform var(--glide, 500ms) linear, opacity 250ms ease; }
@@ -1441,13 +1480,9 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .fan .fan-echo path { fill: none; stroke: var(--tone, var(--amber)); stroke-width: 3; stroke-linecap: round; }
 .fan .fan-echo text { fill: var(--text); font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .fan .fan-who { transition: opacity 250ms ease; } }
-.seen-view .air-body { margin-top: 8px; }
-.seen-view .air-body .readout { margin-bottom: 4px; }
-.seen-view .air-body[hidden] { display: none; }
-.seen-view .air-body .ranges { margin: 8px 0 0; }
-@media (min-width: 720px) and (min-height: 600px) { .seen-view .fan { max-width: 440px; } .seen-view .air-body .plot { max-width: 440px; margin: 0 auto; } }
 
 /* Since when the sensors are calibrated, the button that starts the walk, and the earlier times. */
+.sn-cards small { display: block; margin-top: 2px; font-size: var(--fs-2); color: var(--soft); }
 .place { display: flex; flex-direction: column; gap: 8px; }
 .place .top { display: flex; align-items: center; gap: 8px; }
 .place .top .row { flex: 1; min-width: 0; }
@@ -1455,6 +1490,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .place .tag.state.on { --c: var(--gold); }
 /* Beside a button a state is its dot and its words, with no capsule of its own. */
 .place .row .tag:is(.state, .warn, .hue, .done) { padding: 0; background: none; font-size: var(--fs-2); }
+.place .row .tag.warn { white-space: normal; }
 .place .count { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-2); color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .place .count svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .place li .date { font-size: var(--fs-1); color: var(--soft); font-variant-numeric: tabular-nums; }
@@ -1480,7 +1516,8 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 }
 
 /* ── The calibration walk: the plan with a dot to stand on, the thumb's buttons under it ── */
-#panel > .sensor-body:has(> .walk-view) { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+#panel:has(.walk-view) > :is(.stabs, .segs, .left-col), .sensor-body:has(> .walk-view) > .seg-page { display: none; }
+#panel > .sensor-body:has(> .walk-view) { grid-column: 1 / -1; grid-row: 4 / 6; display: flex; flex-direction: column; min-height: 0; margin-top: -8px; padding: 0 20px calc(12px + env(safe-area-inset-bottom)); }
 .walk-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
 .wk-plan { flex: 1 1 0; min-height: 240px; }
 .wk-plan svg { display: block; width: 100%; height: 100%; }
@@ -1543,7 +1580,11 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .wk-bars .was { opacity: .35; }
 @media (hover: hover) and (pointer: fine) { .walk-view button.wk-soft:hover, .wk-stop:hover { background: var(--fill-hi); } }
 /* A card on a tablet or a computer has no height of its own to fill. */
-@media (min-width: 720px) and (min-height: 600px) { .wk-plan { flex: none; height: min(480px, 46vh); } }
+/* Wide: the plan on the left, what to do on the right. */
+@media (min-width: 1100px) and (min-height: 600px) {
+    .walk-view { flex-direction: row; gap: 28px; padding-bottom: 12px; }
+    .walk-view .wk-side { flex: 1 1 0; align-self: center; gap: 18px; }
+}
 /* A phone on its side: the plan on the left, the buttons under the right thumb. */
 @media (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 480px) {
     .walk-view { flex-direction: row; align-items: stretch; }
@@ -1559,11 +1600,44 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 }
 @media (prefers-reduced-motion: reduce) { .wk-pulse { animation: none; opacity: .35; } .wk-me { transition: none; } }
 
+/* The Sensors sheet on a wide window: the picture on the left as tall as the sheet; the strip, the answers and Setup's
+   cards on the right, no segments. */
+@media (min-width: 1100px) and (min-height: 600px) {
+    #panel:has(> .sensor-body):not(:has(.walk-view)) > .left-col { padding-bottom: 20px; display: grid; }
+    .sn-now.seg-page { gap: 10px; padding-bottom: 14px; }
+    .sn-cards .part + .part { margin-top: 10px; }
+    /* All three cards fit without scrolling: the earlier walks unfold from the heading's own line. */
+    .sn-now .place { position: relative; }
+    .sn-now .place .more { position: absolute; top: -40px; right: 0; }
+    .sn-now .whereask .names { display: flex; align-items: baseline; gap: 10px; }
+    .sn-now .whereask small { margin: 0; }
+    .sn-now > * { flex: none; }
+    .sn-now .sn-cards { margin-top: 0; }
+    .sn-under { min-height: 0; }
+}
+/* A phone on its side: tabs and segments share one row, the picture stands beside its strip and answers. */
+@media (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 480px) {
+    #panel:has(> .sensor-body) { width: calc(min(660px, 78%) + env(safe-area-inset-right)); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 3fr) minmax(0, 2fr); }
+    #panel:has(> .sensor-body) > .stabs { grid-area: 1 / 1; margin: 10px 6px 6px 20px; }
+    #panel:has(> .sensor-body) > .segs { grid-area: 1 / 2; margin: 10px 20px 6px 6px; }
+    #panel:has(> .sensor-body) > .stabs:has(+ .segs[hidden]) { grid-column: 1 / -1; margin-right: 20px; }
+    #panel:has(> .sensor-body) > .sensor-body { grid-area: 2 / 1 / 3 / 3; -webkit-mask-image: none; mask-image: none; }
+    #panel:has(> .sensor-body) > .head { grid-area: 3 / 1 / 4 / 3; }
+    #panel:has(> .sensor-body) > .note-slot { grid-area: 1 / 1 / 2 / 3; }
+    .sn-now.seg-page { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 4px 20px 4px; }
+    .sn-see { grid-area: 1 / 1 / 3 / 2; min-height: 0; }
+    .sn-setup.seg-page { padding-top: 4px; }
+    .sn-now .ask { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+    .sn-now .say { padding: 4px 1px; gap: 4px; }
+    .sn-now .say svg { width: 22px; height: 22px; }
+    .sn-now .say span { white-space: normal; text-align: center; }
+    .sn-under { min-height: 0; }
+}
+
 /* ── A name with its switch, in a sensor's sheet ── */
 .lefton .follow { display: flex; align-items: center; gap: 12px; --c: var(--gold); }
 .lefton .names { flex: 1; min-width: 0; }
 .lefton .bname { display: block; font-size: var(--fs-2); }
-.sensor-body .sv-host + .part { margin-top: 18px; }
 
 /* ── The Pi's own Wi-Fi, in the whole home's sheet ── */
 .backup[hidden] { display: none; }
@@ -1581,17 +1655,15 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .bwp svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
 .notice .local, .phase .local { flex: none; white-space: nowrap; }
 .phase .local { margin-left: auto; color: var(--text); }
-.whereask { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(var(--lift), .1); }
 .learn { display: grid; gap: 16px; }
-.learn .lnone { margin: 0; font-size: var(--fs-2); color: var(--soft); }
 .lroom { display: grid; gap: 8px; }
-.lroom.lwait { min-height: 40px; }
 .lroom .ltop { display: flex; align-items: center; gap: 10px; }
 .lroom .lname { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-2); font-weight: 700; min-width: 0; }
 .lroom .lname svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.lroom .lscore { margin-left: auto; font-size: var(--fs-3); line-height: 1; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.lroom .lof { margin-left: auto; font-size: var(--fs-2); color: var(--soft); font-variant-numeric: tabular-nums; }
+.lroom .lscore { font-size: var(--fs-3); line-height: 1; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .lmeter { position: relative; height: 6px; border-radius: 3px; background: var(--track); }
-.lmeter .rule { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--gold); transform-origin: left; animation: lgrow var(--t-fill) var(--ease) both; }
+.lmeter .rule { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--tone, var(--gold)); transform-origin: left; animation: lgrow var(--t-fill) var(--ease) both; }
 @keyframes lgrow { from { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .lmeter .rule { animation: none; } }
 
