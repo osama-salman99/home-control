@@ -150,6 +150,9 @@ final class Eye {
     /** When its range radar itself last said someone is there, moving or still: in an empty home it never does (measured over five hours). */
     Instant rangeAt;
 
+    /** When its range radar last felt anything at all past its nearest gates ({@link Presence#STIRRED}), or gave no gates to tell by. */
+    Instant stirredAt;
+
     /** The rooms it has any view of from where it hangs, worked out once for each place. */
     private Placement viewedFrom;
     private final Set<FloorPlan.Room> views = EnumSet.noneOf(FloorPlan.Room.class);
@@ -183,6 +186,9 @@ final class Eye {
         }
         if (r.range().presence()) {
             rangeAt = now;
+        }
+        if (stirred(r.range().moveGates()) || stirred(r.range().stillGates())) {
+            stirredAt = now;
         }
         List<Integer> gates = r.range().stillGates();
         int last = lastGate(place, room, r.range().gate());
@@ -224,6 +230,16 @@ final class Eye {
     /** Every slot taken: it may have no slot left for someone else. */
     boolean full() {
         return held() >= slots.length;
+    }
+
+    private static boolean stirred(List<Integer> gates) {
+        return gates == null || gates.stream().allMatch(Objects::isNull)
+                || gates.stream().skip(Presence.FIRST_GATE).anyMatch(e -> e != null && e >= Presence.STIRRED);
+    }
+
+    /** Whether its range radar felt anything at all within the last {@link Presence#STIRRED_FOR} ms. */
+    boolean stirred(Instant now) {
+        return stirredAt != null && Duration.between(stirredAt, now).toMillis() < Presence.STIRRED_FOR;
     }
 
     /** Whether it showed a sign of a person within the last {@link Presence#BODY_FOR} seconds. */

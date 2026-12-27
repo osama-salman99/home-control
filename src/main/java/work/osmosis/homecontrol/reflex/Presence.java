@@ -44,7 +44,8 @@ import work.osmosis.homecontrol.sensor.Sensors;
  * <li>its own sensor is not answering, and another has someone moving a step inside.
  * </ul>
  * A position that has not changed for a second is no arrival: a tracker leaves such echoes behind where someone
- * walked away. The radars see through inner walls, and one sensor alone puts someone on the wrong side of a line easily,
+ * walked away. Nor is someone only one tracker in the home sees while the range radar beside it feels nothing at all
+ * ({@link #STIRRED}): it makes such walkers up now and then. The radars see through inner walls, and one sensor alone puts someone on the wrong side of a line easily,
  * the further away the easier: while a room's own sensor, with the clear view, answers, another's word needs its own too.
  *
  * <p><b>On their way.</b> Someone is about to come in ({@link InRoom#next}) when two sensors agree on them, walking, and
@@ -203,6 +204,12 @@ public class Presence {
     static final double BODY_SPEED = 0.4;
     /** Seconds such a sign counts for an arrival: someone walking in shows it in the steps before they are placed. */
     static final int BODY_FOR = 8;
+    /**
+     * What a range radar reads at least, at any gate past the nearest, for up to so long (ms) before, when a person its
+     * tracker sees comes in. A target the tracker makes up walks as fast as a person, but this radar feels nothing of it.
+     */
+    static final int STIRRED = 10;
+    static final long STIRRED_FOR = 2000;
     /**
      * Seconds after the sensors are first heard (a start, a deploy's new copy) in which its readings only set
      * where people are, never an arrival: its first readings come in pieces, and a room can look empty and then
@@ -570,6 +577,7 @@ public class Presence {
                 coming = true;
                 body = eyes.values().stream().anyMatch(e -> e.usable && e.body(now));
             }
+            body &= !madeUp(now);
             if (coming && !body) {
                 // Something crept in with no sign of a person, such as a robot vacuum. Wait for one.
                 if (!doubted) {
@@ -580,6 +588,12 @@ public class Presence {
             }
             doubted = false;
             return coming;
+        }
+
+        /** Whether only one tracker holds anyone at all, and the range radar beside it feels nothing: it makes them up. */
+        private boolean madeUp(Instant now) {
+            List<Eye> holding = eyes.values().stream().filter(e -> e.usable && e.held() > 0).toList();
+            return holding.size() == 1 && !holding.getFirst().stirred(now);
         }
 
         /** Whether the room's own sensor alone has someone coming in, in slot {@code s}, seen past the room's line. */

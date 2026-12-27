@@ -230,6 +230,24 @@ class RoomSensorsTest {
         assertThat(living.came()).isEqualTo(1);
     }
 
+    /** A tracker now and then makes up someone walking through an empty room; the range radar beside it feels nothing. */
+    @Test
+    void someoneOnlyOneTrackerSeesAndItsRangeRadarDoesNotFeelLightsNothing() {
+        ReflexTest.FakeSensor r = radars.get(COOKING);
+        for (int gate = 0; gate < 14; gate++) {
+            r.say(String.format("sensor/ld2412_g%02d_still_energy/state", gate), 6);
+            r.say(String.format("sensor/ld2412_g%02d_move_energy/state", gate), 3);
+        }
+        clock.pass(3);
+        walks(COOKING, STEP_FROM_COUNTER, new double[] {2.1, 7.2}, new double[] {2.1, 7.4}, COUNTER);
+        assertThat(switched(true)).isEmpty();
+        assertThat(room("Kitchen").present()).isFalse();
+        // A person: the same walk, felt.
+        r.say("sensor/ld2412_g04_move_energy/state", 30);
+        walks(COOKING, new double[] {2.1, 7.8});
+        assertThat(switched(true)).containsExactly("Kitchen");
+    }
+
     /** One half of a position arrives without the other: no walk of two metres. */
     @Test
     void halfAPositionThatJumpsIsNotTakenAtItsWord() {

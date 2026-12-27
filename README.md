@@ -15,7 +15,8 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   someone, so one can be added, moved or lost without touching them.
   - For each room `Presence` says someone is in it, nobody is, or it cannot tell. The sensor in the room has the clear view and
     counts most; the others see through walls, confirm it, say the person is really next door, and stand in while it does not
-    answer. Someone sitting still is felt by the range radar, and an echo that never moves is no arrival.
+    answer. Someone sitting still is felt by the range radar, and an echo that never moves is no arrival,
+    nor is someone only one tracker sees while the range radar beside it feels nothing at all.
   - A room it cannot tell anything of is left as it is.
   - **Light ahead** lights the living room or the kitchen just before someone walks in, when two sensors agree on their path. If
     nobody comes in within 3 seconds it goes off again, and that way in is ignored for 30 seconds. It has its own switch, off until you switch it on.
