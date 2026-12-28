@@ -51,6 +51,10 @@ import work.osmosis.homecontrol.sensor.Sensors;
  * ({@link #STIRRED}): it makes such walkers up now and then. The radars see through inner walls, and one sensor alone puts someone on the wrong side of a line easily,
  * the further away the easier: while a room's own sensor, with the clear view, answers, another's word needs its own too.
  *
+ * <p>Whichever sensor knows it will do: all of them taken together, someone who walks onto a room's floor has come in
+ * ({@link Zone#walkedInto}), whether or not the room's own tracker has them yet. A tracker only sees what moves, and now and
+ * then misses somebody who takes a few steps into its room and stands.
+ *
  * <p><b>On their way.</b> Someone is about to come in ({@link InRoom#next}) when two sensors agree on them, walking, and
  * their path reaches the room's own floor within {@link #AHEAD} ms: over the open line, or through the bedroom's door, never
  * through a wall. The living room's end that the kitchen shares is not enough: people pass it on their way elsewhere.
@@ -323,6 +327,8 @@ public class Presence {
         Instant felt;
         /** The bedroom: the slots, by sensor and slot, that have had whom they hold outside it. */
         final Set<Integer> outside = new HashSet<>();
+        /** The bedroom: who was last seen well outside it, and who has come from there in at its door, by who they are. */
+        final Set<Integer> beyond = new HashSet<>(), through = new HashSet<>();
         /** The spot on this room's floor its own sensor last had someone at. */
         double[] lastSpot;
         /** Where whoever was in it was lost, once the room gave them up without anyone seen leaving; null once someone is in it or was seen elsewhere. */
@@ -511,7 +517,7 @@ public class Presence {
                     }
                     return Seen.HERE;
                 }
-                if (seenByAnother(own, now) || walkedInto()) {
+                if (seenByAnother(own, now) || walkedInto(own, now)) {
                     return Seen.HERE;
                 }
                 // With every slot taken, nobody in this room may be someone the tracker has no slot for.
@@ -560,9 +566,32 @@ public class Presence {
          * Whether all the sensors taken together have someone walking here, sooner than any two of them agree on it. Not at
          * the living room's end the kitchen shares: where they are heading from there only the room's own sensor tells, as
          * the pace of several sensors' positions averaged jumps about.
+         *
+         * <p>Into the bedroom only whoever was followed in through its door, and is a step inside: its own tracker now and
+         * then misses somebody for half a minute, while two others follow them in, or one does and its own range radar feels them.
          */
-        private boolean walkedInto() {
-            return !closed() && persons.stream().anyMatch(p -> p.room() == room && p.moving() && p.sure() && !passing(new double[] {p.x(), p.z()}, 0, 0));
+        private boolean walkedInto(Eye own, Instant now) {
+            if (closed()) {
+                return persons.stream().anyMatch(p -> through.contains(p.id()) && p.moving() && (p.sure() || felt(own, now))
+                        && FloorPlan.clearlyIn(new double[] {p.x(), p.z()}) == room);
+            }
+            return persons.stream().anyMatch(p -> p.room() == room && p.moving() && p.sure() && !passing(new double[] {p.x(), p.z()}, 0, 0));
+        }
+
+        /** Notes who comes into the bedroom through its door: seen well outside it before, and first seen in it beside the door. */
+        private void follow() {
+            for (People.Person p : persons) {
+                double[] spot = {p.x(), p.z()};
+                if (FloorPlan.gone(room, spot)) {
+                    beyond.add(p.id());
+                    through.remove(p.id());
+                } else if (p.room() == room && beyond.remove(p.id()) && FloorPlan.toDoor(spot) < DOOR_LEFT) {
+                    through.add(p.id());
+                }
+            }
+            Set<Integer> here = persons.stream().map(People.Person::id).collect(Collectors.toSet());
+            beyond.retainAll(here);
+            through.retainAll(here);
         }
 
         /** Whether any sensor sees someone else moving, too far from {@code spot} to be the same person and out of this room. */
@@ -614,11 +643,11 @@ public class Presence {
                     }
                 }
             }
-            if (!coming && walkedInto()) {
+            if (!coming && walkedInto(own, now)) {
                 coming = true;
                 body = eyes.values().stream().anyMatch(e -> e.usable && e.body(now));
             }
-            body &= !madeUp(now);
+            body &= !madeUp(now) || closed() && felt(own, now) && walkedInto(own, now);
             if (coming && !body) {
                 // Something crept in with no sign of a person, such as a robot vacuum. Wait for one.
                 if (!doubted) {
@@ -629,6 +658,11 @@ public class Presence {
             }
             doubted = false;
             return coming;
+        }
+
+        /** Whether the room's own sensor shows a sign of a person, wherever that is. */
+        private boolean felt(Eye own, Instant now) {
+            return own != null && own.usable && own.body(now);
         }
 
         /** Whether only one tracker holds anyone at all, and the range radar beside it feels nothing: it makes them up. */
@@ -719,6 +753,9 @@ public class Presence {
             }
             if (closed() && people.stream().anyMatch(p -> p.room() == room)) {
                 heldAt = now;
+            }
+            if (closed()) {
+                follow();
             }
             Who before = who;
             double[] at = lastSpot;
@@ -1025,6 +1062,8 @@ public class Presence {
             cameAt = null;
             brief = false;
             waived.clear();
+            beyond.clear();
+            through.clear();
             if (!here) {
                 for (Eye e : eyes.values()) {
                     for (Eye.Slot s : e.slots) {

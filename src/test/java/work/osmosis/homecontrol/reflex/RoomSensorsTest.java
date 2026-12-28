@@ -771,6 +771,38 @@ class RoomSensorsTest {
         assertThat(switched(false)).as("nobody has them any more").contains("Bedroom");
     }
 
+    /** Another sensor follows someone along these spots, as the bedroom's tracker holds nobody and its range radar feels them. */
+    void followedByTheLivingRooms(double[]... spots) {
+        for (double[] s : spots) {
+            sees(LIVING, s);
+            still(SLEEPING);
+            clock.now = clock.now.plusMillis(300);
+        }
+    }
+
+    /** A tracker only sees what moves: it misses somebody who takes a few steps into its room and stands. */
+    @Test
+    void someoneAnotherSensorFollowsThroughTheDoorLightsTheBedroomItsOwnTrackerMissesThemIn() {
+        work.osmosis.homecontrol.home.ExampleHome.doorAt(0.6, 1.6);
+        bedroomFollows();
+        followedByTheLivingRooms(new double[] {2.5, 1.1}, new double[] {2.8, 1.1}, new double[] {3.1, 1.1}, new double[] {3.4, 1.1}, new double[] {3.7, 1.1},
+                new double[] {4.0, 1.1}, new double[] {4.3, 1.1}, new double[] {4.6, 1.1}, new double[] {5.0, 1.1}, new double[] {5.4, 1.2},
+                new double[] {5.8, 1.6}, new double[] {5.9, 2.0}, new double[] {5.95, 2.3});
+        assertThat(room("Bedroom").present()).isTrue();
+        assertThat(bedroomLit()).isOne();
+    }
+
+    /** Read through the wall away from its door, by a sensor that is not the bedroom's, nobody came in. */
+    @Test
+    void someoneAnotherSensorPutsThroughTheBedroomsWallLightsNothing() {
+        work.osmosis.homecontrol.home.ExampleHome.doorAt(4.4, 5.4);
+        bedroomFollows();
+        followedByTheLivingRooms(new double[] {2.5, 1.1}, new double[] {2.8, 1.1}, new double[] {3.1, 1.1}, new double[] {3.4, 1.1}, new double[] {3.7, 1.1},
+                new double[] {4.0, 1.1}, new double[] {4.3, 1.1}, new double[] {4.6, 1.1}, new double[] {5.0, 1.1}, new double[] {5.4, 1.2},
+                new double[] {5.8, 1.6}, new double[] {5.9, 2.0}, new double[] {5.95, 2.3});
+        assertThat(bedroomLit()).isZero();
+    }
+
     /** One person standing in its door is easily read as two: that is nobody else staying behind when they go. */
     @Test
     void someoneReadTwiceInTheDoorDoesNotKeepTheBedroomDark() {
