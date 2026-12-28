@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -334,6 +335,8 @@ public class People {
     private final Map<Integer, Track> tracks = new HashMap<>();
     private final List<Body> bodies = new ArrayList<>();
     private Resting resting = new Resting();
+    /** What keeps each sensor's targets from creeping away from whoever they are. */
+    private final Map<Integer, Creep> creeps = new ConcurrentHashMap<>();
     private long time = Long.MIN_VALUE;
     /** What the last look took in and gave, so asking again before anything new was heard changes nothing. */
     private List<Target> heard;
@@ -380,6 +383,8 @@ public class People {
         tracks.putAll(other.tracks);
         bodies.clear();
         bodies.addAll(other.bodies);
+        creeps.clear();
+        creeps.putAll(other.creeps);
         other.resting.after(resting);
         resting = other.resting;
         time = other.time;
@@ -405,7 +410,8 @@ public class People {
             if (r.range() != null) {
                 ranges.put(n, r.range());
             }
-            r.tracker().targets().forEach(g -> targets.add(new Target(n, g.n(), g.x(), g.y(), p)));
+            Reading put = r.heardAt() == null ? r : creeps.computeIfAbsent(n, s -> new Creep()).of(r, r.heardAt().toEpochMilli());
+            put.tracker().targets().forEach(g -> targets.add(new Target(n, g.n(), g.x(), g.y(), p)));
         }
         synchronized (this) {
             if (on.isEmpty()) {

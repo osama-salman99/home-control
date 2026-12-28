@@ -157,6 +157,7 @@ final class Eye {
     private Placement viewedFrom;
     private final Set<FloorPlan.Room> views = EnumSet.noneOf(FloorPlan.Room.class);
     private Placement place;
+    private final Creep creep = new Creep();
 
     Eye(int number) {
         this.number = number;
@@ -166,7 +167,8 @@ final class Eye {
     }
 
     /** Takes a reading; {@code room} is the room it hangs in, whose floor its still echoes are read from. */
-    void take(Reading r, Placement place, FloorPlan.Room room, Instant now) {
+    void take(Reading said, Placement place, FloorPlan.Room room, Instant now) {
+        Reading r = creep.of(said, now.toEpochMilli());
         online = r.online();
         usable = online && place != null;
         this.place = place;
