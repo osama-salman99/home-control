@@ -2079,7 +2079,15 @@ html.paged .plan-box { aspect-ratio: 6.15 / 9.855; }
     html.paged .pdots { bottom: var(--pdots-low); width: 56px; margin-left: -28px; }
     .pdots .plit { left: 15px; }
     .pscreen.plan { --pdots-room: calc(var(--pdots-low) - 4px); }
-    .plan-side .plan-sensor, .pager .plan-side.ghost i:first-child { margin-left: 56px; }
+    .plan-side .plan-sensor, .pager .plan-side.ghost i:first-child { width: 52px; height: 52px; margin-left: 52px; }
+}
+/* On an iPhone's home screen the version tag is a band round the point 62px in from both edges, 46.5px to its inner
+   side. The sensor's button stands on that very point, so the band runs evenly round it, and the line is level with
+   it. The tag's taps then reach up to the button and no further (--tag-ring, from the shared script). */
+@media (display-mode: standalone) and (min-width: 390px) and (max-width: 559.98px) and (orientation: portrait) {
+    html.paged { --pdots-low: 40px; }
+    .plan-side .plan-sensor, .pager .plan-side.ghost i:first-child { margin-left: 20px; }
+    #osmosis-ver { --tag-area: var(--tag-ring); }
 }
 .plan-icons { position: absolute; inset: 0; pointer-events: none; }
 .pspot { position: absolute; width: 0; height: 0; }
