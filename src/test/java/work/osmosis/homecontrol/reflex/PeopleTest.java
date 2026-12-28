@@ -141,6 +141,44 @@ class PeopleTest {
         assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.x()).isGreaterThan(4.5));
     }
 
+    /**
+     * A bed against the wall: one person lying down is read on the wall's other side by the bedroom's sensor, which then loses
+     * them, and in the bed by another, for longer. Once both have lost them they are one person, in the bed.
+     */
+    @Test
+    void someoneReadOnBothSidesOfAWallRestsWhereTheyWereLastSeen() {
+        readOnBothSides(15);
+    }
+
+    /** The same for someone who lies awake for minutes: what the bedroom's sensor feels beyond the wall is no second person. */
+    @Test
+    void someoneLyingAwakeBesideAWallIsNotTwoPeople() {
+        readOnBothSides(170);
+    }
+
+    private void readOnBothSides(int awake) {
+        sees(1);
+        sees(2);
+        sees(3);
+        pass(4, () -> {
+            sees(2, 4.4 + sway(), 2.2);
+            feels(2, 4.4, 2.2, 60);
+            feels(1, 7.2, 2.2, 60);
+        });
+        sees(2);
+        pass(awake, () -> {
+            sees(1, 7.2 + sway(), 2.2);
+            feels(2, 4.4, 2.2, 60);
+            feels(1, 7.2, 2.2, 60);
+        });
+        sees(1);
+        pass(120, () -> {
+            feels(2, 4.4, 2.2, 60);
+            feels(1, 7.2, 2.2, 60);
+        });
+        assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.room()).isEqualTo(BEDROOM));
+    }
+
     /** Doors of the example home that lead out of every sensor's sight: the bathroom's, in the kitchen's side wall, and the front door. */
     static final double[] BATHROOM_DOOR = {4.0, 6.5, 4.0, 7.4}, FRONT_DOOR = {2.5, 8.7, 3.4, 8.7};
 

@@ -24,7 +24,7 @@ import work.osmosis.homecontrol.sensor.Reading;
  * <p>Where nobody gets away unseen they stay unfelt too ({@link #stays}): standing at the kitchen counter both radars
  * lose a person for minutes. Someone seen again at the spot is them getting up. Someone new seen elsewhere may be them too, having walked there
  * unseen: then they do not count until the spot has been felt for {@link #SURE} longer, with nobody else about at the same
- * distance from that radar. Not so with company: once two were clearly there at once, somebody seen elsewhere is the other
+ * distance from that radar. Of two spots with nobody seen at either only the one they were last seen at counts. Not so with company: once two were clearly there at once, somebody seen elsewhere is the other
  * one, and it is better to count a chair for a moment than to lose a guest who sleeps.
  */
 final class Resting {
@@ -58,6 +58,8 @@ final class Resting {
     static final long LINGERS = 3_600_000;
     /** The same once somebody was seen there and went on while there is company, and with nobody else about. */
     static final long SURE_TWO = 12_000;
+    /** How long (ms) one that may be made up is seen after another was lost, to be where that one is. */
+    static final long OUTLIVES = 10_000;
     /** How long (ms) two must have been seen together to be known as two. */
     static final long TOGETHER = 20_000;
     /** How close (m) to the spot someone is seen again. */
@@ -273,7 +275,8 @@ final class Resting {
                 if (r.strange < 0) {
                     r.strange = t;
                 }
-                if (r.doubt < 0 || theirs && !two) {
+                // Felt through a wall only, and not by the sensor closest to the spot, it may be whoever is seen on the other side.
+                if (r.doubt < 0 || !two && (theirs || !by.contains(closest(on, r)))) {
                     r.doubt = t;
                 }
                 if (t - Math.max(r.felt, r.strange) >= (two && theirs ? EITHER : GONE)) {
@@ -297,7 +300,7 @@ final class Resting {
                 r.open &= t - r.doubt < SURE_TWO;
                 // Unfelt, they are there all the same where nobody gets away unseen; not with company, when it may be the other one who left.
                 boolean stays = !two && t - r.felt < stays(r);
-                r.shown = !r.open || felt || stays;
+                r.shown = (!r.open || felt || stays) && (two || !outlived(r));
                 if (!stays && t - r.felt >= (two && theirs ? EITHER : r.open ? GONE : QUIET)) {
                     rests.remove(r);
                 }
@@ -306,6 +309,20 @@ final class Resting {
         // With company no more than were seen at once; whoever has been resting longest is the least likely to be a chair.
         return rests.stream().filter(r -> r.shown).sorted(Comparator.comparingLong(r -> r.still))
                 .limit(two ? Math.max(0, company(t) - seen.size()) : rests.size()).toList();
+    }
+
+    /**
+     * Whether someone was still seen elsewhere after this one was lost, and rests there now, with nothing to say they are two.
+     * One person in a bed against a wall is read on both sides of it, and lies where the trackers had them last.
+     */
+    private boolean outlived(Rest r) {
+        return rests.stream().anyMatch(o -> o != r && o.lost > r.lost && (o.real || !r.real || o.lost - r.lost >= OUTLIVES)
+                && !r.others.contains(o.id) && !o.others.contains(r.id));
+    }
+
+    private Integer closest(Map<Integer, Placement> on, Rest r) {
+        return levels.keySet().stream().filter(on::containsKey)
+                .min(Comparator.comparingDouble(n -> Math.hypot(on.get(n).x() - r.x, on.get(n).z() - r.z))).orElse(null);
     }
 
     /** How many have been in company lately, or 1. */

@@ -73,7 +73,7 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   nobody. One a room's own tracker misses still counts while the range radar beside it feels them. Someone standing at the
   line between two rooms stays in the one they walked into. The trackers lose whoever goes still; they stay where they were for as long as a range radar there feels them
   (`Resting`), and felt or not where nobody gets away unseen: in the bedroom away from its door, elsewhere a metre from every
-  way out the home file names. So someone asleep, on the couch or standing at the counter is still on the plan, after a restart too: the last half hour of the
+  way out the home file names. Felt only through a wall, and not by the sensor closest to the spot, is no second person. So someone asleep, on the couch or standing at the counter is still on the plan, after a restart too: the last half hour of the
   recordings tells who was there (`StillThere`). A sensor that stops answering is named on the plan
   by its room.
 - **For a 3D planner.** One other site (`HOME_SHARED_WITH`) may read the home with the visitor's own login
