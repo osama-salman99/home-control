@@ -38,7 +38,7 @@ class WalkAgainTest {
         }
         walked = home.placements.state().walked();
         try (var files = Files.list(dir)) {
-            file = files.toList().getFirst();
+            file = files.filter(f -> !f.endsWith(Walk.OPEN)).toList().getFirst();
         }
     }
 

@@ -88,7 +88,7 @@ class SensorsStayWhereTheyHangTest {
         walkTheHome();
         Path file;
         try (var files = Files.list(dir)) {
-            file = files.toList().getFirst();
+            file = files.filter(f -> !f.endsWith(Walk.OPEN)).toList().getFirst();
         }
         // An older fit moved both, in the walk's file and in the kept places.
         ObjectNode n = (ObjectNode) json.readTree(Files.readString(file));

@@ -178,6 +178,10 @@ public class SelfCheck implements Handover {
         Map<Integer, Placement> at = placements.all(living);
         // Only what was recorded since the walk: before it the sensors hung, or were taken to hang, elsewhere.
         List<Shared> shared = gather(Math.max(now - 24L * HOUR * 1000, walk), now, at);
+        if (!standby.active()) {
+            // Handed over while going through the day, which takes a while: the other copy looks tonight itself.
+            return null;
+        }
         Map<String, Double> apart = apart(shared, at);
         Double all = shared.size() < LEAST ? null : middle(shared.stream().map(p -> off(p.pair(), at)).toList());
         Map<String, Double> known = s.firstApart() == null ? Map.of() : s.firstApart();

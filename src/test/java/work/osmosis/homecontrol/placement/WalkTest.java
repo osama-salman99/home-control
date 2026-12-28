@@ -106,7 +106,7 @@ class WalkTest {
         assertThat(placements.state().recalibrations().getFirst().why()).isEqualTo("calibration walk");
         assertThat(placements.state().walked()).isEqualTo(now);
         try (var files = Files.list(dir)) {
-            assertThat(files).singleElement().satisfies(f -> assertThat(Files.size(f)).isGreaterThan(1000));
+            assertThat(files.filter(f -> !f.endsWith(Walk.OPEN))).singleElement().satisfies(f -> assertThat(Files.size(f)).isGreaterThan(1000));
         }
     }
 
@@ -131,7 +131,6 @@ class WalkTest {
 
         Walk next = walk(dir);
         next.take();
-        assertThat(Files.exists(dir.resolve(Walk.OPEN))).isFalse();
         Walk.View v = next.view();
         assertThat(v.stage()).isEqualTo(Walk.Stage.HOLDING);
         assertThat(v.at()).isEqualTo(4);
@@ -149,13 +148,13 @@ class WalkTest {
             assertThat(f.placed()).as("%s", f).isTrue();
             assertThat(f.after()).as("%s", f).isLessThan(0.3);
         });
-        // The result is handed over too, so the page still shows it after an update; a copy that takes the house
-        // with nothing left for it starts clean.
+        // The result is handed over too, so the page still shows it after an update, until the person is done with it.
         next.release();
         Walk third = walk(dir);
         third.take();
         assertThat(third.view().stage()).isEqualTo(Walk.Stage.DONE);
         assertThat(third.view().found()).isEqualTo(next.view().found());
+        third.stop();
         third.take();
         assertThat(third.view().stage()).isEqualTo(Walk.Stage.NONE);
     }
@@ -302,5 +301,73 @@ class WalkTest {
         w.start();
         pass(w, Walk.IDLE + 1000);
         assertThat(w.view().stage()).isEqualTo(Walk.Stage.NONE);
+    }
+
+    /** Nobody told this copy to let go: it is simply gone, and the next one starts on the same folder. */
+    @Test
+    void aCrashInTheMiddleDoesNotCostTheWalk(@TempDir Path dir) {
+        Walk old = walk(dir);
+        int count = old.view().dots().size();
+        old.start();
+        for (int i = 0; i < 4; i++) {
+            stand(old, false);
+        }
+        now += 30_000;
+        Walk next = walk(dir);
+        next.take();
+        assertThat(next.view().stage()).isEqualTo(Walk.Stage.GOING);
+        assertThat(next.view().at()).isEqualTo(4);
+        for (int i = 4; i < count; i++) {
+            stand(next, false);
+        }
+        assertThat(next.view().found()).as("%s", next.view()).hasSize(2).allSatisfy(f -> {
+            assertThat(f.dots()).as("%s", f).isGreaterThanOrEqualTo(5);
+            assertThat(f.placed()).as("%s", f).isTrue();
+        });
+        // Over for good once the person closes it.
+        next.stop();
+        Walk third = walk(dir);
+        third.take();
+        assertThat(third.view().stage()).isEqualTo(Walk.Stage.NONE);
+    }
+
+    /** The places take seconds to work out after the last dot; a release just then lost the whole walk. */
+    @Test
+    void aWalkWhosePlacesWereBeingWorkedOutIsWorkedOutAgain(@TempDir Path dir) throws Exception {
+        Walk old = walk(dir);
+        int count = old.view().dots().size();
+        old.start();
+        for (int i = 0; i < count - 1; i++) {
+            stand(old, false);
+        }
+        // Skipping the last one leaves it at working them out, before the clock gets to it.
+        old.skip();
+        assertThat(old.view().stage()).isEqualTo(Walk.Stage.WORKING);
+        old.release();
+        pass(old, 1000);
+        assertThat(placements.state().walked()).as("the copy that let go changes nothing any more").isNull();
+
+        long done = now;
+        now += Walk.IDLE + 60_000;
+        Walk next = walk(dir);
+        next.take();
+        assertThat(next.view().stage()).isEqualTo(Walk.Stage.WORKING);
+        pass(next, Walk.TICK);
+        assertThat(next.view().stage()).isEqualTo(Walk.Stage.DONE);
+        assertThat(next.view().found()).as("%s", next.view()).hasSize(2).allMatch(Walk.Found::placed);
+        assertThat(placements.state().walked()).isLessThanOrEqualTo(done);
+
+        // Gone once the places were in use but before the walk was seen to be done: nothing is done twice.
+        List<Walk.Found> found = next.view().found();
+        Path open = dir.resolve(Walk.OPEN);
+        Files.writeString(open, Files.readString(open).replace("\"DONE\"", "\"WORKING\""));
+        Walk third = walk(dir);
+        third.take();
+        pass(third, Walk.TICK);
+        assertThat(third.view().stage()).isEqualTo(Walk.Stage.DONE);
+        assertThat(third.view().found()).hasSize(2);
+        assertThat(third.view().found().get(0).before()).isEqualTo(found.get(0).before());
+        assertThat(placements.state().recalibrations().stream().filter(r -> r.why().equals("calibration walk")).count())
+                .isEqualTo(1);
     }
 }

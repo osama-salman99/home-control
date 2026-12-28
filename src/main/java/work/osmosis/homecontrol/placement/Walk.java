@@ -51,11 +51,11 @@ import work.osmosis.homecontrol.sensor.Reading;
  * since it was last said where it hangs: the person is told, and nothing is changed. What a sensor reads from beyond its reach
  * ({@link WalkFit#REACH}) counts nowhere. Nothing here switches a light.
  *
- * <p>The walk is kept in memory by the copy that has the house and is over after ten quiet minutes. What it heard is
+ * <p>A walk is over after ten quiet minutes. What it heard is
  * written to a folder next to the jar. When a release brings a better way of fitting ({@link WalkFit#VERSION}), the last
- * walk is fitted again by itself, so nobody has to walk for it. A copy handing the house over
- * in the middle of a walk (a new release) puts the walk in that folder for the other copy, which goes on with it at
- * the same dot, so an update never costs the person their walk.
+ * walk is fitted again by itself, so nobody has to walk for it. The walk
+ * under way is in that folder too, written at each step, so a copy that starts or takes the house in the middle of it
+ * goes on at the same dot: neither an update nor a crash costs the person their walk.
  */
 @Service
 @org.springframework.context.annotation.DependsOn("homeFile")
@@ -171,12 +171,12 @@ public class Walk implements Handover {
         }
     }
 
-    /** A walk in the middle, as one copy leaves it for the other. */
+    /** The walk under way, or the last one's result, as one copy leaves it for the next. */
     private record Open(Stage stage, List<Dot> dots, Map<Integer, long[]> windows, List<Heard> heard, int at, long touched,
                         boolean near, List<Found> found) {
     }
 
-    /** The file a walk in the middle is handed over in, inside the walks' folder. */
+    /** The file the walk under way is kept in, inside the walks' folder. */
     static final String OPEN = "open.json";
     /** The file of a finished walk, by when it was finished. */
     private static final Pattern WALK = Pattern.compile("walk-\\d{1,18}\\.json");
@@ -241,6 +241,9 @@ public class Walk implements Handover {
         this.standby = standby;
         // A copy that waits for the house looks at it once it takes the house.
         this.again = standby.active();
+        if (standby.active()) {
+            take();
+        }
         timer.scheduleAtFixedRate(this::safeTick, TICK, TICK, TimeUnit.MILLISECONDS);
         // Apart from the walk's own clock: fitting takes seconds, and a walk that begins meanwhile must be heard.
         timer.scheduleWithFixedDelay(this::refit, 1, 1, TimeUnit.SECONDS);
@@ -283,6 +286,7 @@ public class Walk implements Handover {
         clear();
         dots.addAll(spots);
         stage = Stage.GOING;
+        keep();
         log.info("A calibration walk over {} dots begins", dots.size());
         return view();
     }
@@ -301,6 +305,7 @@ public class Walk implements Handover {
         this.near = near;
         stage = Stage.HOLDING;
         since = touched = clock.getAsLong();
+        keep();
         return view();
     }
 
@@ -328,12 +333,14 @@ public class Walk implements Handover {
             throw new Refused("There is no dot before this one");
         }
         touched = clock.getAsLong();
+        keep();
         return view();
     }
 
     public synchronized View stop() {
         mine();
         clear();
+        keep();
         return view();
     }
 
@@ -344,27 +351,42 @@ public class Walk implements Handover {
         }
     }
 
-    /** Leaves a walk in the middle on the disk for the other copy, and still shows it until the page gets there. */
+    /** Leaves the walk on the disk for the other copy, and still shows it until the page gets there. */
     @Override
     public synchronized void release() {
+        if (!released && stage != Stage.NONE) {
+            keep();
+            log.info("Left the calibration walk at dot {} for the next copy", at + 1);
+        }
         released = true;
         again = false;
-        if (dir == null || stage == Stage.NONE || stage == Stage.WORKING) {
+    }
+
+    /** Puts the walk as it is now on the disk, or takes it off once there is none. Called with the lock held. */
+    private void keep() {
+        if (dir == null) {
             return;
         }
+        Path file = dir.resolve(OPEN);
         try {
+            if (stage == Stage.NONE) {
+                Files.deleteIfExists(file);
+                return;
+            }
             Files.createDirectories(dir);
             Path tmp = dir.resolve(OPEN + ".tmp");
             Files.writeString(tmp, json.writeValueAsString(new Open(stage, dots, windows, heard, at, touched, near, found)),
                     StandardCharsets.UTF_8);
-            Files.move(tmp, dir.resolve(OPEN), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            log.info("Left the calibration walk at dot {} for the other copy", at + 1);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException | JacksonException e) {
-            log.warn("Could not leave the calibration walk for the other copy in {}: {}", dir, e.getMessage());
+            log.warn("Could not keep the calibration walk in {}: {}", dir, e.getMessage());
         }
     }
 
-    /** Goes on with the walk the other copy left, if it left one; a dot that was being read is read afresh. */
+    /**
+     * Goes on with the walk the copy before left, if it left one: a dot that was being read is read afresh, and places
+     * that were being worked out are worked out again.
+     */
     @Override
     public synchronized void take() {
         released = false;
@@ -377,9 +399,10 @@ public class Walk implements Handover {
         }
         try {
             Open o = json.readValue(Files.readString(file, StandardCharsets.UTF_8), Open.class);
-            Files.delete(file);
             long now = clock.getAsLong();
-            if (o.stage() == null || o.dots() == null || now - o.touched() > IDLE) {
+            boolean walking = o.stage() == Stage.GOING || o.stage() == Stage.HOLDING;
+            if (o.stage() == null || o.dots() == null || walking && now - o.touched() > IDLE) {
+                Files.delete(file);
                 return;
             }
             dots.addAll(o.dots());
@@ -393,7 +416,9 @@ public class Walk implements Handover {
             near = o.near();
             found = o.found();
             stage = o.stage();
-            since = touched = now;
+            since = now;
+            // When the last dot was done is what the finished walk goes by.
+            touched = walking ? now : o.touched();
             log.info("Going on with the calibration walk at dot {}", at + 1);
         } catch (IOException | JacksonException e) {
             log.warn("Could not go on with the calibration walk in {}: {}", file, e.getMessage());
@@ -414,6 +439,7 @@ public class Walk implements Handover {
         at++;
         stage = at < dots.size() ? Stage.GOING : Stage.WORKING;
         touched = clock.getAsLong();
+        keep();
     }
 
     private void safeTick() {
@@ -421,7 +447,11 @@ public class Walk implements Handover {
             tick();
         } catch (RuntimeException e) {
             log.warn("The calibration walk failed: {}", e.toString(), e);
-            stop();
+            synchronized (this) {
+                if (!released) {
+                    stop();
+                }
+            }
         }
     }
 
@@ -432,9 +462,10 @@ public class Walk implements Handover {
                 return;
             }
             long now = clock.getAsLong();
-            if (now - touched > IDLE) {
+            if (stage != Stage.WORKING && now - touched > IDLE) {
                 log.info("The calibration walk was left alone for ten minutes and is over");
                 clear();
+                keep();
                 return;
             }
             if (stage != Stage.WORKING) {
@@ -461,9 +492,10 @@ public class Walk implements Handover {
         }
         List<Found> result = work();
         synchronized (this) {
-            if (stage == Stage.WORKING) {
+            if (stage == Stage.WORKING && !released) {
                 found = result;
                 stage = Stage.DONE;
+                keep();
             }
         }
     }
@@ -495,18 +527,36 @@ public class Walk implements Handover {
         return v.length % 2 == 1 ? v[v.length / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
     }
 
-    /** Places the sensors by what the walk heard, keeps the places that hold up, and says what came of each. */
+    /**
+     * Places the sensors by what the walk heard, keeps the places that hold up, and says what came of each. Null once the
+     * other copy has the house: that one works them out itself.
+     */
     private List<Found> work() {
         Saved s;
+        Path file;
         synchronized (this) {
-            s = new Saved(clock.getAsLong(), living, placements.current(), placements.others(), numbers.get(), List.copyOf(dots),
+            // Its file goes by when the last dot was done. It is there already when the app stopped while working this out,
+            // and says how the sensors were before the walk, which the places may no longer do.
+            file = dir == null ? null : dir.resolve("walk-" + touched + ".json");
+            Saved before = read(file);
+            s = before != null ? before : new Saved(touched, living, placements.current(), placements.others(), numbers.get(), List.copyOf(dots),
                     new TreeMap<>(windows), List.copyOf(heard), WalkFit.VERSION, null).where(placements::known);
         }
+        if (s.found() != null) {
+            return s.found();
+        }
         // Before the fitting, so what was heard is kept even if that fails.
-        Path file = dir == null ? null : dir.resolve("walk-" + s.at() + ".json");
         write(file, s);
         Fitted f = fitted(s);
-        if (f.told()) {
+        synchronized (this) {
+            return released ? null : placed(s, f, file);
+        }
+    }
+
+    /** Called with the lock held, so the house does not change hands meanwhile. */
+    private List<Found> placed(Saved s, Fitted f, Path file) {
+        Long last = placements.state().walked();
+        if (f.told() && (last == null || last < s.at())) {
             Found own = f.of(living);
             boolean moved = own != null && own.placed();
             Map<Integer, Placement> others = new TreeMap<>(f.placed());
@@ -563,6 +613,7 @@ public class Walk implements Handover {
                 placements.seemMoved(f.moved());
                 if (stage == Stage.DONE) {
                     found = f.found();
+                    keep();
                 }
                 write(file, s.fittedNow(f.found()));
             }
@@ -742,6 +793,19 @@ public class Walk implements Handover {
             }
         });
         return out;
+    }
+
+    /** What {@link #write} left there, or null. */
+    private Saved read(Path file) {
+        if (file == null || !Files.exists(file)) {
+            return null;
+        }
+        try {
+            return json.readValue(Files.readString(file, StandardCharsets.UTF_8), Saved.class);
+        } catch (IOException | JacksonException e) {
+            log.warn("Could not read what the walk heard in {}: {}", file, e.getMessage());
+            return null;
+        }
     }
 
     /** What the walk heard and what came of it, one file a walk, to be fitted again later. */
