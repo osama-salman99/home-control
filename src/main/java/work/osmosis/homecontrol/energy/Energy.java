@@ -38,8 +38,8 @@ import work.osmosis.homecontrol.lights.Room;
 /**
  * How much the lights use, added up as they go: each bulb's estimated draw ({@link Wattage}) times how
  * long it stayed that way, kept per bulb per day and saved to a file, so a restart keeps the history.
- * While the house can't be heard the bulbs are taken to carry on as they were last heard; the time the
- * app itself is down (a deploy, a few seconds) is not counted.
+ * While the house can't be heard the bulbs are taken to carry on as they were last heard, and so they are while the
+ * app itself is down for a moment (a deploy, a restart); a longer gap is not counted.
  */
 @Service
 public class Energy implements Handover {
@@ -93,8 +93,8 @@ public class Energy implements Handover {
         this.price = price;
         this.clock = clock;
         load();
-        last = clock.get();
-        hear(gateway.house());
+        // What was drawn when the totals were saved goes for the moment nobody counted.
+        sample();
     }
 
     /** Adds up the time since the last sample at the draw then, and takes the draw now. */
@@ -186,14 +186,13 @@ public class Energy implements Handover {
         watts.clear();
     }
 
-    /** Starts from the totals the other copy saved. */
+    /** Starts from the totals the other copy saved, and counts on from that moment. */
     @Override
     public synchronized void take() {
         days.clear();
         load();
         unsaved = false;
-        last = clock.get();
-        hear(gateway.house());
+        sample();
     }
 
     synchronized void save() {
@@ -206,7 +205,9 @@ public class Energy implements Handover {
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-            JSON.writeValue(tmp.toFile(), Map.of("days", out));
+            // Until when it is counted and what each bulb drew then. In the days' own shape, so an older release still
+            // reads the file.
+            JSON.writeValue(tmp.toFile(), Map.of("days", out, "until", Map.of(last.toString(), watts)));
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             unsaved = false;
         } catch (IOException | JacksonException e) {
@@ -215,12 +216,21 @@ public class Energy implements Handover {
     }
 
     private void load() {
+        last = clock.get();
+        watts.clear();
         if (file == null || !Files.exists(file)) {
             return;
         }
         try {
             Map<String, Map<String, Map<String, Double>>> in = JSON.readValue(file.toFile(), new TypeReference<>() { });
             in.getOrDefault("days", Map.of()).forEach((d, bulbs) -> days.put(LocalDate.parse(d), new LinkedHashMap<>(bulbs)));
+            in.getOrDefault("until", Map.of()).forEach((at, drew) -> {
+                Instant until = Instant.parse(at);
+                if (until.isBefore(last) && Duration.between(until, last).compareTo(MAX_GAP) <= 0) {
+                    last = until;
+                    watts.putAll(drew);
+                }
+            });
         } catch (RuntimeException e) {
             // Kept aside rather than written over, so nothing is lost to a bad read.
             Path aside = file.resolveSibling(file.getFileName() + ".bad-" + System.currentTimeMillis());

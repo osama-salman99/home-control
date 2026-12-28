@@ -185,4 +185,33 @@ class EnergyTest {
         pass(Duration.ofMinutes(5));
         assertThat(e.report().rooms()).extracting(Energy.Share::name).containsExactlyInAnyOrder("Kitchen", "Desk", "Unnamed bulb");
     }
+
+    /** Saved once a minute: a crash lost what was used since, and every restart the time it took. */
+    @Test
+    void nothingIsMissingAfterACrashOrAShortRestart(@TempDir Path dir) {
+        Path file = dir.resolve("energy.json");
+        Fake house = new Fake();
+        Energy first = energy(house, file);
+        pass(Duration.ofMinutes(5));
+        first.tick();
+        // Gone fifty seconds later without a word, back twenty seconds after that, and the house not heard yet.
+        pass(Duration.ofSeconds(70));
+        house.link = Link.CONNECTING;
+        Energy second = energy(house, file);
+        house.link = Link.CONNECTED;
+        pass(Duration.ofSeconds(50));
+        assertThat(today(second.report())).isCloseTo(11.3 * 7 / 60, within(0.01));
+
+        // Handed over, and taken by a copy that had been waiting beside it.
+        Energy third = energy(house, file);
+        second.release();
+        pass(Duration.ofSeconds(60));
+        third.take();
+        assertThat(today(third.report())).isCloseTo(11.3 * 8 / 60, within(0.01));
+
+        // An hour away says nothing about the lights meanwhile.
+        third.release();
+        pass(Duration.ofHours(1));
+        assertThat(today(energy(house, file).report())).isCloseTo(11.3 * 8 / 60, within(0.01));
+    }
 }
