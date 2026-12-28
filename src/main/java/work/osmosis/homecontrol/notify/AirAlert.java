@@ -2,6 +2,7 @@ package work.osmosis.homecontrol.notify;
 
 import work.osmosis.homecontrol.home.Home;
 
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -21,6 +22,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -47,8 +49,8 @@ import work.osmosis.homecontrol.sensor.HomeAir;
  * Between {@link #QUIET_FROM}:00 and {@link #QUIET_UNTIL}:00 it stays silent, so nobody is woken: if the air is still
  * above the level when the night ends, the phone is told then; if it came down in the night, nothing is said.
  *
- * <p>Which rooms it has told about is kept in a small file next to the jar, so a restart or a deploy while the air is
- * still stuffy says nothing new. Straight to the home-screen app when the phone has signed up there; through the
+ * <p>Which rooms it has told about and since when each is above the line are kept in a small file next to the jar, so
+ * a restart or a deploy while the air is still stuffy says nothing new, and a minute that had begun goes on. Straight to the home-screen app when the phone has signed up there; through the
  * ntfy topic, when one is set, only until it has.
  */
 @Service
@@ -64,6 +66,8 @@ public class AirAlert implements Handover {
     /** This far below the notify level the air is fresh again, and the next rise is told. */
     static final int SETTLE = 50;
     static final Duration HOLD = Duration.ofMinutes(1);
+    /** A minute that began this long ago was over before the app stopped, or the app was gone too long to go on with it. */
+    static final Duration GOES_ON = Duration.ofMinutes(2);
     /** The night, in the home's time, when the phone is not told; a rise is told when it ends, if it is still high. */
     static final int QUIET_FROM = 23, QUIET_UNTIL = 7;
 
@@ -98,6 +102,8 @@ public class AirAlert implements Handover {
     /** The rooms the phone has been told about in this rise, and since when each room has been above the line. */
     private final Set<String> told = new TreeSet<>();
     private final Map<String, Instant> above = new HashMap<>();
+    /** The same as the file had it, for each room not heard since; good for {@link #GOES_ON} from when it began. */
+    private final Map<String, Instant> before = new HashMap<>();
     /**
      * The file is from before each room was watched on its own and says only that the phone was told. That was about the
      * stuffiest room: which one that is, is settled a {@link #HOLD} after the first reading, when every sensor has spoken.
@@ -155,6 +161,7 @@ public class AirAlert implements Handover {
                 told.clear();
                 toldOfOne = false;
                 above.clear();
+                before.clear();
                 log.info("The phone is now told when CO2 stays above {} ppm", notifyAt);
             }
             if (r.stuffyAt() != null && r.stuffyAt() != stuffyAt) {
@@ -191,12 +198,16 @@ public class AirAlert implements Handover {
         Map<String, Long> due;
         int high = levels().notifyAt();
         synchronized (this) {
+            Set<String> were = Set.copyOf(above.keySet());
             above.keySet().retainAll(now.keySet());
+            Instant at = clock.get();
+            now.forEach((room, co2) -> look(room, co2, high, at));
+            if (!were.equals(above.keySet())) {
+                save();
+            }
             if (now.isEmpty()) {
                 return;
             }
-            Instant at = clock.get();
-            now.forEach((room, co2) -> look(room, co2, high, at));
             if (toldOfOne) {
                 settle(now, high, at);
                 return;
@@ -214,8 +225,9 @@ public class AirAlert implements Handover {
 
     /** One room's level: since when it is above the line, and whether a room told about is fresh again. */
     private void look(String room, long co2, int high, Instant at) {
+        Instant began = before.remove(room);
         if (co2 > high) {
-            above.putIfAbsent(room, at);
+            above.putIfAbsent(room, began != null && !at.isAfter(began.plus(GOES_ON)) ? began : at);
             return;
         }
         above.remove(room);
@@ -274,6 +286,14 @@ public class AirAlert implements Handover {
         return h >= QUIET_FROM || h < QUIET_UNTIL;
     }
 
+    /** Stopping: a notification on its way to the phone is still sent, as it is on the disk as told. */
+    @PreDestroy
+    void finish() {
+        if (sender instanceof ExecutorService s) {
+            s.close();
+        }
+    }
+
     private void tell(Map<String, Long> rooms, int high) {
         String title = "CO2 above " + high + " ppm";
         List<String> each = rooms.entrySet().stream()
@@ -297,6 +317,8 @@ public class AirAlert implements Handover {
             JsonNode n = json.readTree(Files.readString(file, StandardCharsets.UTF_8));
             told.clear();
             n.path("rooms").forEach(room -> told.add(room.asString("")));
+            before.clear();
+            n.path("above").properties().forEach(e -> before.put(e.getKey(), Instant.ofEpochMilli(e.getValue().asLong(0))));
             toldOfOne = !n.has("rooms") && n.path("told").asBoolean(false);
             notifyAt = level(n.path("notifyAt").asInt(NOTIFY_AT), NOTIFY_AT);
             stuffyAt = level(n.path("stuffyAt").asInt(STUFFY_AT), STUFFY_AT);
@@ -322,6 +344,10 @@ public class AirAlert implements Handover {
             if (!toldOfOne) {
                 m.put("rooms", told);
             }
+            Map<String, Long> since = new TreeMap<>();
+            before.forEach((room, t) -> since.put(room, t.toEpochMilli()));
+            above.forEach((room, t) -> since.put(room, t.toEpochMilli()));
+            m.put("above", since);
             m.put("notifyAt", notifyAt);
             m.put("stuffyAt", stuffyAt);
             Files.writeString(tmp, json.writeValueAsString(m), StandardCharsets.UTF_8);

@@ -2,6 +2,7 @@ package work.osmosis.homecontrol.notify;
 
 import work.osmosis.homecontrol.home.Home;
 
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -51,7 +53,7 @@ import work.osmosis.homecontrol.sensor.HomePresence;
  * habits of past weeks did no better than chance in testing on recordings; looking back at the last hour does
  * clearly better. It looks back an hour, not at the moment itself: asking only while a sensor sees
  * someone would leave out the moments they miss, which are what the score is for. A moment while no sensor at all is answering, or that has passed while nothing was
- * running, is skipped, not moved; an answer given anyway does not move one either, since those come mostly when the
+ * running, waits {@link #LATE} for that to be over (an update takes seconds) and is then skipped, not moved; an answer given anyway does not move one either, since those come mostly when the
  * lights were wrong and skipping the time after them would leave the sample leaning the rule's way. The owner can switch it off on the sensor's sheet. What it has asked today, and whether it is on, are
  * kept next to the jar, so a deploy neither forgets the setting nor asks twice.
  */
@@ -177,8 +179,12 @@ public class WhereAsk implements Handover {
         if (next == null || now.isBefore(next)) {
             return false;
         }
+        boolean late = now.isAfter(next.plus(LATE)), heard = home.anyOnline();
+        if (on && !late && !heard) {
+            return false;
+        }
         planned.removeFirst();
-        boolean ask = on && !now.isAfter(next.plus(LATE)) && home.anyOnline();
+        boolean ask = on && !late && heard;
         if (ask && !seenWithin(now, AWAY_AFTER)) {
             ask = false;
             planned = again(today, now, planned, random);
@@ -261,6 +267,14 @@ public class WhereAsk implements Handover {
             }
         }
         return false;
+    }
+
+    /** Stopping: a question on its way to the phone is still sent, as it is on the disk as asked. */
+    @PreDestroy
+    void finish() {
+        if (sender instanceof ExecutorService s) {
+            s.close();
+        }
     }
 
     private void ask() {

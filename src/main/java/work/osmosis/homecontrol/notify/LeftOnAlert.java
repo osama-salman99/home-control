@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -52,7 +53,8 @@ import work.osmosis.homecontrol.speaker.Speakers;
  * that is all that keeps it from telling (the others have seen nobody for the whole wait and something is on), the log
  * and the page's settings say which sensor it is ({@link Settings#cannotTell}). Since when the
  * home has been empty and whether the phone has been told are kept next to the jar, so a deploy neither restarts
- * the hour nor sends it twice; so is since when each thing has been on.
+ * the hour nor sends it twice; so are since when each thing has been on and since when a sensor has not answered. Just
+ * after a start the sensors and the bulbs speak one after the other: for {@link #SETTLE} one not heard yet is waited for.
  */
 @Service
 public class LeftOnAlert implements Handover {
@@ -64,6 +66,8 @@ public class LeftOnAlert implements Handover {
     static final int SHORTEST = 5, LONGEST = 24 * 60;
     /** How often it looks, besides each reading: the lights can stay on with no reading changing. */
     static final long LOOK_SECONDS = 30;
+    /** How long after a start what was known before it stands against a sensor or a bulb that has not spoken yet. */
+    static final Duration SETTLE = Duration.ofMinutes(2);
 
     /**
      * What the page shows and sets, and in words why it cannot tell now though something has been on for the whole wait:
@@ -107,6 +111,8 @@ public class LeftOnAlert implements Handover {
     private int afterMinutes = AFTER_MINUTES;
     /** Since when the sensors that answer have seen nobody while another does not answer, and what that keeps back. */
     private Instant blindSince;
+    /** When the file was read, while everything heard before it may not have spoken again yet; null once it has. */
+    private Instant readAt;
     private String cannotTell;
 
     @Autowired
@@ -143,6 +149,10 @@ public class LeftOnAlert implements Handover {
     void stop() {
         if (timer != null) {
             timer.shutdownNow();
+        }
+        // A notification on its way to the phone is still sent, as it is on the disk as told.
+        if (sender instanceof ExecutorService s) {
+            s.close();
         }
     }
 
@@ -204,6 +214,12 @@ public class LeftOnAlert implements Handover {
         List<String> on;
         long minutes;
         synchronized (this) {
+            if (readAt != null && !s.present()) {
+                if (settling(now) && (!s.online() || !stillOn().containsAll(onSince.keySet()))) {
+                    return;
+                }
+                readAt = null;
+            }
             if (!s.empty()) {
                 // Someone is home, or nobody can be ruled out: the next empty spell starts afresh.
                 if (emptySince != null || told || !onSince.isEmpty()) {
@@ -265,7 +281,12 @@ public class LeftOnAlert implements Handover {
      * on. Said in the log once. True when that changed.
      */
     private synchronized boolean blind(HomePresence.Now s, Instant now) {
+        if (settling(now) && !s.online() && !s.present()) {
+            // Which of the sensors are silent is not known before each had time to speak.
+            return false;
+        }
         String why = null;
+        Instant was = blindSince;
         if (s.online() || s.present()) {
             blindSince = null;
         } else {
@@ -278,14 +299,23 @@ public class LeftOnAlert implements Handover {
                 why = "Can't tell if anyone is home: " + listed(silent) + (silent.size() == 1 ? " is" : " are") + " not answering";
             }
         }
-        if (Objects.equals(why, cannotTell)) {
+        boolean said = !Objects.equals(why, cannotTell);
+        cannotTell = why;
+        if (said || !Objects.equals(was, blindSince)) {
+            save();
+        }
+        if (!said) {
             return false;
         }
-        cannotTell = why;
         if (why != null) {
             log.warn("Something is still on and nobody has been seen for {} minutes, but the phone is not told. {}", afterMinutes, why);
         }
         return true;
+    }
+
+    /** Whether the app has just started, or taken the house over. Called with the lock held. */
+    private boolean settling(Instant now) {
+        return readAt != null && now.isBefore(readAt.plus(SETTLE));
     }
 
     private static String listed(List<String> what) {
@@ -349,6 +379,10 @@ public class LeftOnAlert implements Handover {
             JsonNode kept = n.path("onSince");
             kept.propertyNames().forEach(k -> onSince.put(k, Instant.parse(kept.path(k).asString())));
             firstLook = emptySince != null && kept.isMissingNode();
+            String blind = n.path("blindSince").asString("");
+            blindSince = blind.isBlank() ? null : Instant.parse(blind);
+            cannotTell = n.path("cannotTell").asString("").isBlank() ? null : n.path("cannotTell").asString();
+            readAt = clock.get();
             int after = n.path("afterMinutes").asInt(AFTER_MINUTES);
             afterMinutes = after == 0 || (after >= SHORTEST && after <= LONGEST) ? after : AFTER_MINUTES;
         } catch (IOException | JacksonException | java.time.format.DateTimeParseException e) {
@@ -366,6 +400,8 @@ public class LeftOnAlert implements Handover {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("emptySince", Objects.toString(emptySince, ""));
             m.put("told", told);
+            m.put("blindSince", Objects.toString(blindSince, ""));
+            m.put("cannotTell", Objects.toString(cannotTell, ""));
             Map<String, String> since = new LinkedHashMap<>();
             onSince.forEach((k, v) -> since.put(k, v.toString()));
             m.put("onSince", since);

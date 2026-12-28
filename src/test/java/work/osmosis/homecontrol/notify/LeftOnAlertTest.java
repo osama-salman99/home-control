@@ -421,4 +421,71 @@ class LeftOnAlertTest {
         public void listen(Runnable onChange) {
         }
     }
+
+    /** After a start each sensor speaks in turn, then each bulb: the hour was forgotten the moment the first one did. */
+    @Test
+    void theHourGoesOnWhileTheSensorsAndBulbsSpeakUpAfterARestart() {
+        bulbs.on.add("Kitchen 1");
+        LeftOnAlert a = alert();
+        radar.someone(false);
+        radar.bedroom("online", false);
+        after(Duration.ofMinutes(40), a);
+
+        radar.bedroom = new LivingSensor();
+        bulbs.on.clear();
+        LeftOnAlert b = alert();
+        radar.someone(false);
+        radar.bedroom("online", false);
+        after(Duration.ofSeconds(30), b);
+        bulbs.on.add("Kitchen 1");
+        after(Duration.ofSeconds(30), b);
+        after(Duration.ofMinutes(19), b);
+        verify(push).send("Kitchen is still on", "Nobody has been seen at home for an hour.", "/", "left-on");
+
+        // Told already, and not told again by the next copy; a sensor that stays silent still counts for nobody ruled out.
+        radar.bedroom = new LivingSensor();
+        LeftOnAlert c = alert();
+        radar.someone(false);
+        assertThat(c.told()).isTrue();
+        after(Duration.ofMinutes(3), c);
+        assertThat(c.told()).isFalse();
+        verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void whyItCannotTellIsStillSaidAfterARestart() {
+        bulbs.on.add("Kitchen 1");
+        LeftOnAlert a = alert();
+        radar.bedroom = new LivingSensor();
+        radar.someone(false);
+        after(Duration.ofMinutes(40), a);
+
+        // The wait goes on over a restart, and what came of it is there at once after the next one.
+        LeftOnAlert b = alert();
+        after(Duration.ofMinutes(20), b);
+        String why = "Can't tell if anyone is home: sensor 2 is not answering";
+        assertThat(b.settings().cannotTell()).isEqualTo(why);
+        LeftOnAlert c = alert();
+        assertThat(c.settings().cannotTell()).isEqualTo(why);
+        radar.bedroom("online", false);
+        assertThat(c.settings().cannotTell()).isNull();
+    }
+
+    @Test
+    void aNotificationOnItsWayIsSentBeforeTheAppStops() {
+        java.util.concurrent.ExecutorService sender = java.util.concurrent.Executors.newSingleThreadExecutor();
+        List<String> sent = new ArrayList<>();
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenAnswer(i -> {
+            Thread.sleep(300);
+            return sent.add(i.getArgument(0));
+        });
+        bulbs.on.add("Kitchen 1");
+        HomePresence home = new HomePresence(new MoreSensors(radar, new Sensors(radar), new History("", 7), "", "", 1, 1, Standby.alone()));
+        LeftOnAlert a = new LeftOnAlert(home, new Lights(bulbs, 30, 10), new Speakers(speaker), push, ntfy,
+                dir.resolve("left-on.json"), () -> now, sender);
+        radar.someone(false);
+        after(Duration.ofMinutes(60), a);
+        a.stop();
+        assertThat(sent).containsExactly("Kitchen is still on");
+    }
 }

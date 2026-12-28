@@ -298,7 +298,7 @@ class AirAlertTest {
 
     static class FakeSensor implements SensorGateway {
         final LivingSensor sensor = new LivingSensor();
-        final LivingSensor bedroom = new LivingSensor();
+        LivingSensor bedroom = new LivingSensor();
         final List<Runnable> watchers = new ArrayList<>();
 
         @Override
@@ -335,5 +335,42 @@ class AirAlertTest {
             sensor.accept("status", "offline".getBytes(StandardCharsets.UTF_8));
             watchers.forEach(Runnable::run);
         }
+    }
+
+    /** The next copy of the app, on the same file; the one before hears nothing more. */
+    AirAlert restarted() {
+        radar.watchers.clear();
+        HomeAir heard = new HomeAir(new MoreSensors(radar, new Sensors(radar), new History("", 7),
+                "src/test/resources/example/sensor-rooms.json", "", 1, 1, Standby.alone()));
+        return new AirAlert(heard, push, ntfy, dir.resolve("air-alert.json"), () -> now, Runnable::run);
+    }
+
+    @Test
+    void aMinuteThatHadBegunGoesOnAfterARestart() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        alert();
+        radar.bedroom(850);
+        after(Duration.ZERO, 600);
+        after(Duration.ofSeconds(40), 600);
+
+        // The next copy hears the living room first, the bedroom a moment later.
+        radar.bedroom = new LivingSensor();
+        restarted();
+        after(Duration.ofSeconds(10), 600);
+        radar.bedroom(860);
+        after(Duration.ofSeconds(11), 600);
+        verify(push).send("CO2 above 800 ppm", "The bedroom is at 860 ppm. A window open for a few minutes clears it.", "/", "co2-bedroom");
+    }
+
+    @Test
+    void aMinuteThatBeganLongBeforeTheRestartStartsOver() {
+        when(push.send(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        alert();
+        after(Duration.ZERO, 900);
+        restarted();
+        after(Duration.ofHours(1), 900);
+        verify(push, never()).send(anyString(), anyString(), anyString(), anyString());
+        after(Duration.ofSeconds(60), 900);
+        verify(push, times(1)).send(anyString(), anyString(), anyString(), anyString());
     }
 }

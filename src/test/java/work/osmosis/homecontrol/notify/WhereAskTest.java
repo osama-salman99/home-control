@@ -262,4 +262,17 @@ class WhereAskTest {
         assertThat(asked).extracting(WhereAskTest::local).containsExactly(
                 "10:01", "10:46", "11:31", "12:16", "13:01", "13:46", "14:31", "15:16");
     }
+
+    /** The app takes the house a second before its sensors speak: the question of that minute is asked, not skipped. */
+    @Test
+    void aQuestionDueWhileTheAppStartsIsAskedOnceTheSensorsSpeak() {
+        minutes(ask(), Duration.ofHours(9).minusMinutes(1));
+        online(false);
+        WhereAsk again = ask();
+        minutes(again, Duration.ofMinutes(2));
+        assertThat(asked).isEmpty();
+        online(true);
+        minutes(again, Duration.ofMinutes(2));
+        assertThat(asked).hasSize(1);
+    }
 }
