@@ -852,7 +852,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   // With the token already known the request leaves right here, before the caller redraws the page, not a turn later.
-  function post(path, body, retry) {
+  // While the app updates it takes no change for a second or two and says when to ask again: the change is sent again.
+  function post(path, body, retry, waited) {
     function send(token) {
       var headers = { 'Content-Type': 'application/json' };
       headers[token.headerName] = token.token;
@@ -864,7 +865,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     }).then(send);
     return sent.then(function (r) {
       if (signedOut(r)) { throw new Error(SIGNED_OUT); }
-      if (r.status === 403 && !retry) { return post(path, body, true); }
+      if (r.status === 403 && !retry) { return post(path, body, true, waited); }
+      if (r.status === 503 && r.headers.get('Retry-After') && (waited || 0) < 8) {
+        return new Promise(function (go) { setTimeout(go, 1000 * r.headers.get('Retry-After')); })
+          .then(function () { return post(path, body, false, (waited || 0) + 1); });
+      }
       if (r.status >= 500) { throw new Error('That did not reach the lights. Try again in a moment.'); }
       if (!r.ok) {
         return r.json().catch(function () { return {}; }).then(function (e) {
