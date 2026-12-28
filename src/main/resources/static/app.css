@@ -2055,7 +2055,7 @@ html.paged .plan-box { aspect-ratio: 6.15 / 9.855; }
 .plan-side .plan-sensor { position: static; flex: none; }
 /* On the phone the plan stands in the middle of the screen, as big as the width or the height allows, and the two round buttons sit in a row under it: the
    sensor's at the left, the power button at the right under the thumb. The screen is the measure (cqw, cqh): the
-   plan takes the whole width unless the height left above the buttons' row (52px and a 12px gap) is the tighter. */
+   plan takes the whole width unless the height left above the buttons' row (52px, and 26px of gaps round the plan) is the tighter. */
 @media (max-width: 559.98px), (max-width: 719.98px) and (min-height: 480.02px), (max-width: 719.98px) and (orientation: portrait) {
     .pscreen.plan {
         container-type: size; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 1fr) auto;
@@ -2063,9 +2063,11 @@ html.paged .plan-box { aspect-ratio: 6.15 / 9.855; }
     }
     .pscreen.plan > .plan-box { grid-row: 2; }
     .pscreen.plan > .plan-note { grid-row: 3; }
-    html.paged .plan-box { width: min(100cqw, calc((100cqh - 64px) * 0.62405)); }
+    html.paged .plan-box { width: min(100cqw, calc((100cqh - 78px) * 0.62405)); }
     /* The warning's row (a 24px chip and its 10px gap) comes out of the plan's height while it shows. */
-    html.paged .pscreen.plan:has(> .plan-note:not(:empty)) .plan-box { width: min(100cqw, calc((100cqh - 98px) * 0.62405)); }
+    html.paged .pscreen.plan:has(> .plan-note:not(:empty)) .plan-box { width: min(100cqw, calc((100cqh - 112px) * 0.62405)); }
+    /* The row stands as low as the dots allow, between them and clear of the version badge's corner. */
+    .pscreen.plan { --pdots-room: calc(38px + max(6px, env(safe-area-inset-bottom) - 4px)); }
     .pscreen.plan > .plan-side { grid-row: 5; grid-column: 1; margin-top: 12px; }
     .plan-side { justify-self: stretch; flex-direction: row; }
     .plan-side .phome { margin-left: auto; }

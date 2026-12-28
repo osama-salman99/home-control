@@ -4905,8 +4905,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function offIn(room, named) {
     var mine = reflex && reflex.rooms && reflex.rooms[room];
     var at = mine && !mine.present && !mine.keptOn && mine.offAt ? Date.parse(mine.offAt) : NaN;
-    // The bedroom dims to off while someone lies in it: that count is in minutes.
-    var dims = !(at > Date.now()) && !!(mine && mine.dimsTill);
+    // The bedroom dims to off while someone lies in it: that count is in minutes, and the one that holds. The short wait
+    // runs too whenever the sensors lose sight of a sleeper, and only ends in another look.
+    var dims = !!(mine && mine.dimsTill);
     var left = Math.ceil(((dims ? Date.parse(mine.dimsTill) : at) - Date.now()) / 1000);
     if (!(left > 0)) { return ''; }
     if (!offTicker) {
