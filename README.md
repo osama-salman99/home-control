@@ -227,8 +227,13 @@ and `more: true` to fold it away under "More".
 A deploy can run two copies side by side for a few seconds, so the page never goes down. Only one copy has the house
 at a time: it alone talks to the broker, runs the timers and writes `data/`. A copy that starts while the other has
 the house waits (`HOME_STANDBY_OTHER`); `POST /actuator/handover` on the local health port then moves the house
-across. If the other copy stops answering, the waiting one takes the house after about 6 seconds. A single copy
-needs none of this.
+across. If the other copy stops answering, the waiting one takes the house after about 6 seconds. A change made on the
+page in that moment is sent again by itself.
+
+A restart picks up where the app stopped, with or without a second copy. What it was in the middle of is in `data/`:
+a calibration walk, a laundry cycle and what was still to be sent to the machine, how long nobody has been home, an
+order a light without power has not taken yet. A normal stop saves everything first; after a crash, up to the last
+second or so is missing. Orders that waited too long are dropped, so nothing switches by itself later.
 
 ## A restart loses nothing
 
