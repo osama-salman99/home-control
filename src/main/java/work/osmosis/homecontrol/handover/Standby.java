@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +22,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.actuate.endpoint.annotation.ReadOperation;
 import org.springframework.boot.actuate.endpoint.annotation.WriteOperation;
+import org.springframework.context.event.ContextClosedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
@@ -32,6 +35,9 @@ import org.springframework.stereotype.Component;
  * <p>
  * A waiting copy also keeps an eye on the other one, so the house is never left with nobody: if the other copy
  * stops answering, or lets go without anyone taking over, this one takes the house after a few seconds.
+ * <p>
+ * A copy that is stopped (a restart, a reboot) lets go in the same way before anything of it is taken down, so what
+ * was only in memory is on the disk for whichever copy starts next.
  */
 @Component
 @Endpoint(id = "handover")
@@ -53,6 +59,8 @@ public class Standby {
     });
     private static final Standby ALONE = new Standby(List::of, "");
     private volatile boolean active;
+    /** This copy is stopping: it never takes the house again, also when nobody else has it. */
+    private boolean closing;
     private int missed;
 
     /** For parts made without Spring, as in the tests: the only copy, so it always has the house. */
@@ -75,6 +83,14 @@ public class Standby {
         if (!active) {
             log.info("The other copy has the house; this one waits until it is handed over");
         }
+    }
+
+    /** The app is being stopped: the first thing said of it, while every part still works. */
+    @EventListener(ContextClosedEvent.class)
+    synchronized void closing() {
+        closing = true;
+        timer.shutdownNow();
+        release();
     }
 
     @PreDestroy
@@ -103,13 +119,13 @@ public class Standby {
     }
 
     synchronized void take(String why) {
-        if (active) {
+        if (active || closing) {
             return;
         }
         log.info("Taking the house over: {}", why);
         active = true;
         missed = 0;
-        parts.get().stream().sorted(Comparator.comparing(Handover::link)).forEach(Handover::take);
+        each(Comparator.comparing(Handover::link), Handover::take);
     }
 
     synchronized void release() {
@@ -121,7 +137,18 @@ public class Standby {
         // put it on the disk for the other copy (the left-on alert forgot the empty spell on every deploy).
         active = false;
         missed = 0;
-        parts.get().stream().sorted(Comparator.comparing(Handover::link).reversed()).forEach(Handover::release);
+        each(Comparator.comparing(Handover::link).reversed(), Handover::release);
+    }
+
+    /** One part that fails must not keep the others from letting go or taking over. */
+    private void each(Comparator<Handover> order, Consumer<Handover> step) {
+        parts.get().stream().sorted(order).forEach(p -> {
+            try {
+                step.accept(p);
+            } catch (RuntimeException e) {
+                log.warn("A part failed while the house changed hands: {}", e.toString(), e);
+            }
+        });
     }
 
     /** While waiting: take the house if the other copy has gone, or let go of it and nobody took over. */

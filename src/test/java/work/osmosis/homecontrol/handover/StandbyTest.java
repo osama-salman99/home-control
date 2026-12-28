@@ -147,4 +147,43 @@ class StandbyTest {
         }
         assertThat(s.active()).isTrue();
     }
+
+    /** A plain stop (a restart, a reboot) says nothing beforehand: what was only in memory used to be lost. */
+    @Test
+    void aCopyThatIsStoppedLetsGoBeforeAnythingIsTakenDown() {
+        try (var app = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+            app.registerBean("link", Handover.class, () -> part("link", true));
+            app.registerBean("energy", Handover.class, () -> part("energy", false));
+            app.registerBean("last", AutoCloseable.class, () -> () -> said.add("taken down"));
+            app.register(Standby.class);
+            app.refresh();
+        }
+        assertThat(said).containsExactly("release link", "release energy", "taken down");
+    }
+
+    /** It answers for up to half a minute more, with nobody else there: it must not take the house back meanwhile. */
+    @Test
+    void aCopyThatIsStoppingNeverTakesTheHouseAgain() {
+        Standby s = new Standby(this::parts, "http://127.0.0.1:9/actuator/handover");
+        s.closing();
+        for (int i = 0; i < Standby.GIVE_UP + 1; i++) {
+            s.look();
+        }
+        s.handover("take");
+        assertThat(s.active()).isFalse();
+        assertThat(said).containsExactly("release link", "release energy");
+    }
+
+    @Test
+    void aPartThatFailsKeepsNoOtherFromLettingGo() {
+        Handover broken = new Handover() {
+            @Override
+            public void release() {
+                throw new IllegalStateException("a test");
+            }
+        };
+        Standby s = new Standby(() -> List.of(broken, part("energy", false)), "");
+        s.release();
+        assertThat(said).containsExactly("release energy");
+    }
 }

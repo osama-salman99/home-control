@@ -7,7 +7,7 @@ package work.osmosis.homecontrol.handover;
  */
 public interface Handover {
 
-    /** This copy is handing the house over: stop acting, and put on the disk whatever is still only in memory. */
+    /** This copy is handing the house over, or is being stopped: stop acting, and put on the disk whatever is still only in memory. */
     default void release() {
     }
 
