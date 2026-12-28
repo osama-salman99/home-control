@@ -1384,9 +1384,9 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .sv-clock button:active, .sv-day:not(:disabled):active { background: rgba(var(--lift), .2); transition-duration: var(--t-press); }
 
 /* "Where are you?" and, on a sensor's tab, its air: one height, so the strip above stays where it is. */
-.sn-under { flex: none; min-height: 100px; }
+.sn-under { flex: none; min-height: 128px; }
 .sn-ask h3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; margin: 0 4px 6px; }
-.sn-mark { display: flex; gap: 8px; align-items: center; min-height: 72px; }
+.sn-mark { display: flex; gap: 8px; align-items: center; min-height: 100px; }
 .sn-mark button { font: inherit; font-size: var(--fs-3); font-weight: 700; min-height: 52px; padding: 0 20px; border: 0; border-radius: var(--r-pill); background: var(--fill); color: var(--text); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: background var(--t-state) var(--ease); }
 .sn-mark .sn-here { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 10px; background: #ffd84a; color: #2B2205; }
 .sn-mark .sn-here:disabled { background: transparent; color: var(--text); cursor: default; }
@@ -1411,29 +1411,34 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .tag.done { color: var(--text); }
 .tag.done svg { fill: none; stroke: var(--gold-ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* "Where are you?": a row of tiles, each the thing one is near in that room; the picked one lights up. */
-.ask { display: grid; grid-template-columns: minmax(0, 1.18fr) repeat(4, minmax(0, 1fr)); gap: 6px; }
+/* "Where are you?": the rooms in one row, each the thing one is near in it, and the other two answers below; the picked one
+   lights up. Each is as wide as its word needs and an equal share of the rest, so all have the same room round them. */
+.ask, .ask > div { display: flex; gap: 8px; }
+.ask { flex-direction: column; }
 .say {
     font: inherit;
     color: var(--text);
     cursor: pointer;
     display: flex;
-    flex-direction: column;
+    flex: 1 1 auto;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 7px;
     min-width: 0;
-    min-height: 72px;
-    padding: 10px 1px;
-    border-radius: var(--r-m);
+    min-height: 46px;
+    padding: 0 4px;
+    border-radius: var(--r-pill);
     border: 0;
     background: var(--fill);
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
     transition: background var(--t-state) var(--ease), transform var(--t-state) var(--ease);
 }
-.say svg { flex: none; width: 26px; height: 26px; fill: none; stroke: var(--soft); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke var(--t-state) var(--ease); }
+.say svg { flex: none; width: 21px; height: 21px; fill: none; stroke: var(--soft); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: stroke var(--t-state) var(--ease); }
 .say span { font-size: var(--fs-1); font-weight: 700; line-height: 1.2; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 350px) {
+    .ask > div:first-child .say svg { display: none; }
+}
 .say:active { transform: scale(.97); background: var(--fill-hi); transition-duration: var(--t-press); }
 .say:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .say.picked { background: color-mix(in srgb, var(--gold) 30%, var(--part)); }
@@ -1646,10 +1651,9 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     .sn-now.seg-page { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 4px 20px 4px; }
     .sn-see { grid-area: 1 / 1 / 3 / 2; min-height: 0; }
     .sn-setup.seg-page { padding-top: 4px; }
-    .sn-now .ask { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-    .sn-now .say { padding: 4px 1px; gap: 4px; }
-    .sn-now .say svg { width: 22px; height: 22px; }
-    .sn-now .say span { white-space: normal; text-align: center; }
+    .sn-now .ask, .sn-now .ask > div { gap: 6px; }
+    .sn-now .say { min-height: 44px; padding: 0 2px; gap: 5px; }
+    .sn-now .say svg { width: 18px; height: 18px; }
     .sn-under { min-height: 0; }
 }
 

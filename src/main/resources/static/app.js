@@ -3550,9 +3550,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
           '<canvas class="sv-strip" role="slider" tabindex="0" aria-label="The last 24 hours, to look back through"></canvas>' +
           '<button type="button" class="sv-day" data-day="-1" aria-label="The day after" disabled>\u203a</button></div></div>' +
         '<div class="sn-under"><section class="sn-ask"><h3><span class="q">Where are you?</span><span class="noted"></span></h3>' +
-          '<div class="ask">' + pill('LIVING_ROOM', SOFA, 'Living room', 'Living room') + pill('BEDROOM', BED, 'Bedroom', 'Bedroom') +
-          pill('KITCHEN', POT, 'Kitchen', 'Kitchen') + pill('NONE', OUT, 'Not here', 'Not in any of them, or not at home') +
-          pill('SPOT', PIN, 'Exact spot', 'Mark the exact spot on the floor') + '</div>' +
+          '<div class="ask"><div>' + pill('LIVING_ROOM', SOFA, 'Living room', 'Living room') + pill('BEDROOM', BED, 'Bedroom', 'Bedroom') +
+          pill('KITCHEN', POT, 'Kitchen', 'Kitchen') + '</div><div>' + pill('NONE', OUT, 'Not here', 'Not in any of them, or not at home') +
+          pill('SPOT', PIN, 'Exact spot', 'Mark the exact spot on the floor') + '</div></div>' +
           '<div class="sn-mark" hidden><button type="button" class="sn-cancel">Cancel</button><button type="button" class="sn-here" disabled></button></div></section>' +
           '<div class="sn-air" hidden></div></div>', 'sn-now') +
       pageHtml('setup', '<div class="sn-cards">' +
