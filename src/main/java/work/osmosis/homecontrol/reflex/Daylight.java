@@ -173,6 +173,7 @@ public class Daylight implements Handover {
         setAt = null;
         handsOff = false;
         lastPart = null;
+        followed = true;
         arrival = null;
         cameOnWith = null;
         load();
@@ -301,7 +302,7 @@ public class Daylight implements Handover {
             return;
         }
         Sensors.Summary s = sensors.summary();
-        if (s == null || !s.online()) {
+        if (s == null || !s.online() || !reflex.known()) {
             return;
         }
         Reflex.State state = reflex.state();
@@ -310,7 +311,13 @@ public class Daylight implements Handover {
         Part part;
         Reflex.Level level;
         synchronized (this) {
+            Integer wasSet = set;
+            boolean wasOff = handsOff, wasFollowed = followed;
+            Part wasPart = lastPart;
             turned = decide(s, state, room);
+            if (!java.util.Objects.equals(wasSet, set) || wasOff != handsOff || wasFollowed != followed || wasPart != lastPart) {
+                save();
+            }
             part = lastPart;
             level = level(clock.get());
         }
@@ -363,7 +370,8 @@ public class Daylight implements Handover {
                 return turned;
             }
             List<Light> lamps = lamps();
-            if (lamps.isEmpty()) {
+            if (lamps.isEmpty() || lamps.stream().anyMatch(l -> l.on() == null && !Boolean.FALSE.equals(l.online()))) {
+                // Not heard yet, just after a start: that is no change by hand.
                 return turned;
             }
             boolean settled = setAt == null || !now.isBefore(setAt.plus(SETTLE));
@@ -490,7 +498,13 @@ public class Daylight implements Handover {
             night = within(n.path("nightPercent").asInt(NIGHT), LOWEST_LEVEL, HIGHEST_LEVEL, NIGHT);
             eveningFrom = within(n.path("eveningFrom").asInt(EVENING_FROM), 0, DAY_MINUTES - 1, EVENING_FROM);
             bedtime = within(n.path("bedtime").asInt(BEDTIME), 0, DAY_MINUTES - 1, BEDTIME);
-        } catch (IOException | JacksonException e) {
+            JsonNode k = n.path("now");
+            set = k.path("set").isNumber() ? (Integer) k.path("set").asInt() : null;
+            setAt = k.path("setAt").isString() ? Instant.parse(k.path("setAt").asString()) : null;
+            handsOff = k.path("handsOff").asBoolean(false);
+            followed = k.path("followed").asBoolean(true);
+            lastPart = k.path("part").isString() ? Part.valueOf(k.path("part").asString()) : null;
+        } catch (IOException | JacksonException | java.time.format.DateTimeParseException | IllegalArgumentException e) {
             log.warn("Could not read {}: {}", file, e.getMessage());
         }
     }
@@ -507,8 +521,19 @@ public class Daylight implements Handover {
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-            Files.writeString(tmp, json.writeValueAsString(Map.of("aimPercent", aim,
-                    "eveningPercent", evening, "nightPercent", night, "eveningFrom", eveningFrom, "bedtime", bedtime)), StandardCharsets.UTF_8);
+            // What the lamps were last set to and why they are left alone: a restart goes on from there.
+            Map<String, Object> now = new java.util.LinkedHashMap<>(Map.of("handsOff", handsOff, "followed", followed));
+            if (set != null) {
+                now.put("set", set);
+            }
+            if (setAt != null) {
+                now.put("setAt", setAt.toString());
+            }
+            if (lastPart != null) {
+                now.put("part", lastPart.name());
+            }
+            Files.writeString(tmp, json.writeValueAsString(Map.of("aimPercent", aim, "eveningPercent", evening, "nightPercent", night,
+                    "eveningFrom", eveningFrom, "bedtime", bedtime, "now", now)), StandardCharsets.UTF_8);
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException | JacksonException e) {
             log.warn("Could not keep the lamps' plan in {}: {}", file, e.getMessage());

@@ -256,6 +256,11 @@ public class Presence {
     private final Clock clock;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private Instant startedAt;
+    /** Whether it is still being worked out where everyone was before a restart: readings are left alone until then. */
+    private boolean waiting;
+    private volatile boolean known = true;
+    /** What was answered on the page meanwhile. */
+    private FloorPlan.Room answered;
     /** What each sensor said lately, by number. */
     private final Map<Integer, Eye> eyes = new TreeMap<>();
     /** The followed sensor's number: the living room's. */
@@ -1083,6 +1088,48 @@ public class Presence {
             leftAt = sureAt = now;
         }
 
+        /** Goes on from what another one knew of this room. */
+        void goOnFrom(Zone o) {
+            who = o.who;
+            since = o.since;
+            heardSince = o.heardSince;
+            leftAt = o.leftAt;
+            came = o.came;
+            sureAt = o.sureAt;
+            open = o.open;
+            gone = o.gone;
+            lastHere = o.lastHere;
+            lastShared = o.lastShared;
+            companyAt = o.companyAt;
+            doubted = o.doubted;
+            quiet = o.quiet;
+            replace(waived, o.waived);
+            felt = o.felt;
+            replace(outside, o.outside);
+            replace(beyond, o.beyond);
+            replace(through, o.through);
+            lastSpot = o.lastSpot;
+            lostSpot = o.lostSpot;
+            cameAt = o.cameAt;
+            brief = o.brief;
+            vouched = o.vouched;
+            heldAt = o.heldAt;
+            elsewhereAt = o.elsewhereAt;
+            lying.clear();
+            lying.putAll(o.lying);
+            listed = o.listed;
+            rose = o.rose;
+            lain = o.lain;
+            replace(up, o.up);
+            abed = o.abed;
+            several = o.several;
+        }
+
+        private static void replace(Set<Integer> mine, Set<Integer> theirs) {
+            mine.clear();
+            mine.addAll(theirs);
+        }
+
         /** The room as it is taken to be now. */
         InRoom taken(Instant now) {
             Eye own = own();
@@ -1109,6 +1156,8 @@ public class Presence {
     @Autowired
     public Presence(MoreSensors more, Placements placements, People people) {
         this(all(more, placements), people, Clock.systemUTC());
+        // Until {@link StillThere} has gone through the recordings.
+        waits();
     }
 
     /** A home with one sensor, in the living room. */
@@ -1200,13 +1249,69 @@ public class Presence {
 
     /** Where everyone is as of this moment: with no new reading, someone lost for long enough is gone. */
     public synchronized Snapshot look() {
+        if (waiting) {
+            return now;
+        }
         Instant at = clock.instant();
         zones.forEach(z -> z.look(at));
         return now = snapshot(at);
     }
 
+    /** Whether anything may go by {@link #now} yet: not while it is still being worked out where everyone was before a restart. */
+    public boolean known() {
+        return known;
+    }
+
+    /** Leaves the readings alone until {@link #goesOn}: where everyone was before a restart is being worked out. */
+    synchronized void waits() {
+        waiting = true;
+        known = false;
+        restart();
+    }
+
+    /**
+     * Goes on from what another one of these made of the recordings. First everyone hears how the home was when the restart was over
+     * ({@code then}), so whoever came in since is an arrival, as if there had been no restart.
+     */
+    void goOnFrom(Presence past, Snapshot then) {
+        synchronized (this) {
+            merged.goOnFrom(past.merged);
+            eyes.clear();
+            eyes.putAll(past.eyes);
+            people = past.people;
+            persons = past.persons;
+            for (int i = 0; i < zones.size(); i++) {
+                zones.get(i).goOnFrom(past.zones.get(i));
+            }
+            now = then;
+            known = true;
+        }
+        listeners.forEach(Runnable::run);
+    }
+
+    /** Only who was resting goes on from {@code past}: too long went by to say anything of the rooms. */
+    synchronized void restingFrom(Presence past) {
+        merged.goOnFrom(past.merged);
+    }
+
+    /** The readings count again. */
+    void goesOn() {
+        FloorPlan.Room said;
+        synchronized (this) {
+            waiting = false;
+            known = true;
+            said = answered;
+            answered = null;
+            now = snapshot(clock.instant());
+            if (said != null) {
+                told(said);
+            }
+        }
+        listeners.forEach(Runnable::run);
+    }
+
     /** Forgets where people were: the next readings are the starting point again. */
-    public synchronized void restart() {
+    private void restart() {
         startedAt = clock.instant();
         for (Zone z : zones) {
             z.heardSince = null;
@@ -1227,6 +1332,9 @@ public class Presence {
      */
     public synchronized Snapshot told(FloorPlan.Room room) {
         Instant at = clock.instant();
+        if (waiting) {
+            answered = room;
+        }
         // Someone a sensor holds at the living room's kitchen end, saying "living room", is there: that end counts for
         // the kitchen too, so they are in both.
         boolean shared = room == FloorPlan.Room.LIVING_ROOM && eyes.values().stream()
@@ -1263,6 +1371,9 @@ public class Presence {
             return;
         }
         synchronized (this) {
+            if (waiting) {
+                return;
+            }
             Instant at = clock.instant();
             eyes.computeIfAbsent(number, Eye::new).take(r, sources.placement(number), roomOf(number), at);
             people = everyone();

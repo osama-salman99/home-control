@@ -53,12 +53,7 @@ public class PastPeople {
         return out;
     }
 
-    /** What is known at {@code at} from the recordings, to go on from ({@link People#goOnFrom}). */
-    People until(long at) {
-        return goThrough(at, 0, new ArrayList<>());
-    }
-
-    private People goThrough(long at, int seconds, List<Then> out) {
+    private void goThrough(long at, int seconds, List<Then> out) {
         int far = (int) ((RUN_UP - CLOSE) / STEP), close = (int) (CLOSE / History.FRAME_MS);
         int all = close + 1 + (int) (seconds * 1000L / History.FRAME_MS);
         Map<Integer, List<History.Frame>> before = new HashMap<>(), last = new HashMap<>();
@@ -80,7 +75,6 @@ public class PastPeople {
                 out.add(new Then(t, people.now(), new HashMap<>(readings), new HashMap<>(places)));
             }
         }
-        return people;
     }
 
     private void look(Map<Integer, List<History.Frame>> from, int i, long t, People people, Map<Integer, Reading> readings,

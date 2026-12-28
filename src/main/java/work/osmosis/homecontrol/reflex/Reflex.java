@@ -160,6 +160,8 @@ public class Reflex implements Handover {
      * after a start): switching on before then sent the level for now over a lit room and its scene.
      */
     static final int HEAR_EVERY = 2, HEAR_LOOKS = 10;
+    /** How long (s) after a start the bedroom's lights may take to be heard before they are gone by as they are. */
+    static final int HEAR_FOR = 20;
     /** Why a room is being kept on with nobody seen: someone is felt in it, still. */
     static final String STILL = "still";
     /** Why a room is being kept on with nobody seen: there are too many people to follow them all. */
@@ -197,6 +199,8 @@ public class Reflex implements Handover {
     private Action lastAction;
     /** The rooms, in the order they are switched. */
     private final List<Zone> zones;
+    /** When what was kept was last read. */
+    private Instant loaded = Instant.EPOCH;
 
     /**
      * A bedroom dimming for whoever lies in it: since when its time counts, from when and from which levels the steps go down, when
@@ -243,6 +247,8 @@ public class Reflex implements Handover {
         /** Why the light is to come back up, while the lights refuse it; and when to ask again. */
         String undimWhy;
         Instant undimNext;
+        /** Whether a switch-on the room is still owed was refused, or waits for its lights to be heard. */
+        boolean owesOn;
         /** Whether the rule dimmed the bedroom to off with someone lying in it: whoever gets up then never put it out themselves. */
         boolean dimmedOut;
 
@@ -300,6 +306,9 @@ public class Reflex implements Handover {
                 if (was != null && next.rose() != was.rose()) {
                     gotUp(now);
                 }
+                if (was == null && owesOn && follows) {
+                    act(true, seen + ", sent again");
+                }
             } else if (was == null || blindWas || was.seen() || next.is() != was.is() || !Objects.equals(next.since(), was.since())) {
                 left(now);
             }
@@ -324,6 +333,7 @@ public class Reflex implements Handover {
             if (act(true, "someone is coming")) {
                 expected = who;
                 due = now.plusSeconds(AHEAD_FOR);
+                save();
                 off = timer.schedule(this::nobodyCame, AHEAD_FOR, TimeUnit.SECONDS);
             } else {
                 cancelRetry();
@@ -377,7 +387,10 @@ public class Reflex implements Handover {
                 }
                 return;
             }
-            undimWhy = null;
+            if (undimWhy != null) {
+                undimWhy = null;
+                save();
+            }
             if (dimNext != null && now.isBefore(dimNext)) {
                 return;
             }
@@ -399,6 +412,7 @@ public class Reflex implements Handover {
                 if (act(false, "dimmed over " + DIM_OVER + " minutes, someone is lying in it")) {
                     dimmedOut = true;
                     litSince = dimNext = null;
+                    save();
                 }
                 return;
             }
@@ -444,6 +458,7 @@ public class Reflex implements Handover {
                 log.info("{} no longer dims: {}", name, why);
             } catch (RuntimeException e) {
                 undimWhy = why;
+                save();
                 undimNext = clock.instant().plusSeconds(RETRY_FIRST);
                 log.warn("Could not bring the {} back up: {}", name.toLowerCase(), e.getMessage());
             }
@@ -462,13 +477,32 @@ public class Reflex implements Handover {
             if (!sleeps()) {
                 return;
             }
+            if (heard() || !now.isBefore(loaded.plusSeconds(HEAR_FOR))) {
+                lookAtLights(now);
+            }
+            if (resting && room.is() == Presence.Is.NOBODY && (room.left() || !now.isBefore(room.felt().plusSeconds(REST_EMPTY)))) {
+                resting = false;
+            }
+        }
+
+        /** What the bedroom's lights say, once they are heard: just after a start a lit room looks dark. */
+        private void lookAtLights(Instant now) {
             if (darkLooked == null || Duration.between(darkLooked, now).toMillis() >= 1000) {
                 darkLooked = now;
-                boolean lit = anyOn();
+                boolean lit = anyOn(), wasOut = dimmedOut, turned = lit ? litSince == null : darkSince == null;
+                Instant from = now;
+                if (lit && litSince == null && darkSince == null) {
+                    // Nothing was kept of it: lit since it was last changed, as the history has it.
+                    long changed = lights.changedAt(name);
+                    from = changed == 0 ? now : Instant.ofEpochMilli(changed);
+                }
                 darkSince = lit ? null : darkSince == null ? now : darkSince;
-                litSince = !lit ? null : litSince == null ? now : litSince;
+                litSince = !lit ? null : litSince == null ? from : litSince;
                 // Just put out, the bulbs may still say they are on.
                 dimmedOut &= !lit || lastAction != null && now.isBefore(lastAction.at().plusSeconds(READY_AFTER));
+                if (turned || dimmedOut != wasOut) {
+                    save();
+                }
                 dims(now);
             }
             boolean empty = room.is() == Presence.Is.NOBODY;
@@ -476,9 +510,6 @@ public class Reflex implements Handover {
             if ((resting || !empty && room.why() != Presence.Why.CROWDED) && (restLooked == null || Duration.between(restLooked, now).toMillis() >= 1000)) {
                 restLooked = now;
                 resting = !anyOn();
-            }
-            if (resting && empty && (room.left() || !now.isBefore(room.felt().plusSeconds(REST_EMPTY)))) {
-                resting = false;
             }
         }
 
@@ -558,6 +589,10 @@ public class Reflex implements Handover {
             }
             cancelOff();
             waits(at, now);
+            if (room.why() == Presence.Why.STILL && !now.isBefore(from.plusSeconds(offAfter))) {
+                // The wait was over before a restart: it was already being kept on for them.
+                keptOn = STILL;
+            }
         }
 
         private void waits(Instant at, Instant now) {
@@ -638,6 +673,7 @@ public class Reflex implements Handover {
                     log.info("{} on: {}; waiting to hear how its lights are first", name, why);
                 }
                 retry = timer.schedule(() -> heardBack(why, looks + 1), HEAR_EVERY, TimeUnit.SECONDS);
+                owes(true);
                 return false;
             }
             if (on && anyOn() && lights.setByHand(name)) {
@@ -690,12 +726,26 @@ public class Reflex implements Handover {
                 if (tries < RETRIES) {
                     long delay = Math.min(RETRY_MOST, (long) RETRY_FIRST << tries);
                     retry = timer.schedule(() -> again(on, why, tries + 1), delay, TimeUnit.SECONDS);
+                    owes(on);
                 }
                 return false;
             }
         }
 
+        private void owes(boolean on) {
+            if (owesOn != on) {
+                owesOn = on;
+                save();
+            }
+        }
+
         void cancelRetry() {
+            owes(false);
+            letGo();
+        }
+
+        /** Stops the timer for a switch the lights refused; the room is still owed it. */
+        void letGo() {
             if (retry != null) {
                 retry.cancel(false);
                 retry = null;
@@ -914,21 +964,19 @@ public class Reflex implements Handover {
     /** The other copy decides from now on; a light counting down to off, or waiting to be sent again, is left to it. */
     @Override
     public synchronized void release() {
+        save();
         zones.forEach(Zone::cancelOff);
-        zones.forEach(Zone::cancelRetry);
+        zones.forEach(Zone::letGo);
     }
 
     @Override
     public synchronized void take() {
-        load();
-        // Where people were is not known to this copy: what is heard next is the starting point again.
-        presence.restart();
         zones.forEach(z -> {
             z.room = null;
             z.resting = z.sleeps();
-            z.darkSince = z.litSince = z.dimNext = null;
-            z.dimmedOut = false;
+            z.dimNext = z.darkLooked = z.restLooked = null;
         });
+        load();
     }
 
     /** Whether each room follows the sensors, by its name. */
@@ -945,6 +993,11 @@ public class Reflex implements Handover {
         Where there = rooms.get(ROOM);
         return new State(living.follows, zone(KITCHEN).follows, offAfter, there.watch().sensorOnline(), there.present(), there.since(),
                 lastAction, living.keptOn, auto(), ahead, rooms);
+    }
+
+    /** Whether the rooms can be gone by: not in the first moments after a restart, while where everyone was is still worked out. */
+    public boolean known() {
+        return presence.known();
     }
 
     /** Called after the state changes, from whichever thread saw it. */
@@ -1048,6 +1101,10 @@ public class Reflex implements Handover {
     /** Something was heard of where people are: every room is looked at again. */
     private void look() {
         synchronized (this) {
+            if (!presence.known()) {
+                // Where everyone was before a restart is still being worked out: the lights stay as they are.
+                return;
+            }
             Presence.Snapshot home = presence.now();
             Instant now = clock.instant();
             boolean changed = false;
@@ -1069,6 +1126,7 @@ public class Reflex implements Handover {
     }
 
     private void load() {
+        loaded = clock.instant();
         if (file == null || !Files.exists(file)) {
             return;
         }
@@ -1081,12 +1139,28 @@ public class Reflex implements Handover {
             offAfter = Math.max(MIN_OFF_AFTER, Math.min(MAX_OFF_AFTER, n.path("offAfter").asInt(DEFAULT_OFF_AFTER)));
             // How a bedroom that was dimming looked before: getting up still brings that back.
             JsonNode d = n.path("dim");
+            zone(BEDROOM).undimWhy = d.path("undim").asString(null);
+            zone(BEDROOM).undimNext = loaded;
             zone(BEDROOM).dim = !d.hasNonNull("look") ? null : new Dim(Instant.EPOCH, Instant.EPOCH, Map.of(), d.path("changed").asLong(),
                     json.treeToValue(d.get("look"), Lights.Look.class), d.path("byHand").asBoolean());
             // What the rule last did in each room, so a deploy's new copy still knows which rooms it lit: the level
             // for the evening reaches only those.
             for (Zone z : zones) {
                 JsonNode a = n.path("rooms").path(z.name);
+                z.owesOn = a.path("owesOn").asBoolean(false);
+                z.dimmedOut = a.path("dimmedOut").asBoolean(false);
+                z.litSince = instant(a, "litSince");
+                z.darkSince = instant(a, "darkSince");
+                z.notAhead.clear();
+                for (Map.Entry<String, JsonNode> from : a.path("notAhead").properties()) {
+                    z.notAhead.put(FloorPlan.Room.valueOf(from.getKey()), Instant.parse(from.getValue().asString()));
+                }
+                Instant until = instant(a, "expectedUntil");
+                if (until != null && until.isAfter(loaded)) {
+                    z.expected = new Presence.Coming(FloorPlan.Room.valueOf(a.path("expectedFrom").asString()), until);
+                    z.due = until;
+                    z.off = timer.schedule(z::nobodyCame, Duration.between(loaded, until).toMillis(), TimeUnit.MILLISECONDS);
+                }
                 String did = a.path("did").asString(""), at = a.path("at").asString("");
                 if (!did.isEmpty() && !at.isEmpty()) {
                     z.lastAction = new Action(did, Instant.parse(at));
@@ -1099,9 +1173,13 @@ public class Reflex implements Handover {
                     }
                 }
             }
-        } catch (IOException | JacksonException | java.time.format.DateTimeParseException e) {
+        } catch (IOException | JacksonException | java.time.format.DateTimeParseException | IllegalArgumentException e) {
             log.warn("Could not read {}; the living room and the kitchen follow the sensor as usual: {}", file, e.getMessage());
         }
+    }
+
+    private static Instant instant(JsonNode n, String field) {
+        return n.hasNonNull(field) ? Instant.parse(n.get(field).asString()) : null;
     }
 
     private void save() {
@@ -1114,8 +1192,30 @@ public class Reflex implements Handover {
             }
             Map<String, Object> rooms = new LinkedHashMap<>();
             for (Zone z : zones) {
+                Map<String, Object> room = new LinkedHashMap<>();
+                // What a restart must not lose and neither the lights nor the recordings can tell.
+                if (z.owesOn) {
+                    room.put("owesOn", true);
+                }
+                if (z.dimmedOut) {
+                    room.put("dimmedOut", true);
+                }
+                if (z.litSince != null) {
+                    room.put("litSince", z.litSince.toString());
+                }
+                if (z.darkSince != null) {
+                    room.put("darkSince", z.darkSince.toString());
+                }
+                if (!z.notAhead.isEmpty()) {
+                    Map<String, String> not = new LinkedHashMap<>();
+                    z.notAhead.forEach((from, until) -> not.put(from.name(), until.toString()));
+                    room.put("notAhead", not);
+                }
+                if (z.expected != null) {
+                    room.put("expectedFrom", z.expected.from().name());
+                    room.put("expectedUntil", z.due.toString());
+                }
                 if (z.lastAction != null) {
-                    Map<String, Object> room = new LinkedHashMap<>();
                     room.put("did", z.lastAction.did());
                     room.put("at", z.lastAction.at().toString());
                     if (z.picked != null && z.pickedEmpty != null) {
@@ -1123,6 +1223,8 @@ public class Reflex implements Handover {
                         room.put("picked", z.picked);
                         room.put("pickedEmpty", z.pickedEmpty.toString());
                     }
+                }
+                if (!room.isEmpty()) {
                     rooms.put(z.name, room);
                 }
             }
@@ -1130,9 +1232,15 @@ public class Reflex implements Handover {
                     "bedroom", zone(BEDROOM).follows, "offAfter", offAfter, "ahead", ahead, "rooms", rooms));
             Dim dim = zone(BEDROOM).dim;
             if (dim != null && dim.look() != null) {
-                all.put("dim", Map.of("look", dim.look(), "changed", dim.changed(), "byHand", dim.byHand()));
+                Map<String, Object> kept = new LinkedHashMap<>(Map.of("look", dim.look(), "changed", dim.changed(), "byHand", dim.byHand()));
+                if (zone(BEDROOM).undimWhy != null) {
+                    kept.put("undim", zone(BEDROOM).undimWhy);
+                }
+                all.put("dim", kept);
             }
-            Files.writeString(file, json.writeValueAsString(all), StandardCharsets.UTF_8);
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.writeString(tmp, json.writeValueAsString(all), StandardCharsets.UTF_8);
+            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             log.warn("Could not keep the policy in {}: {}", file, e.getMessage());
         }

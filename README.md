@@ -73,8 +73,8 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   nobody. One a room's own tracker misses still counts while the range radar beside it feels them. Someone standing at the
   line between two rooms stays in the one they walked into. The trackers lose whoever goes still; they stay where they were for as long as a range radar there feels them
   (`Resting`), and felt or not where nobody gets away unseen: in the bedroom away from its door, elsewhere a metre from every
-  way out the home file names. Felt only through a wall, and not by the sensor closest to the spot, is no second person. So someone asleep, on the couch or standing at the counter is still on the plan, after a restart too: the last half hour of the
-  recordings tells who was there (`StillThere`). A sensor that stops answering is named on the plan
+  way out the home file names. Felt only through a wall, and not by the sensor closest to the spot, is no second person. So someone asleep, on the couch or standing at the counter is still on the plan, after a restart too ("A restart
+  loses nothing", below). A sensor that stops answering is named on the plan
   by its room.
 - **For a 3D planner.** One other site (`HOME_SHARED_WITH`) may read the home with the visitor's own login
   (`home-control:view`), and change nothing. The bulbs are at `/api/planner/lights` and, as a stream,
@@ -229,6 +229,17 @@ at a time: it alone talks to the broker, runs the timers and writes `data/`. A c
 the house waits (`HOME_STANDBY_OTHER`); `POST /actuator/handover` on the local health port then moves the house
 across. If the other copy stops answering, the waiting one takes the house after about 6 seconds. A single copy
 needs none of this.
+
+## A restart loses nothing
+
+Nothing that matters lives only in memory. Who is where, who lies in bed and since when, and which room is being waited
+for are worked out again from the last twelve hours of recordings, by the same rules that work them out live
+(`PastRooms`); then the lights rule goes on from there (`StillThere`). What the recordings cannot tell, such as how a
+room was set by hand or since when it has been lit, is in `data/reflex.json` and `data/daylight.json`, written as it
+changes. A copy that waits for the house goes through the recordings before it says it is up. After more than five
+minutes without the app, anyone may have come or gone, and the first readings are the starting point. `RestartTest`
+starts the app anew at many moments of an evening and expects the very same switches: a new rule that remembers
+something needs its place there.
 
 ## Licence
 
