@@ -34,6 +34,9 @@ import work.osmosis.homecontrol.handover.Standby;
  * A change the bulbs report that nothing here sent is kept as made at the light itself (a remote, a switch, the
  * bulb maker's app), and a bulb that stops or starts answering is kept too, as a switch cutting its power looks
  * like that. Only the copy that has the house writes; a slider dragged on the page becomes one line, not dozens.
+ *
+ * <p>The line still held for the next step of a slider, and which bulbs are still on their way to what this app sent,
+ * are in a small file beside the history, so an app that starts during a fade does not take it for a change by hand.
  */
 @Service
 public class LightLog implements Handover {
@@ -124,8 +127,10 @@ public class LightLog implements Handover {
 
     private final LightGateway gateway;
     private final Path file;
+    /** The line still held and whose changes are ours, for the app that starts next. */
+    private final Path nowFile;
     private final Supplier<Instant> clock;
-    private Standby standby = Standby.alone();
+    private final Standby standby;
     /** Each bulb as last heard, to tell what changed; empty until the house has been heard once. */
     private final Map<String, Light> heard = new HashMap<>();
     /** Until when each bulb's reported changes are ours. */
@@ -135,17 +140,25 @@ public class LightLog implements Handover {
 
     @Autowired
     public LightLog(LightGateway gateway, @Value("${home.lights.history-file:}") String file, Standby standby) {
-        this(gateway, file.isBlank() ? null : Path.of(file), Instant::now);
-        this.standby = standby;
+        this(gateway, file.isBlank() ? null : Path.of(file), Instant::now, standby);
         gateway.listen(this::hear);
     }
 
     /** With no file the history lives only in memory, for as long as a line is held. */
     public LightLog(LightGateway gateway, Path file, Supplier<Instant> clock) {
+        this(gateway, file, clock, Standby.alone());
+    }
+
+    private LightLog(LightGateway gateway, Path file, Supplier<Instant> clock, Standby standby) {
+        this.standby = standby;
+        this.nowFile = file == null ? null : file.resolveSibling(file.getFileName() + ".now");
         this.gateway = gateway;
         this.file = file;
         this.clock = clock;
         trim();
+        if (standby.active()) {
+            pickUp();
+        }
     }
 
     /** A change this app sent to {@code bulbs}. */
@@ -163,10 +176,12 @@ public class LightLog implements Handover {
                     e.brightness() != null ? e.brightness() : pending.brightness(),
                     e.warmth() != null || e.colour() != null ? e.warmth() : pending.warmth(),
                     e.warmth() != null || e.colour() != null ? e.colour() : pending.colour(), null, null, e.user());
+            keepNow();
             return;
         }
         flush();
         pending = e;
+        keepNow();
     }
 
     /** Bulbs this app told the same thing again: what they report next is still ours, and no new line is kept. */
@@ -178,6 +193,7 @@ public class LightLog implements Handover {
     synchronized void again(Collection<String> bulbs, double fade) {
         Instant until = clock.get().plus(OURS).plusMillis(Math.round(fade * 1000));
         bulbs.forEach(b -> ours.merge(b, until, (was, now) -> was.isAfter(now) ? was : now));
+        keepNow();
     }
 
     /** Compares what the house reports with what was heard before, and keeps what nothing here sent. */
@@ -300,7 +316,7 @@ public class LightLog implements Handover {
     @Override
     public synchronized void take() {
         heard.clear();
-        ours.clear();
+        pickUp();
     }
 
     private void flush() {
@@ -308,6 +324,55 @@ public class LightLog implements Handover {
             Event e = pending;
             pending = null;
             write(e);
+            keepNow();
+        }
+    }
+
+    /** What {@link #nowFile} holds: {@code ours} as ms since 1970. */
+    private record Now(Event pending, Map<String, Long> ours) {
+    }
+
+    private void keepNow() {
+        if (nowFile == null || !standby.active()) {
+            // Handed over: the line just written is in the history, and what is ours was kept as it was sent.
+            return;
+        }
+        Map<String, Long> until = new HashMap<>();
+        ours.forEach((b, t) -> until.put(b, t.toEpochMilli()));
+        try {
+            Path tmp = nowFile.resolveSibling(nowFile.getFileName() + ".tmp");
+            if (tmp.toAbsolutePath().getParent() != null) {
+                Files.createDirectories(tmp.toAbsolutePath().getParent());
+            }
+            Files.writeString(tmp, JSON.writeValueAsString(new Now(pending, until)), StandardCharsets.UTF_8);
+            Files.move(tmp, nowFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Could not keep what the lights' history holds back in {}: {}", nowFile, e.getMessage());
+        }
+    }
+
+    /** Goes on from where the copy before stopped. */
+    private void pickUp() {
+        ours.clear();
+        pending = null;
+        if (nowFile == null || !Files.exists(nowFile)) {
+            return;
+        }
+        try {
+            Now n = JSON.readValue(Files.readString(nowFile, StandardCharsets.UTF_8), Now.class);
+            Instant now = clock.get();
+            if (n.ours() != null) {
+                n.ours().forEach((b, t) -> {
+                    if (t != null && t >= now.toEpochMilli()) {
+                        ours.put(b, Instant.ofEpochMilli(t));
+                    }
+                });
+            }
+            // It may have been written just before the stop: a history that ends in it has it.
+            List<Event> kept = n.pending() == null ? List.of() : read();
+            pending = kept.stream().skip(Math.max(0, kept.size() - 5)).anyMatch(e -> e.equals(n.pending())) ? null : n.pending();
+        } catch (IOException | RuntimeException e) {
+            log.warn("Could not read what the lights' history held back in {}: {}", nowFile, e.getMessage());
         }
     }
 

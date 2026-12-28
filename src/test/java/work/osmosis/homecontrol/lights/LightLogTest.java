@@ -203,4 +203,47 @@ class LightLogTest {
         assertThat(all()).extracting(LightLog.Event::user, LightLog.Event::brightness)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple("alice", 60), org.assertj.core.groups.Tuple.tuple(null, 30));
     }
+
+    /** The next copy of the app, on the same file. */
+    private LightLog restarted() {
+        LightLog next = new LightLog(house, dir.resolve("history.jsonl"), () -> now);
+        next.take();
+        next.hear();
+        return next;
+    }
+
+    /** The evening's dim takes half a minute; across a release its last part read as set by hand, and stopped the rule. */
+    @Test
+    void aFadeStillRunningAtARestartIsNotTakenForAChangeByHand() {
+        lights.apply(new Lights.Request("Kitchen", "room", true, 200, null, null, 30.0), LightLog.Source.daylight("evening"));
+        later(Duration.ofSeconds(5));
+        house.set(0, true, 120, true);
+        log.release();
+        now = now.plusSeconds(2);
+        LightLog next = restarted();
+        now = now.plusSeconds(10);
+        house.set(0, true, 180, true);
+        next.hear();
+        assertThat(next.between(0, Long.MAX_VALUE)).extracting(LightLog.Event::source).containsExactly("daylight");
+        assertThat(new Lights(house, next, 30, 10).setByHand("Kitchen")).isFalse();
+
+        // Once it is over, a change is someone's again.
+        now = now.plusSeconds(60);
+        house.set(0, false, 180, true);
+        next.hear();
+        assertThat(new Lights(house, next, 30, 10).setByHand("Kitchen")).isTrue();
+    }
+
+    @Test
+    void theNewestLineSurvivesACrashAndIsKeptOnce() throws Exception {
+        lights.apply(new Lights.Request("Kitchen", "room", true, 80, null, null, null), LightLog.Source.page("iPhone"));
+        // Gone within the three seconds a line is held for the next step of a slider.
+        now = now.plusSeconds(1);
+        log = restarted();
+        assertThat(all()).singleElement().satisfies(e -> assertThat(e.detail()).isEqualTo("iPhone"));
+        later(Duration.ofSeconds(5));
+        log = restarted();
+        assertThat(all()).hasSize(1);
+        assertThat(Files.readAllLines(dir.resolve("history.jsonl"))).hasSize(1);
+    }
 }
