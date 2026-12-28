@@ -76,7 +76,8 @@ import work.osmosis.homecontrol.notify.WebPush;
  * it. It can't be switched off from the page.
  *
  * <p>All of it is kept on the disk, so a copy of the app that starts in the middle of a cycle still knows it
- * began, when, and what the machine's meters read then.
+ * began, when, and what the machine's meters read then; that it ended, when that happened with no app running; and
+ * what was still to be sent to a machine, which goes on its way unless it was asked for more than {@link #OLD_MS} ago.
  */
 @Service
 @org.springframework.context.annotation.DependsOn("homeFile")
@@ -122,6 +123,9 @@ public class Laundry implements Handover {
         /** The program it last ran, and the settings it ran on (the app's key, the machine's word). */
         String lastCourse;
         Map<String, String> lastUses = Map.of();
+        /** While its cycle runs: whether it said it was in its last minutes, and when it should be done. */
+        boolean nearEnd;
+        Long finishAt;
     }
 
     /**
@@ -163,6 +167,12 @@ public class Laundry implements Handover {
      * apart end up just as they do 3 s apart.
      */
     static final long GAP_MS = 500;
+    /** What was still to be sent when the app stopped is sent by the next one only this soon after it was asked for. */
+    static final long OLD_MS = 45_000;
+    /** The app was gone for no longer than this: a cycle found under way that was not there before has just begun. */
+    static final long BRIEF_MS = 5 * 60_000;
+    /** A wash that ended this long before the app was back gets no Rinse+Spin any more: it may have been taken out. */
+    static final long LATE_MS = 10 * 60_000;
     /** The dryer's anti-crease, kept on; a program that won't take it is asked again only after this long. */
     static final String CREASE = "wrinklePrevent";
     static final long CREASE_AGAIN_MS = 10 * 60_000;
@@ -185,8 +195,9 @@ public class Laundry implements Handover {
     int drumCleanEvery = 30;
     /** Whether each machine had a cycle under way, one that had not run out, when it last reported. */
     private final Map<String, Boolean> wasBusy = new HashMap<>();
-    /** Whether each machine's last report while busy said it was in its last minutes. */
-    private final Map<String, Boolean> nearEnd = new HashMap<>();
+    /** The machines not heard from since the file was read, and of those the ones whose last word is too old to go by. */
+    private final Set<String> unheard = new HashSet<>();
+    private final Set<String> unsure = new HashSet<>();
     private final Map<String, Kept> kept = new HashMap<>();
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private boolean rinseAfter = true;
@@ -194,6 +205,9 @@ public class Laundry implements Handover {
     /** What is still to be sent to each machine, in order, and when the last thing went. */
     private final Map<String, Deque<String>> waiting = new HashMap<>();
     private final Map<String, Long> sentAt = new HashMap<>();
+    /** When what is waiting was asked for; kept apart for what an app that stopped had not sent yet. */
+    private final Map<String, Long> askedAt = new HashMap<>();
+    private final Set<String> leftOver = new HashSet<>();
     /** When a machine still holding its ended cycle was told to let go of it. */
     private final Map<String, Long> released = new HashMap<>();
     private final Set<String> timed = new HashSet<>();
@@ -249,6 +263,11 @@ public class Laundry implements Handover {
         if (timer != null) {
             timer.shutdownNow();
         }
+    }
+
+    @Override
+    public synchronized void release() {
+        save();
     }
 
     @Override
@@ -327,7 +346,12 @@ public class Laundry implements Handover {
     }
 
     void changed() {
+        List<String> heard = new ArrayList<>();
         synchronized (this) {
+            if (!standby.active()) {
+                // The other copy hears this too, and deals with it.
+                return;
+            }
             boolean dirty = false;
             long now = clock.get().toEpochMilli();
             for (Machine m : gateway.machines()) {
@@ -342,10 +366,11 @@ public class Laundry implements Handover {
                 wasBusy.put(m.id(), under);
                 Kept k = kept(m.id());
                 Track t = k.track;
+                boolean first = unheard.remove(m.id()), sure = !unsure.remove(m.id());
                 if (under && !Boolean.TRUE.equals(before)) {
                     // A cycle seen starting is kept with the meters' readings; one already under way when this app
                     // first looked is kept too, without a start, so its end still counts after a restart.
-                    boolean seen = Boolean.FALSE.equals(before);
+                    boolean seen = Boolean.FALSE.equals(before) && sure;
                     Machine.Detail d = m.detail();
                     k.track = new Track(seen ? (Long) now : null, null, seen && d != null ? d.energyWh() : null,
                             seen && d != null ? d.waterLitres() : null, m.course());
@@ -366,23 +391,42 @@ public class Laundry implements Handover {
                 // The washer can switch itself off at the end without ever saying "finished": a cycle that stops in
                 // its last minutes ran to its end. One stopped by hand earlier did not.
                 boolean ended = m.state().equals("finished") || m.busy() && !under
-                        || !m.busy() && Boolean.TRUE.equals(nearEnd.get(m.id()));
-                if (under) {
-                    Integer progress = m.detail() == null ? null : m.detail().progress();
-                    nearEnd.put(m.id(), m.minutesLeft() != null && m.minutesLeft() <= 2 || progress != null && progress >= 99);
-                } else {
-                    nearEnd.remove(m.id());
-                }
+                        || !m.busy() && k.nearEnd
+                        // Nor does it say so to an app that was gone for those last minutes.
+                        || !m.busy() && first && k.finishAt != null && now >= k.finishAt - 2 * 60_000;
+                boolean late = first && !m.busy() && k.finishAt != null && now - k.finishAt > LATE_MS;
+                dirty |= ending(m, k, under);
                 if (Boolean.TRUE.equals(before) && ended) {
-                    finished(m, k, t != null && t.course() != null ? t.course() : m.course(), now);
+                    finished(m, k, t != null && t.course() != null ? t.course() : m.course(), now, late);
                     dirty = true;
+                }
+                if (leftOver.contains(m.id())) {
+                    heard.add(m.id());
                 }
             }
             if (follow(now) || dirty) {
                 save();
             }
         }
+        heard.forEach(id -> next(id, true));
         listeners.forEach(Runnable::run);
+    }
+
+    /**
+     * Keeps how near its end a running machine is, for an app that starts after that end; true when it changed. The
+     * end it works out moves by seconds with every report: only a minute or more is a change.
+     */
+    private static boolean ending(Machine m, Kept k, boolean under) {
+        Integer progress = m.detail() == null ? null : m.detail().progress();
+        boolean near = under && (m.minutesLeft() != null && m.minutesLeft() <= 2 || progress != null && progress >= 99);
+        Long at = under && m.state().equals("running") ? m.finishAt() : null;
+        boolean moved = at == null ? k.finishAt != null : k.finishAt == null || Math.abs(at - k.finishAt) >= 60_000;
+        if (near == k.nearEnd && !moved) {
+            return false;
+        }
+        k.nearEnd = near;
+        k.finishAt = moved ? at : k.finishAt;
+        return true;
     }
 
     /**
@@ -411,8 +455,11 @@ public class Laundry implements Handover {
         return true;
     }
 
-    /** A cycle ran to its end: count it, note what is due (telling the phone), and add the Rinse+Spin after a wash. */
-    private void finished(Machine m, Kept k, String course, long now) {
+    /**
+     * A cycle ran to its end: count it, note what is due (telling the phone), and add the Rinse+Spin after a wash,
+     * unless that end was long ago ({@code late}).
+     */
+    private void finished(Machine m, Kept k, String course, long now, boolean late) {
         log.info("The {} has finished", m.id());
         k.total++;
         if (!m.id().equals(WASHER)) {
@@ -436,7 +483,9 @@ public class Laundry implements Handover {
             return;
         }
         String spin = spinOf(k, course);
-        if (!m.remoteStart()) {
+        if (late) {
+            log.info("No Rinse+Spin after this wash: it ended a while ago");
+        } else if (!m.remoteStart()) {
             log.info("No Rinse+Spin after this wash: Smart Control was off");
         } else if (m.busy()) {
             // It still calls itself running: the program goes on once it lets go, never before.
@@ -489,6 +538,11 @@ public class Laundry implements Handover {
             }
             if (m.state().equals("off") || !m.remoteStart()) {
                 giveUp("Smart Control went off");
+                return true;
+            }
+            if (now - f.since() >= 2 * FOLLOW_MS) {
+                // Only after the app was gone meanwhile: the washer may have been emptied since.
+                giveUp("that was too long ago");
                 return true;
             }
             if (f.step().equals("wait") || f.step().equals("release")) {
@@ -589,6 +643,9 @@ public class Laundry implements Handover {
     public void apply(String id, Request r) {
         if (r == null || r.action() == null || !ACTIONS.contains(r.action())) {
             throw new Refused("A machine can be started, paused or stopped, or given a program or a setting");
+        }
+        if (!standby.active()) {
+            throw new IllegalStateException("One moment, the app is updating");
         }
         if (r.action().equals("cleaned") || r.action().equals("rinseAfter")) {
             note(id, r);
@@ -744,7 +801,7 @@ public class Laundry implements Handover {
             // A cycle is under way (pause, stop, or going on after a pause): nothing was waiting for it, and this
             // can't wait either.
             synchronized (this) {
-                waiting.remove(m.id());
+                drop(m.id());
             }
             gateway.tellMachine(m.id(), json.writeValueAsString(commands.get(0)));
             return;
@@ -755,6 +812,10 @@ public class Laundry implements Handover {
                 q.clear();
             }
             together(commands).forEach(c -> q.add(json.writeValueAsString(c)));
+            askedAt.put(m.id(), clock.get().toEpochMilli());
+            leftOver.remove(m.id());
+            kept(m.id());
+            save();
         }
         if (held) {
             letGo(m.id());
@@ -775,6 +836,7 @@ public class Laundry implements Handover {
             }
             released.put(id, now);
             sentAt.put(id, now);
+            save();
         }
         try {
             gateway.tellMachine(id, json.writeValueAsString(Map.of("action", "stop")));
@@ -782,7 +844,7 @@ public class Laundry implements Handover {
         } catch (IllegalStateException e) {
             synchronized (this) {
                 released.remove(id);
-                waiting.getOrDefault(id, new ArrayDeque<>()).clear();
+                drop(id);
             }
             throw e;
         }
@@ -793,48 +855,58 @@ public class Laundry implements Handover {
      * machine that has started a cycle meanwhile, or has gone, gets nothing more. {@code later} is the clock's
      * own call: there is nobody to tell that the house can't be reached.
      */
-    void next(String id, boolean later) {
-        String command;
-        synchronized (this) {
-            Deque<String> q = waiting.get(id);
-            if (q == null || q.isEmpty()) {
-                return;
-            }
-            long now = clock.get().toEpochMilli();
-            long wait = sentAt.getOrDefault(id, Long.MIN_VALUE / 2) + GAP_MS - now;
-            if (wait > 0) {
-                again(id, wait);
-                return;
-            }
-            Machine m = gateway.machines().stream().filter(x -> x.id().equals(id)).findFirst().orElse(null);
-            if (m != null && ranOut(m) && standby.active()
-                    && now - released.getOrDefault(id, Long.MIN_VALUE / 2) < RELEASE_MS) {
-                // Told to let go of its ended cycle, and not there yet.
-                again(id, GAP_MS);
-                return;
-            }
-            // Everything that waits is for a machine between cycles: one that has started gets nothing more.
-            if (m == null || !m.available() || m.busy() || !standby.active()) {
-                log.info("Dropping what was still to be sent to the {}", id);
-                q.clear();
-                return;
-            }
-            command = q.poll();
-            sentAt.put(id, now);
-            if (!q.isEmpty()) {
-                again(id, GAP_MS);
-            }
+    synchronized void next(String id, boolean later) {
+        Deque<String> q = waiting.get(id);
+        // Handed over: what is left is on the disk, and the other copy sends it.
+        if (q == null || q.isEmpty() || !standby.active()) {
+            return;
+        }
+        long now = clock.get().toEpochMilli();
+        long wait = sentAt.getOrDefault(id, Long.MIN_VALUE / 2) + GAP_MS - now;
+        if (wait > 0) {
+            again(id, wait);
+            return;
+        }
+        Machine m = gateway.machines().stream().filter(x -> x.id().equals(id)).findFirst().orElse(null);
+        if (m != null && ranOut(m) && now - released.getOrDefault(id, Long.MIN_VALUE / 2) < RELEASE_MS) {
+            // Told to let go of its ended cycle, and not there yet.
+            again(id, GAP_MS);
+            return;
+        }
+        // Everything that waits is for a machine between cycles: one that has started gets nothing more.
+        if (m == null || !m.available() || m.busy() || leftOver.contains(id) && now - askedAt.getOrDefault(id, 0L) > OLD_MS) {
+            log.info("Dropping what was still to be sent to the {}", id);
+            drop(id);
+            return;
         }
         try {
-            gateway.tellMachine(id, command);
+            gateway.tellMachine(id, q.peek());
         } catch (IllegalStateException e) {
-            synchronized (this) {
-                waiting.getOrDefault(id, new ArrayDeque<>()).clear();
+            if (!standby.active()) {
+                // The house changed hands this very moment: it stays on the disk for the other copy.
+                return;
             }
+            drop(id);
             if (!later) {
                 throw e;
             }
             log.warn("Could not send to the {}: {}", id, e.getMessage());
+            return;
+        }
+        q.poll();
+        sentAt.put(id, now);
+        save();
+        if (!q.isEmpty()) {
+            again(id, GAP_MS);
+        }
+    }
+
+    /** Called with the lock held: nothing more goes to this machine. */
+    private void drop(String id) {
+        leftOver.remove(id);
+        Deque<String> q = waiting.remove(id);
+        if (q != null && !q.isEmpty()) {
+            save();
         }
     }
 
@@ -950,6 +1022,7 @@ public class Laundry implements Handover {
         }
         creaseAsked.put(course, now);
         sentAt.put(m.id(), now);
+        save();
         log.info("Putting the dryer's anti-crease back on");
         send(m.id(), crease());
     }
@@ -1020,7 +1093,7 @@ public class Laundry implements Handover {
 
     /**
      * Called with the lock held (or before anything else runs): what the file says replaces what is in memory.
-     * A cycle still open in the file was under way.
+     * A cycle still open in the file was under way, any other was over.
      */
     private void load() {
         if (file == null || !Files.exists(file)) {
@@ -1030,10 +1103,21 @@ public class Laundry implements Handover {
             JsonNode n = json.readTree(Files.readString(file, StandardCharsets.UTF_8));
             kept.clear();
             follow = null;
+            wasBusy.clear();
+            unheard.clear();
+            unsure.clear();
+            waiting.clear();
+            askedAt.clear();
+            leftOver.clear();
+            released.clear();
+            creaseAsked.clear();
+            Long left = whole(n.path("rules"), "at");
+            boolean brief = left != null && clock.get().toEpochMilli() - left <= BRIEF_MS;
             for (Map.Entry<String, JsonNode> e : n.properties()) {
                 JsonNode t = e.getValue();
                 if (e.getKey().equals("rules")) {
                     rinseAfter = t.path("rinseAfter").asBoolean(true);
+                    t.path("creaseAsked").properties().forEach(c -> creaseAsked.put(c.getKey(), c.getValue().asLong(0)));
                     Long since = whole(t.path("follow"), "since");
                     if (since != null && t.path("follow").path("step").isString()) {
                         JsonNode spin = t.path("follow").path("spin");
@@ -1048,9 +1132,25 @@ public class Laundry implements Handover {
                             t.path("startWh").isNumber() ? (Integer) t.path("startWh").asInt() : null,
                             t.path("startLitres").isNumber() ? (Integer) t.path("startLitres").asInt() : null,
                             t.path("course").isString() ? t.path("course").asString() : null);
-                    if (k.track.open()) {
-                        wasBusy.putIfAbsent(e.getKey(), true);
-                    }
+                }
+                unheard.add(e.getKey());
+                if (k.track != null) {
+                    wasBusy.put(e.getKey(), k.track.open());
+                }
+                if (!brief) {
+                    unsure.add(e.getKey());
+                }
+                k.nearEnd = t.path("nearEnd").asBoolean(false);
+                k.finishAt = whole(t, "finishAt");
+                if (whole(t, "released") != null) {
+                    released.put(e.getKey(), whole(t, "released"));
+                }
+                if (whole(t, "askedAt") != null && !t.path("waiting").isEmpty()) {
+                    Deque<String> q = new ArrayDeque<>();
+                    t.path("waiting").forEach(c -> q.add(c.asString("")));
+                    waiting.put(e.getKey(), q);
+                    askedAt.put(e.getKey(), whole(t, "askedAt"));
+                    leftOver.add(e.getKey());
                 }
                 JsonNode last = t.path("last");
                 if (last.path("course").isString()) {
@@ -1103,10 +1203,29 @@ public class Laundry implements Handover {
                 one.put("total", k.total);
                 one.put("since", k.since);
                 one.put("due", k.due);
+                if (k.nearEnd) {
+                    one.put("nearEnd", true);
+                }
+                if (k.finishAt != null) {
+                    one.put("finishAt", k.finishAt);
+                }
+                if (released.containsKey(id)) {
+                    one.put("released", released.get(id));
+                }
+                Deque<String> q = waiting.get(id);
+                if (q != null && !q.isEmpty()) {
+                    one.put("waiting", q);
+                    one.put("askedAt", askedAt.get(id));
+                }
                 out.put(id, one);
             });
             Map<String, Object> rules = new LinkedHashMap<>();
+            // When this was written: how long nobody watched the machines, for the app that reads it.
+            rules.put("at", clock.get().toEpochMilli());
             rules.put("rinseAfter", rinseAfter);
+            if (!creaseAsked.isEmpty()) {
+                rules.put("creaseAsked", creaseAsked);
+            }
             if (follow != null) {
                 Map<String, Object> f = new LinkedHashMap<>();
                 f.put("step", follow.step());

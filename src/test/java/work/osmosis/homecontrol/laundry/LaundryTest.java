@@ -1148,4 +1148,187 @@ class LaundryTest {
     private static MqttMessage message(String json) {
         return new MqttMessage(json.getBytes(StandardCharsets.UTF_8));
     }
+
+    /** The app stopping and starting again on the same file, with its own view of the machines. */
+    private static Laundry restarted(Fake f, WebPush push, Path file, Instant[] now) {
+        Laundry l = new Laundry(f, push, mock(Ntfy.class), file, () -> now[0]);
+        l.start();
+        return l;
+    }
+
+    private static final String PUT_ON = "washer {\"action\":\"set\",\"path\":\"course/vs/0\"";
+    private static final String SETTINGS = "washer {\"action\":\"set\",\"path\":\"washer/vs/0\"";
+
+    @Test
+    void aPresetsSettingsStillFollowItsProgramAfterARestart(@TempDir Path dir) {
+        Path file = dir.resolve("laundry.json");
+        Instant[] now = {Instant.parse("2026-12-06T14:00:00Z")};
+        Fake f = new Fake();
+        Laundry l = restarted(f, mock(WebPush.class), file, now);
+        f.say("washer", washer("ready", false, 0, 0));
+        l.apply("washer", new Laundry.Request("preset", "hot", null, null));
+        assertThat(f.sent).singleElement().asString().startsWith(PUT_ON);
+
+        // Stopped before the settings' turn came. The next one sends them once it hears the washer, and only once.
+        now[0] = now[0].plusSeconds(20);
+        Fake f2 = new Fake();
+        restarted(f2, mock(WebPush.class), file, now);
+        assertThat(f2.sent).isEmpty();
+        f2.say("washer", washer("ready", false, 0, 0));
+        assertThat(f2.sent).singleElement().asString().startsWith(SETTINGS).contains("\"90\"", "\"1200\"");
+        now[0] = now[0].plusSeconds(5);
+        Fake f3 = new Fake();
+        restarted(f3, mock(WebPush.class), file, now);
+        f3.say("washer", washer("ready", false, 0, 0));
+        assertThat(f3.sent).isEmpty();
+    }
+
+    @Test
+    void whatWasAskedTooLongAgoOrOfAMachineThatRunsByNowIsNotSentAfterARestart(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("laundry.json");
+        Instant[] now = {Instant.parse("2026-12-06T14:00:00Z")};
+        Fake f = new Fake();
+        Laundry l = restarted(f, mock(WebPush.class), file, now);
+        f.say("washer", washer("ready", false, 0, 0));
+        l.apply("washer", new Laundry.Request("preset", "hot", null, null));
+        String left = Files.readString(file);
+        assertThat(left).contains("\"waiting\"");
+
+        Fake running = new Fake();
+        restarted(running, mock(WebPush.class), file, now);
+        running.say("washer", washer("running", true, 0, 0));
+        running.say("washer", washer("ready", true, 0, 0));
+        assertThat(running.sent).isEmpty();
+
+        Files.writeString(file, left);
+        now[0] = now[0].plusSeconds(50);
+        Fake late = new Fake();
+        restarted(late, mock(WebPush.class), file, now);
+        late.say("washer", washer("ready", false, 0, 0));
+        assertThat(late.sent).isEmpty();
+    }
+
+    /** A washer switches itself off in its last minute: an app that was gone just then must still count the wash. */
+    @Test
+    void aCycleThatEndedWhileTheAppWasGoneStillCounts(@TempDir Path dir) {
+        Path file = dir.resolve("laundry.json");
+        Instant[] now = {Instant.parse("2026-12-06T14:00:00Z")};
+        String off = "{\"available\":true,\"state\":\"off\",\"minutesLeft\":163,\"course\":\"Table_02_Course_1C\"}";
+        // Its last minute was seen.
+        Fake f = new Fake();
+        restarted(f, mock(WebPush.class), file, now).apply("washer", new Laundry.Request("rinseAfter", null, null, "off"));
+        f.say("washer", stretch("running", null, 1, 99, "1B", false));
+        Fake f2 = new Fake();
+        Laundry l2 = restarted(f2, mock(WebPush.class), file, now);
+        f2.say("washer", off);
+        assertThat(care(l2, 0).total()).isEqualTo(1);
+
+        // Four minutes to go when the app stopped, for five.
+        f2.machines.put("washer", Machine.parse("washer", stretch("running", "spin", 4, 90, "1B", false).getBytes(StandardCharsets.UTF_8),
+                now[0].toEpochMilli()));
+        f2.listener.run();
+        now[0] = now[0].plusSeconds(300);
+        Fake f3 = new Fake();
+        Laundry l3 = restarted(f3, mock(WebPush.class), file, now);
+        f3.say("washer", off);
+        assertThat(care(l3, 0).total()).isEqualTo(2);
+
+        // An hour to go: off by now means someone stopped it.
+        f3.machines.put("washer", Machine.parse("washer", stretch("running", "wash", 60, 20, "1B", false).getBytes(StandardCharsets.UTF_8),
+                now[0].toEpochMilli()));
+        f3.listener.run();
+        now[0] = now[0].plusSeconds(300);
+        Fake f4 = new Fake();
+        Laundry l4 = restarted(f4, mock(WebPush.class), file, now);
+        f4.say("washer", off);
+        assertThat(care(l4, 0).total()).isEqualTo(2);
+    }
+
+    @Test
+    void aWashThatEndedLongBeforeTheAppWasBackGetsNoRinseAndSpin(@TempDir Path dir) {
+        for (int minutes : new int[] {5, 120}) {
+            Path file = dir.resolve("laundry-" + minutes + ".json");
+            Instant[] now = {Instant.parse("2026-12-06T14:00:00Z")};
+            Fake f = new Fake();
+            Laundry l = restarted(f, mock(WebPush.class), file, now);
+            f.machines.put("washer", Machine.parse("washer", stretch("running", "spin", 4, 90, "1B", true).getBytes(StandardCharsets.UTF_8),
+                    now[0].toEpochMilli()));
+            f.listener.run();
+            now[0] = now[0].plusSeconds(minutes * 60L);
+            Fake f2 = new Fake();
+            Laundry l2 = restarted(f2, mock(WebPush.class), file, now);
+            f2.say("washer", wash("ready", "1B", true));
+            assertThat(care(l2, 0).total()).isEqualTo(1);
+            assertThat(f2.sent).as("back after %s minutes", minutes).hasSize(minutes == 5 ? 1 : 0);
+
+            // The same for one that had its program and only waited for the start.
+            if (minutes == 5) {
+                now[0] = now[0].plusSeconds(7200);
+                Fake f3 = new Fake();
+                restarted(f3, mock(WebPush.class), file, now);
+                f3.say("washer", wash("ready", Laundry.RINSE_SPIN, true));
+                assertThat(f3.sent).isEmpty();
+            }
+        }
+    }
+
+    /** It says "running, two minutes left" for half an hour after its end, without the 100% on some programs. */
+    @Test
+    void aMachineAtTheEndOfItsCycleIsNotCountedAgainAfterARestart(@TempDir Path dir) {
+        Path file = dir.resolve("laundry.json");
+        Instant[] now = {Instant.parse("2026-12-06T14:00:00Z")};
+        Fake f = new Fake();
+        Laundry l = restarted(f, mock(WebPush.class), file, now);
+        f.say("dryer", stretch("running", "dry", 20, 80, "51", false));
+        f.say("dryer", stretch("running", null, 1, 100, "51", false));
+        f.say("dryer", stretch("running", null, 1, 99, "51", false));
+        assertThat(care(l, 0).total()).isEqualTo(1);
+        l.release();
+        Fake f2 = new Fake();
+        Laundry l2 = restarted(f2, mock(WebPush.class), file, now);
+        f2.say("dryer", stretch("running", null, 1, 99, "51", false));
+        f2.say("dryer", stretch("finished", null, 1, 100, "51", false));
+        assertThat(care(l2, 0).total()).isEqualTo(1);
+    }
+
+    @Test
+    void aCycleThatBeganDuringARestartHasItsStart(@TempDir Path dir) {
+        Path file = dir.resolve("laundry.json");
+        Instant[] now = {Instant.parse("2026-12-06T14:00:00Z")};
+        Fake f = new Fake();
+        Laundry l = restarted(f, mock(WebPush.class), file, now);
+        f.say("washer", washer("running", false, 1000, 1000));
+        f.say("washer", washer("finished", false, 1500, 2000));
+        l.release();
+        now[0] = now[0].plusSeconds(20);
+        Fake f2 = new Fake();
+        Laundry l2 = restarted(f2, mock(WebPush.class), file, now);
+        f2.say("washer", washer("running", false, 1500, 2000));
+        assertThat(l2.machines().get(0).cycle().startedAt()).isEqualTo(now[0].toEpochMilli());
+
+        // Gone for an hour: when it began is not known, so nothing is made up.
+        f2.say("washer", washer("finished", false, 1500, 2000));
+        l2.release();
+        now[0] = now[0].plusSeconds(3600);
+        Fake f3 = new Fake();
+        Laundry l3 = restarted(f3, mock(WebPush.class), file, now);
+        f3.say("washer", washer("running", false, 1900, 2000));
+        assertThat(l3.machines().get(0).cycle()).isNull();
+    }
+
+    @Test
+    void aDryerThatWontKeepItsAntiCreaseIsNotAskedAgainAfterEveryRestart(@TempDir Path dir) {
+        Path file = dir.resolve("laundry.json");
+        Instant[] now = {Instant.parse("2026-12-06T14:00:00Z")};
+        String off = "{\"available\":true,\"state\":\"ready\",\"course\":\"Table_03_Course_51\",\"settings\":{\"wrinklePrevent\":\"Off\"}}";
+        Fake f = new Fake();
+        restarted(f, mock(WebPush.class), file, now);
+        f.say("dryer", off);
+        assertThat(f.sent).hasSize(1);
+        now[0] = now[0].plusSeconds(60);
+        Fake f2 = new Fake();
+        restarted(f2, mock(WebPush.class), file, now);
+        f2.say("dryer", off);
+        assertThat(f2.sent).isEmpty();
+    }
 }
