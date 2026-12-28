@@ -210,6 +210,11 @@ public final class Zigbee2Mqtt {
         return bulbs.containsKey(name);
     }
 
+    /** Whether Zigbee2MQTT calls {@code name} offline. */
+    synchronized boolean isAway(String name) {
+        return Boolean.FALSE.equals(online.get(name));
+    }
+
     /** The bulbs of room {@code name}; empty for a bulb or an unknown name. */
     public synchronized List<String> members(String name) {
         return rooms.getOrDefault(name, List.of());

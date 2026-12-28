@@ -85,6 +85,15 @@ home:
     # The look each dark bulb keeps for when it next comes on: picked on the page in a room that follows the sensors,
     # which alone switch its lights. Kept next to the jar so a release does not lose it. Empty to keep it in memory.
     held-file: data/lights-held.json
+    # Orders a bulb has not taken yet (it had no power, or a message to it failed), for the app that starts next: they
+    # still reach it once it answers, unless something newer was asked. Empty to forget them at a stop.
+    orders-file: data/lights-orders.json
+    # What each bulb was told in the last seconds, left by a copy that hands the house over so the next one still
+    # checks that the bulbs show it. Empty to leave nothing.
+    wants-file: data/lights-wants.json
+    # The last network map (how well the bulbs hear each other), so each light's signal is there right after a start.
+    # Empty to wait for a new one.
+    network-map-file: data/network-map.json
     # How long each order to the lights took (first steps, sent, heard back from the hub) and every resend, one line
     # each, kept next to the jar for studying response times; written by a thread of its own so no order waits on it.
     # Renamed to .old past 20 MB. Empty to keep none.

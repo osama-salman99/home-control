@@ -1,5 +1,10 @@
 package work.osmosis.homecontrol.lights;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -23,6 +28,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+import work.osmosis.homecontrol.handover.Handover;
 
 /**
  * Every change passes through here before it reaches the house: the bulb or room must be one the house
@@ -35,7 +43,7 @@ import org.springframework.stereotype.Service;
  * and comes on in it the next time anything switches it on.
  */
 @Service
-public class Lights {
+public class Lights implements Handover {
 
     /** What the page asks for. Null fields are left as they are. */
     public record Request(String target, String kind, Boolean on, Integer brightness, Integer warmth,
@@ -74,7 +82,9 @@ public class Lights {
      * colour messages still on their way could arrive after it and leave some bulbs on the scene before, as if the
      * lights kept changing by themselves. So each bulb's last order is kept for a few seconds, and
      * a bulb still not showing it then is sent it again, twice at most, and only for ten seconds after its fade, so a
-     * switch or the bulb maker's app used later is never fought. What it reports back still counts as ours.
+     * switch or the bulb maker's app used later is never fought. What it reports back still counts as ours. A copy
+     * that hands the house over leaves these orders on the disk, and the next one checks them for what is left of
+     * those seconds.
      */
     /** How long after an order a bulb is first checked, the gap between tries, the last check, and how many tries. */
     static final long SETTLE_FROM = 4000, SETTLE_GAP = 3000, SETTLE_UNTIL = 10_000;
@@ -149,6 +159,53 @@ public class Lights {
 
     private final Map<String, Want> wants = new ConcurrentHashMap<>();
     private ScheduledExecutorService settler;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    /** Where the last orders are left for the next copy; nowhere unless given. */
+    private volatile Path wantsFile;
+
+    @Autowired(required = false)
+    void setWantsFile(@Value("${home.lights.wants-file:}") String file) {
+        this.wantsFile = file.isBlank() ? null : Path.of(file);
+    }
+
+    @Override
+    public void release() {
+        Path file = wantsFile;
+        if (file == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Map<String, Want> left = new LinkedHashMap<>(wants);
+        left.values().removeIf(w -> now - w.at() > SETTLE_UNTIL);
+        try {
+            if (file.toAbsolutePath().getParent() != null) {
+                Files.createDirectories(file.toAbsolutePath().getParent());
+            }
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.writeString(tmp, JSON.writeValueAsString(left), StandardCharsets.UTF_8);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Could not leave the lights' last orders in {}: {}", file, e.getMessage());
+        }
+        wants.clear();
+    }
+
+    @Override
+    public void take() {
+        wants.clear();
+        Path file = wantsFile;
+        if (file == null || !Files.exists(file)) {
+            return;
+        }
+        try {
+            wants.putAll(JSON.readValue(Files.readString(file, StandardCharsets.UTF_8), new TypeReference<Map<String, Want>>() {
+            }));
+            long now = System.currentTimeMillis();
+            wants.values().removeIf(w -> now - w.at() > SETTLE_UNTIL);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Could not read the lights' last orders in {}: {}", file, e.getMessage());
+        }
+    }
 
     private final LightGateway gateway;
     private final LightLog history;
@@ -318,6 +375,8 @@ public class Lights {
 
     @PostConstruct
     void startSettling() {
+        // Started again within those few seconds; a copy that waits beside another reads them when it takes the house.
+        take();
         settler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "lights-settle");
             t.setDaemon(true);

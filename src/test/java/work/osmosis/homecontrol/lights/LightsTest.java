@@ -336,4 +336,25 @@ class LightsTest {
         assertThat(lights.settle(t + 4600)).isEmpty();
         assertThat(lights.settle(t + 7600)).isEmpty();
     }
+
+    /** The room goes off as one message, and a bulb that missed it is told again: also by the copy that takes over. */
+    @Test
+    void aBulbThatMissedAnOrderIsToldAgainByTheNextCopy(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        SlowKitchen k = new SlowKitchen();
+        String file = dir.resolve("wants.json").toString();
+        Lights old = new Lights(k, 30, 10);
+        old.setWantsFile(file);
+        long t = System.currentTimeMillis();
+        old.scene(new Lights.SceneRequest("Kitchen", "room", "blossom"), PAGE);
+        k.queue.removeIf(m -> m.getKey().equals("Kitchen 3"));
+        k.landAll();
+        old.release();
+        Lights next = new Lights(k, 30, 10);
+        next.setWantsFile(file);
+        next.take();
+        assertThat(old.settle(t + 4600)).isEmpty();
+        assertThat(next.settle(t + 4600)).containsExactly("Kitchen 3");
+        k.landAll();
+        assertThat(next.settle(t + 8000)).isEmpty();
+    }
 }

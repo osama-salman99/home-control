@@ -552,4 +552,140 @@ class MqttGatewayTest {
     private static void hear(MqttGateway gw, String topic, String payload) {
         gw.messageArrived("zigbee2mqtt/" + topic, new MqttMessage(payload.getBytes(StandardCharsets.UTF_8)));
     }
+
+    /** A copy of the app on the files in {@code dir}, that has just taken the house and heard which bulbs there are. */
+    private static MqttGateway onFiles(java.nio.file.Path dir, List<String> sent) throws Exception {
+        Standby standby = mock(Standby.class);
+        when(standby.active()).thenReturn(true);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), 1, standby);
+        gw.setFiles(dir.resolve("orders.json").toString(), dir.resolve("map.json").toString());
+        MqttAsyncClient client = mock(MqttAsyncClient.class);
+        when(client.isConnected()).thenReturn(true);
+        when(client.disconnect(anyLong())).thenReturn(mock(IMqttToken.class));
+        when(client.publish(anyString(), any(byte[].class), anyInt(), anyBoolean())).thenAnswer(i -> {
+            String topic = i.getArgument(0);
+            String body = new String((byte[]) i.getArgument(1), StandardCharsets.UTF_8);
+            if (topic.endsWith("/set") && !body.contains("execute_if_off")) {
+                sent.add(topic + " " + body);
+            }
+            return null;
+        });
+        Field f = MqttGateway.class.getDeclaredField("client");
+        f.setAccessible(true);
+        f.set(gw, client);
+        gw.take();
+        hear(gw, "bridge/devices", Zigbee2MqttTest.DEVICES);
+        hear(gw, "bridge/groups", Zigbee2MqttTest.GROUPS);
+        return gw;
+    }
+
+    /** Switched off while one bulb was silent: that bulb is switched off when it answers, by whichever copy hears it. */
+    @Test
+    void anOrderABulbMissedReachesItAfterARestart(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        for (boolean crash : new boolean[] {false, true}) {
+            List<String> sent = new ArrayList<>(), next = new ArrayList<>(), third = new ArrayList<>();
+            MqttGateway gw = onFiles(dir, sent);
+            hear(gw, "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
+            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
+            hear(gw, "bridge/logging", FAILED_GET);
+            if (crash) {
+                Thread.sleep(MqttGateway.KEEP_AFTER_MS + 300);
+            } else {
+                gw.release();
+            }
+            gw.stop();
+
+            MqttGateway b = onFiles(dir, next);
+            assertThat(next).isEmpty();
+            hear(b, "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
+            assertThat(next).as("crash %s", crash).singleElement().asString().startsWith("zigbee2mqtt/Kitchen 1/set").contains("OFF");
+            b.release();
+            b.stop();
+
+            // It took it: the copy after that sends nothing.
+            MqttGateway c = onFiles(dir, third);
+            hear(c, "Kitchen 1", "{\"state\":\"OFF\"}");
+            assertThat(third).isEmpty();
+            c.stop();
+        }
+    }
+
+    /** Never a light that switches by itself: what is older than a minute goes only to a bulb silent ever since. */
+    @Test
+    void anOldOrderLeftByAStoppedAppGoesOnlyToABulbThatWasSilentAllAlong(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        java.nio.file.Path file = dir.resolve("orders.json");
+        String left = "{\"last\":{},\"left\":{\"Kitchen 1\":{\"change\":{\"on\":false},\"at\":%d}}}";
+        long tenMinutes = System.currentTimeMillis() - 600_000, fiveHours = System.currentTimeMillis() - 5 * 3_600_000L;
+        String on = "{\"state\":\"ON\",\"brightness\":200}";
+
+        java.nio.file.Files.writeString(file, left.formatted(tenMinutes));
+        List<String> sent = new ArrayList<>();
+        MqttGateway heard = onFiles(dir, sent);
+        hear(heard, "Kitchen 1", on);
+        assertThat(sent).as("it answers: someone may have set it since").isEmpty();
+        heard.stop();
+
+        java.nio.file.Files.writeString(file, left.formatted(tenMinutes));
+        MqttGateway newer = onFiles(dir, sent);
+        hear(newer, "Kitchen 1/availability", "{\"state\":\"offline\"}");
+        newer.send("Kitchen 1", new Change(null, 90, null, null, 0.5));
+        int n = sent.size();
+        hear(newer, "Kitchen 1/availability", "{\"state\":\"online\"}");
+        hear(newer, "Kitchen 1", on);
+        assertThat(sent).as("something newer was asked").hasSize(n).noneMatch(m -> m.contains("OFF"));
+        newer.stop();
+
+        sent.clear();
+        java.nio.file.Files.writeString(file, left.formatted(fiveHours));
+        MqttGateway late = onFiles(dir, sent);
+        hear(late, "Kitchen 1/availability", "{\"state\":\"offline\"}");
+        hear(late, "Kitchen 1", on);
+        assertThat(sent).as("hours ago").isEmpty();
+        late.stop();
+
+        java.nio.file.Files.writeString(file, left.formatted(tenMinutes));
+        MqttGateway silent = onFiles(dir, sent);
+        hear(silent, "Kitchen 1/availability", "{\"state\":\"offline\"}");
+        hear(silent, "Kitchen 1/availability", "{\"state\":\"online\"}");
+        hear(silent, "Kitchen 1", on);
+        assertThat(sent).singleElement().asString().startsWith("zigbee2mqtt/Kitchen 1/set").contains("OFF");
+        silent.stop();
+    }
+
+    /** A theme's switch-on waits up to half a second for its colours: a release just then left the room dark. */
+    @Test
+    void aSwitchOnStillWaitingGoesBeforeTheHouseIsHandedOver(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = onFiles(dir, sent);
+        hear(gw, "Kitchen 1", DARK);
+        gw.send("Kitchen 1", new Change(true, 200, null, "#ff0000", 0.5));
+        assertThat(sent).isNotEmpty().noneMatch(m -> m.contains("\"ON\""));
+        gw.release();
+        assertThat(sent).last().asString().contains("\"ON\"");
+        gw.stop();
+    }
+
+    @Test
+    void theLightsSignalIsThereRightAfterARestart(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        MqttGateway gw = onFiles(dir, new ArrayList<>());
+        hear(gw, "bridge/response/networkmap", MeshTest.exampleMap());
+        Integer signal = gw.house().light("Kitchen 1").signal();
+        assertThat(signal).isNotNull();
+        for (int i = 0; i < 50 && !java.nio.file.Files.exists(dir.resolve("map.json")); i++) {
+            Thread.sleep(20);
+        }
+        gw.stop();
+
+        MqttGateway next = onFiles(dir, new ArrayList<>());
+        assertThat(next.house().light("Kitchen 1").signal()).isEqualTo(signal);
+        next.stop();
+
+        // A map from before the last time it would have been read again is not shown as today's.
+        java.nio.file.Files.setLastModifiedTime(dir.resolve("map.json"),
+                java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 7 * 3_600_000L));
+        MqttGateway later = onFiles(dir, new ArrayList<>());
+        assertThat(later.house().light("Kitchen 1").signal()).isNull();
+        later.stop();
+    }
 }

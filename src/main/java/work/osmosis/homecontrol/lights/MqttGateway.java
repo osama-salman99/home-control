@@ -2,7 +2,11 @@ package work.osmosis.homecontrol.lights;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -34,6 +38,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.ObjectMapper;
 import work.osmosis.homecontrol.backup.BackupGateway;
 import work.osmosis.homecontrol.backup.BackupWifi;
 import work.osmosis.homecontrol.handover.Handover;
@@ -131,6 +136,24 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     private final Map<String, Order> last = new HashMap<>();
     /** Orders sent to a bulb that was still silent: sent again the next time it is heard from. */
     private final Map<String, Change> owed = new HashMap<>();
+    /**
+     * Orders the copy before had not got to a bulb, by bulb, until that bulb is heard from. One no older than
+     * {@link #MISSED_MS} then goes. An older one, up to {@link #LEFT_MS}, goes only to a bulb that has been silent all
+     * along ({@link #silent}): any other was heard while no copy listened, and may have been set since by someone.
+     */
+    private final Map<String, Order> left = new HashMap<>();
+    /** Of those, the bulbs Zigbee2MQTT called offline, or could not reach, on this connection. */
+    private final Set<String> silent = new HashSet<>();
+    static final long LEFT_MS = Held.KEEP.toMillis();
+    /** How soon after an order the orders are on the disk, for an app that crashes. */
+    static final long KEEP_AFTER_MS = 1000;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    /** Where the orders above are kept, and the last network map; nowhere unless given. */
+    private volatile Path ordersFile, mapFile;
+    /** This copy has the house, so the orders' file is its to write; and whether a write is on its way. */
+    private boolean mine, keeping;
+    /** When the network map was last read, and last asked for. */
+    private volatile long mapAt, mapAsked;
     /** How long orders are held for a bulb that cannot be reached (a field so a test can shorten it). */
     long holdMs = HOLD_MS;
     /** Orders whose first steps (see {@link Zigbee2Mqtt#firstSteps}) are on their way, by the name they go to. */
@@ -183,6 +206,115 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     }
 
     record Order(Change change, long at) {
+    }
+
+    /** The orders' file: what each bulb was sent last, within {@link #MISSED_MS}, and what has not reached it. */
+    record Kept(Map<String, Order> last, Map<String, Order> left) {
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setFiles(@Value("${home.lights.orders-file:}") String orders, @Value("${home.lights.network-map-file:}") String map) {
+        this.ordersFile = orders.isBlank() ? null : Path.of(orders);
+        this.mapFile = map.isBlank() ? null : Path.of(map);
+    }
+
+    /** Goes on with the orders the copy before left, and with the last network map while it is no older than a new one would be. */
+    private void pickUp() {
+        synchronized (orders) {
+            mine = true;
+            left.clear();
+            silent.clear();
+            Path file = ordersFile;
+            if (file != null && Files.exists(file)) {
+                try {
+                    Kept k = JSON.readValue(Files.readString(file, StandardCharsets.UTF_8), Kept.class);
+                    long now = System.currentTimeMillis();
+                    k.last().forEach((b, o) -> {
+                        if (now - o.at() <= MISSED_MS) {
+                            last.put(b, o);
+                        }
+                    });
+                    k.left().forEach((b, o) -> {
+                        if (now - o.at() <= LEFT_MS) {
+                            left.put(b, o);
+                        }
+                    });
+                } catch (IOException | RuntimeException e) {
+                    log.warn("Could not read the orders bulbs still have to take in {}: {}", file, e.getMessage());
+                }
+            }
+        }
+        Path map = mapFile;
+        if (map != null && !model.knowsTheMesh() && Files.exists(map)) {
+            try {
+                long at = Files.getLastModifiedTime(map).toMillis();
+                if (System.currentTimeMillis() - at < TimeUnit.HOURS.toMillis(MAP_HOURS)) {
+                    model.accept(Zigbee2Mqtt.NETWORK_MAP_REPLY, Files.readAllBytes(map));
+                    mapAt = at;
+                }
+            } catch (IOException | RuntimeException e) {
+                log.warn("Could not read the network map in {}: {}", map, e.getMessage());
+            }
+        }
+    }
+
+    /** Writes the orders within {@link #KEEP_AFTER_MS}; called with {@link #orders} held. */
+    private void keepSoon() {
+        if (ordersFile == null || !mine || keeping) {
+            return;
+        }
+        keeping = true;
+        schedule(() -> {
+            synchronized (orders) {
+                keeping = false;
+                keepOrders();
+            }
+        }, KEEP_AFTER_MS);
+    }
+
+    /** Called with {@link #orders} held. */
+    private void keepOrders() {
+        if (ordersFile == null || !mine) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Map<String, Order> sent = new HashMap<>(last), waits = new HashMap<>(left);
+        sent.values().removeIf(o -> now - o.at() > MISSED_MS);
+        for (Map<String, Change> m : List.of(owed, held)) {
+            m.forEach((b, c) -> waits.put(b, new Order(c, last.containsKey(b) ? last.get(b).at() : now)));
+        }
+        write(ordersFile, JSON.writeValueAsBytes(new Kept(sent, waits)));
+    }
+
+    private static void write(Path file, byte[] bytes) {
+        try {
+            if (file.toAbsolutePath().getParent() != null) {
+                Files.createDirectories(file.toAbsolutePath().getParent());
+            }
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.write(tmp, bytes);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            log.warn("Could not write {}: {}", file, e.getMessage());
+        }
+    }
+
+    /** {@code bulb} said how it is: what the copy before could not get to it joins what it is owed, or is out of date. */
+    private void heardAgain(String bulb) {
+        synchronized (orders) {
+            long now = System.currentTimeMillis();
+            if (left.isEmpty() || !left.containsKey(bulb) || echo(bulb, now)) {
+                return;
+            }
+            Order o = left.remove(bulb);
+            boolean all = silent.remove(bulb);
+            if (now - o.at() <= MISSED_MS || all && now - o.at() <= LEFT_MS) {
+                (failing.containsKey(bulb) ? held : owed).merge(bulb, o.change(), (h, c) -> then(c, h));
+            } else {
+                log.info("Dropping an order {} never took: it was heard since", bulb);
+            }
+            keepSoon();
+        }
     }
 
     /**
@@ -317,8 +449,16 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             setLink(Link.UNREACHABLE);
             return;
         }
+        if (standby.active()) {
+            pickUp();
+        }
         timer.scheduleWithFixedDelay(this::connect, 0, RETRY_SECONDS, TimeUnit.SECONDS);
-        timer.scheduleWithFixedDelay(this::askNetworkMap, MAP_HOURS, MAP_HOURS, TimeUnit.HOURS);
+        // By the map's own age, which a restart does not change.
+        timer.scheduleWithFixedDelay(() -> {
+            if (System.currentTimeMillis() - Math.max(mapAt, mapAsked) >= TimeUnit.HOURS.toMillis(MAP_HOURS)) {
+                askNetworkMap();
+            }
+        }, 10, 10, TimeUnit.MINUTES);
     }
 
     /** Asks for the network map, for each light's signal; only the copy that holds the house asks. */
@@ -329,6 +469,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         }
         try {
             publish(base + "/" + Zigbee2Mqtt.NETWORK_MAP, Zigbee2Mqtt.askNetworkMap());
+            mapAsked = System.currentTimeMillis();
         } catch (IllegalStateException e) {
             log.debug("Could not ask for the network map: {}", e.getMessage());
         }
@@ -388,12 +529,27 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         return true;
     }
 
-    /** Lets go of the hub, and forgets what it said, as if the connection had dropped. */
+    /**
+     * Lets go of the hub, and forgets what it said, as if the connection had dropped. Orders still waiting for their
+     * first steps go before that; those a bulb has not taken are left for the other copy.
+     */
     @Override
     public void release() {
         MqttAsyncClient c = client;
         if (c == null) {
             return;
+        }
+        synchronized (orders) {
+            try {
+                while (c.isConnected() && !waiting.isEmpty()) {
+                    finish(waiting.keySet().iterator().next(), false);
+                }
+            } catch (IllegalStateException e) {
+                log.debug("Could not send the orders still waiting: {}", e.getMessage());
+            }
+            keepOrders();
+            // From here on the file is the other copy's.
+            mine = false;
         }
         try {
             if (c.isConnected()) {
@@ -415,6 +571,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     /** Connects at once rather than at the next retry. */
     @Override
     public void take() {
+        pickUp();
         timer.execute(this::connect);
     }
 
@@ -514,9 +671,27 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 failed(bulb);
             }
         } else if (model.isBulb(sub)) {
+            if (!message.isRetained()) {
+                heardAgain(sub);
+            }
             answered(sub);
         }
         Zigbee2Mqtt.Heard heard = model.accept(sub, message.getPayload());
+        if (sub.endsWith("/availability")) {
+            String bulb = sub.substring(0, sub.length() - "/availability".length());
+            synchronized (orders) {
+                if (left.containsKey(bulb) && model.isAway(bulb)) {
+                    silent.add(bulb);
+                }
+            }
+        } else if (sub.equals(Zigbee2Mqtt.NETWORK_MAP_REPLY) && heard == Zigbee2Mqtt.Heard.CHANGED) {
+            mapAt = System.currentTimeMillis();
+            Path map = mapFile;
+            if (map != null) {
+                byte[] reply = message.getPayload();
+                timer.execute(() -> write(map, reply));
+            }
+        }
         if (!sub.contains("/") && message.getPayload().length > 0) {
             // A bulb's or a room's state: Zigbee2MQTT says it once it has sent all of a message to it.
             heardAt(sub);
@@ -559,7 +734,9 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 last.merge(b, new Order(change, now), (o, n) -> now - o.at() <= MISSED_MS
                         ? new Order(then(o.change(), n.change()), now) : n);
                 owed.remove(b);
+                left.remove(b);
             }
+            keepSoon();
             if (failing.containsKey(name)) {
                 held.merge(name, change, MqttGateway::then);
                 done(name, "held", now);
@@ -999,6 +1176,10 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         }
         long now = System.currentTimeMillis();
         synchronized (orders) {
+            if (left.containsKey(bulb)) {
+                silent.add(bulb);
+            }
+            keepSoon();
             if (failing.put(bulb, now) == null) {
                 log.info("{} did not take a message: holding its orders until it answers", bulb);
                 // What it was last told may be what it missed: it gets that again when it answers.
@@ -1021,6 +1202,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             if (!failing.containsKey(bulb)) {
                 Change c = owed.remove(bulb);
                 if (c != null) {
+                    keepSoon();
                     log.info("{} answers again: sending its last order once more", bulb);
                     publishQuietly(bulb, c);
                 }
@@ -1028,6 +1210,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             }
             failing.remove(bulb);
             sendHeld(bulb, "answers again");
+            keepSoon();
         }
     }
 
@@ -1042,6 +1225,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             if (c != null) {
                 // Most likely lost too: it goes again the moment the bulb is heard from.
                 owed.put(bulb, c);
+                keepSoon();
             }
         }
     }
@@ -1080,6 +1264,9 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             roomSent.clear();
             last.clear();
             owed.clear();
+            left.clear();
+            silent.clear();
+            keepOrders();
             waiting.values().forEach(w -> {
                 cancel(w);
             });
