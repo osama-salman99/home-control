@@ -4905,7 +4905,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function offIn(room, named) {
     var mine = reflex && reflex.rooms && reflex.rooms[room];
     var at = mine && !mine.present && !mine.keptOn && mine.offAt ? Date.parse(mine.offAt) : NaN;
-    var left = Math.ceil((at - Date.now()) / 1000);
+    // The bedroom dims to off while someone lies in it: that count is in minutes.
+    var dims = !(at > Date.now()) && !!(mine && mine.dimsTill);
+    var left = Math.ceil(((dims ? Date.parse(mine.dimsTill) : at) - Date.now()) / 1000);
     if (!(left > 0)) { return ''; }
     if (!offTicker) {
       // Ticks only while a count is showing; each tick repaints just the cards' status lines.
@@ -4914,7 +4916,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         if (!document.hidden) { render(); }
       }, 1000);
     }
-    var text = left >= 60 ? Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2) : left + ' s';
+    var text = dims ? Math.ceil(left / 60) + ' min' : left >= 60 ? Math.floor(left / 60) + ':' + ('0' + left % 60).slice(-2) : left + ' s';
     return '<span class="tag off-in" role="timer" aria-label="Lights off in ' + esc(text) + '">' + TIMER + (named ? 'Auto, off in ' : 'Off in ') + esc(text) + '</span>';
   }
 

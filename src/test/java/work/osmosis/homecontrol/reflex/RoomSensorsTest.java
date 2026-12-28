@@ -57,7 +57,7 @@ class RoomSensorsTest {
 
     @BeforeEach
     void start(@TempDir Path dir) {
-        lights = new Lights(bulbs, new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant), 30, 10);
+        lights = new Lights(bulbs, new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant), 1000, 10);
         bulbs.tracks = true;
         PLACES.keySet().forEach(n -> radars.put(n, new ReflexTest.FakeSensor()));
         home = new Presence(new Presence.Eyes() {
@@ -895,6 +895,151 @@ class RoomSensorsTest {
         lies(1, Reflex.LAIN + 5);
         getsUp(1);
         assertThat(bedroomLit()).isZero();
+    }
+
+    /** The levels the bedroom was sent since change {@code from}, on and off left out. */
+    List<Integer> dims(int from) {
+        List<Integer> out = new ArrayList<>();
+        for (int i = from; i < bulbs.sent.size(); i++) {
+            if (bulbs.sent.get(i).startsWith("Bedroom") && bulbs.changes.get(i).brightness() != null) {
+                out.add(bulbs.changes.get(i).brightness());
+            }
+        }
+        return out;
+    }
+
+    long bedroomPutOut() {
+        return switched(false).stream().filter("Bedroom"::equals).count();
+    }
+
+    /** In bed with the light on, at 200 of 254 by the rule, for so many minutes. */
+    int liesLit(double minutes) {
+        rule.levelBy(room -> new Reflex.Level(200, 370, "as it is now"));
+        bedroomFollows();
+        walksToBed(1);
+        int from = bulbs.sent.size();
+        lies(1, minutes * 60);
+        return from;
+    }
+
+    @Test
+    void lyingDownDimsTheBedroomToOffOverHalfAnHour() {
+        int from = liesLit(0.9);
+        assertThat(dims(from)).as("lying down for a moment changes nothing").isEmpty();
+        lies(1, 14.5 * 60);
+        List<Integer> half = dims(from);
+        assertThat(half).hasSizeBetween(14, 16).isSortedAccordingTo((a, b) -> b - a);
+        assertThat(half.getLast()).as("halfway down from 100").isBetween(46, 54);
+        assertThat(room("Bedroom").dimsTill()).isNotNull();
+        assertThat(bedroomPutOut()).isZero();
+        lies(1, 14 * 60);
+        assertThat(bedroomPutOut()).as("not before the half hour").isZero();
+        lies(1, 2 * 60);
+        assertThat(bedroomPutOut()).isEqualTo(1);
+        assertThat(room("Bedroom").dimsTill()).isNull();
+        int off = bulbs.sent.size();
+        lies(1, 40 * 60);
+        assertThat(dims(off)).as("dark, there is nothing to dim").isEmpty();
+        assertThat(bedroomLit()).isEqualTo(1);
+    }
+
+    /** They never put it out themselves, so they need not have lain in the dark first. */
+    @Test
+    void gettingUpRightAfterItDimmedToOffLightsTheBedroom() {
+        liesLit(29);
+        for (int i = 0; i < 180 && bedroomPutOut() == 0; i++) {
+            lies(1, 1);
+        }
+        assertThat(bedroomPutOut()).isEqualTo(1);
+        lies(1, 10);
+        getsUp(1);
+        assertThat(bedroomLit()).isEqualTo(2);
+    }
+
+    @Test
+    void gettingUpWhileItDimsBringsTheLightBack() {
+        liesLit(15);
+        int from = bulbs.sent.size();
+        getsUp(1);
+        assertThat(dims(from)).containsExactly(200);
+        assertThat(room("Bedroom").dimsTill()).isNull();
+        // Back to bed: the half hour starts again.
+        lies(1, 20 * 60);
+        assertThat(bedroomPutOut()).isZero();
+        lies(1, 12 * 60);
+        assertThat(bedroomPutOut()).isEqualTo(1);
+    }
+
+    @Test
+    void aLightChangedFromBedGetsTheWholeHalfHourAndComesBackAsItWasSet() {
+        liesLit(20);
+        lights.apply(new Lights.Request("Bedroom", "room", null, 180, null, "#ff8800", null), LightLog.Source.page("iPhone"));
+        bulbs.level = 180;
+        lies(1, 25 * 60);
+        assertThat(bedroomPutOut()).as("25 minutes after the change").isZero();
+        int from = bulbs.sent.size();
+        getsUp(1);
+        assertThat(dims(from).getLast()).isEqualTo(180);
+    }
+
+    @Test
+    void someoneWalkingInStopsTheDimmingWhereItIs() {
+        int from = liesLit(15);
+        int low = dims(from).getLast(), sent = bulbs.sent.size();
+        for (int i = 0; i < 25; i++) {
+            sees(SLEEPING, 1, new double[] {IN_BED[0] + (i % 2) * 0.03, IN_BED[1]});
+            sees(SLEEPING, 2, new double[] {4.6 + 0.15 * i, 2.8 - 0.06 * i});
+            clock.now = clock.now.plusMillis(200);
+        }
+        assertThat(home.now().people()).hasSize(2);
+        assertThat(room("Bedroom").dimsTill()).isNull();
+        assertThat(dims(sent)).as("and never lights up the one in bed").allMatch(level -> level <= low);
+    }
+
+    @Test
+    void aLightTheHubRefusedToBringBackIsAskedForAgain() {
+        liesLit(15);
+        int from = bulbs.sent.size();
+        bulbs.away = true;
+        getsUp(1);
+        bulbs.away = false;
+        for (int i = 0; i < 100; i++) {
+            sees(SLEEPING, 1, new double[] {IN_BED[0] + 1.8, IN_BED[1] + 2.4});
+            clock.now = clock.now.plusMillis(200);
+        }
+        assertThat(dims(from)).containsExactly(200);
+    }
+
+    @Test
+    void bedtimeLeavesABedroomThatIsDimmingAlone() {
+        liesLit(15);
+        int from = bulbs.sent.size();
+        rule.relevel(new Reflex.Level(150, 400, "for the night"));
+        assertThat(dims(from)).isEmpty();
+    }
+
+    @Test
+    void aBedroomThatDoesNotFollowNeverDims() {
+        walksToBed(1);
+        lights.apply(new Lights.Request("Bedroom", "room", true, null, null, null, null), LightLog.Source.page("iPhone"));
+        int from = bulbs.sent.size();
+        lies(1, 35 * 60);
+        assertThat(bulbs.sent.subList(from, bulbs.sent.size())).isEmpty();
+    }
+
+    /** A deploy halfway: the new copy still knows how the light was. */
+    @Test
+    void aNewCopyStillBringsTheLightBack() {
+        liesLit(1);
+        lights.apply(new Lights.Request("Bedroom", "room", null, 180, null, "#ff8800", null), LightLog.Source.page("iPhone"));
+        bulbs.level = 180;
+        lies(1, 10 * 60);
+        rule.release();
+        bulbs.level = 120;
+        rule.take();
+        lies(1, 5 * 60);
+        getsUp(1);
+        assertThat(dims(0).getLast()).isEqualTo(180);
     }
 
     @Test

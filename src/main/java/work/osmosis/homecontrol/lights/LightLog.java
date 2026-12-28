@@ -171,7 +171,12 @@ public class LightLog implements Handover {
 
     /** Bulbs this app told the same thing again: what they report next is still ours, and no new line is kept. */
     synchronized void again(Collection<String> bulbs) {
-        Instant until = clock.get().plus(OURS).plusMillis(Math.round(Lights.FADE * 1000));
+        again(bulbs, Lights.FADE);
+    }
+
+    /** The same for a change that fades over {@code fade} seconds. */
+    synchronized void again(Collection<String> bulbs, double fade) {
+        Instant until = clock.get().plus(OURS).plusMillis(Math.round(fade * 1000));
         bulbs.forEach(b -> ours.merge(b, until, (was, now) -> was.isAfter(now) ? was : now));
     }
 

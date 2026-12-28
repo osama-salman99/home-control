@@ -114,9 +114,10 @@ public class Presence {
      * @param felt  when anything last hinted at someone in it, through a wall or not
      * @param next  who is on their way in, while nobody is seen in it; null for nobody
      * @param rose  how many times someone who lay in it has got up and walked, in the bedroom; {@code lain} is since when the last one had been lying
+     * @param abed  since when someone has been lying in the bedroom with nobody up and about in it; null while that is not so
      */
     public record InRoom(Is is, boolean seen, Instant since, Instant until, Why why, int came, boolean left, Instant felt, Coming next,
-                         int rose, Instant lain) {
+                         int rose, Instant lain, Instant abed) {
     }
 
     /** Someone walking towards a room, from which area, and when they will be in it if they keep walking as they do. */
@@ -340,6 +341,9 @@ public class Presence {
         /** How many times someone who lay in it has got up, and since when the last one had been lying. */
         int rose;
         Instant lain;
+        /** The bedroom: who has been up and walking in it and has not lain down since, and since when somebody lies there and nobody is up. */
+        final Set<Integer> up = new HashSet<>();
+        Instant abed;
         /** The bedroom: whether more than one person may be in it, so that one seen going leaves nobody certain to have. */
         boolean several = true;
 
@@ -766,6 +770,15 @@ public class Presence {
                 }
             }
             listed = here;
+            for (People.Person p : persons) {
+                if (p.room() != room || lying.containsKey(p.id())) {
+                    up.remove(p.id());
+                } else if (p.posture() == People.Posture.STANDING && p.moving() && p.sure()) {
+                    up.add(p.id());
+                }
+            }
+            up.retainAll(here);
+            abed = lying.isEmpty() || !up.isEmpty() || who == Who.OUT ? null : abed == null ? now : abed;
         }
 
         private void step(Eye own, Instant now) {
@@ -1035,22 +1048,22 @@ public class Presence {
         InRoom taken(Instant now) {
             Eye own = own();
             if (who == null) {
-                return new InRoom(Is.UNKNOWN, false, null, null, Why.BLIND, came, false, felt, null, rose, lain);
+                return new InRoom(Is.UNKNOWN, false, null, null, Why.BLIND, came, false, felt, null, rose, lain, abed);
             }
             if (who == Who.IN && !blind(own)) {
-                return new InRoom(Is.SOMEONE, true, since, null, null, came, false, felt, null, rose, lain);
+                return new InRoom(Is.SOMEONE, true, since, null, null, came, false, felt, null, rose, lain, abed);
             }
             boolean ownDeaf = own != null && !own.usable;
             if (blind(own) || ownDeaf && (who == Who.LOST || lastHere)) {
-                return new InRoom(Is.UNKNOWN, who == Who.IN, since, null, Why.BLIND, came, false, felt, null, rose, lain);
+                return new InRoom(Is.UNKNOWN, who == Who.IN, since, null, Why.BLIND, came, false, felt, null, rose, lain, abed);
             }
             if (who == Who.OUT && full(own)) {
-                return new InRoom(Is.UNKNOWN, false, since, null, Why.CROWDED, came, gone && !(closed() && several), felt, coming(now), rose, lain);
+                return new InRoom(Is.UNKNOWN, false, since, null, Why.CROWDED, came, gone && !(closed() && several), felt, coming(now), rose, lain, abed);
             }
             if (who == Who.LOST || open) {
-                return new InRoom(who == Who.LOST ? Is.SOMEONE : Is.UNKNOWN, false, since, until(now), felt(now) ? Why.STILL : null, came, false, felt, null, rose, lain);
+                return new InRoom(who == Who.LOST ? Is.SOMEONE : Is.UNKNOWN, false, since, until(now), felt(now) ? Why.STILL : null, came, false, felt, null, rose, lain, abed);
             }
-            return new InRoom(Is.NOBODY, false, since, null, null, came, gone && !(closed() && several), felt, coming(now), rose, lain);
+            return new InRoom(Is.NOBODY, false, since, null, null, came, gone && !(closed() && several), felt, coming(now), rose, lain, abed);
         }
     }
 

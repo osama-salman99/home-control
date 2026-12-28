@@ -59,7 +59,7 @@ class DaylightTest {
                 ((LongPredicate) i.getArgument(1)).test(Instant.parse("2026-10-30T12:00:00Z").toEpochMilli()) ? 400f : 40f);
         when(reflex.state()).thenAnswer(i -> new Reflex.State(follow, true, 10, true, someone, now, null, null, Map.of(), true,
                 Map.of(Reflex.ROOM, new Reflex.Where(someone, now, false, null, null, null,
-                        someone ? "SOMEONE" : "NOBODY", someone ? 1 : 0, new Presence.Watch(1, true)))));
+                        someone ? "SOMEONE" : "NOBODY", someone ? 1 : 0, null, new Presence.Watch(1, true)))));
         when(lights.view()).thenAnswer(i -> new Lights.View(null, null, List.of(new Room(Reflex.ROOM, List.of("Living room 1", "Living room 2"))),
                 List.of(bulb("Living room 1", a), bulb("Living room 2", b)), Map.of()));
         // The bulbs do as they are told.

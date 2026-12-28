@@ -10,6 +10,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,6 +58,10 @@ import work.osmosis.homecontrol.lights.Room;
  * night: once they have been lying in the dark for {@link #LAIN} seconds, are out of bed and walking. So putting the light out on
  * the way to bed lights nothing.
  *
+ * <p>Lit, it dims to off over {@link #DIM_OVER} minutes once someone is lying in it and nobody is up ({@link Zone#dims}), from
+ * whatever it shows. Changing the light by hand starts that time again, from the new light. Whoever gets up before the end has it
+ * back as it was; someone else walking in only stops it where it is, so as not to light up a sleeper.
+ *
  * <p>A person's own word beats everything for the moment it is given ({@link #told}): the page's four buttons
  * say which of the three areas they are in, or none, and the named one goes on and the others off at once, with no wait,
  * since there is no doubt to wait out.
@@ -81,10 +86,10 @@ public class Reflex implements Handover {
      * last switch, and why it is being kept on with nobody seen. {@code offAt} is when the running wait ends, so the
      * page can count it down; it only reports the timer, it never decides anything. {@code is} is what the room is taken
      * to be ("SOMEONE", "NOBODY", or "UNKNOWN" while nothing can tell) and {@code people} how many are in it, as the
-     * lights go by them. {@code watch} is for the page alone.
+     * lights go by them. {@code dimsTill} is when a bedroom dimming for whoever lies in it will be off, else null. {@code watch} is for the page alone.
      */
     public record Where(boolean present, Instant since, boolean waiting, Action lastAction, String keptOn, Instant offAt,
-                        String is, int people, @JsonUnwrapped Presence.Watch watch) {
+                        String is, int people, Instant dimsTill, @JsonUnwrapped Presence.Watch watch) {
     }
 
     /**
@@ -135,6 +140,10 @@ public class Reflex implements Handover {
     static final int REST_EMPTY = Presence.EMPTY_FOR;
     /** Seconds someone must have been lying in the dark bedroom for their getting up to light it. */
     static final int LAIN = 60;
+    /** Minutes the bedroom takes to dim to off, from when someone lies down in it. */
+    static final int DIM_OVER = 30;
+    /** Seconds of that before the first step, so lying down for a moment changes nothing, and between steps, each a fade as long. */
+    static final int DIM_STEP = 60;
     /** Seconds someone on their way in has to be seen in the room; else it goes off again. */
     static final int AHEAD_FOR = 3;
     /** Seconds nobody coming from the same side lights the room ahead after someone who never came. */
@@ -189,6 +198,13 @@ public class Reflex implements Handover {
     /** The rooms, in the order they are switched. */
     private final List<Zone> zones;
 
+    /**
+     * A bedroom dimming for whoever lies in it: since when its time counts, from when and from which levels the steps go down, when
+     * its lights were last changed before, and how they looked then and whether that was set by hand.
+     */
+    private record Dim(Instant start, Instant from, Map<String, Integer> levels, long changed, Lights.Look look, boolean byHand) {
+    }
+
     /** One room and its lights. */
     private final class Zone {
         final String name;
@@ -221,6 +237,14 @@ public class Reflex implements Handover {
         Instant restLooked;
         /** The bedroom: since when its lights have been off, as far as is known, and when that was last looked at. */
         Instant darkSince, darkLooked;
+        /** The bedroom: since when any of its lights has been on; the dimming under way or stopped halfway; and when to look at it next. */
+        Instant litSince, dimNext;
+        Dim dim;
+        /** Why the light is to come back up, while the lights refuse it; and when to ask again. */
+        String undimWhy;
+        Instant undimNext;
+        /** Whether the rule dimmed the bedroom to off with someone lying in it: whoever gets up then never put it out themselves. */
+        boolean dimmedOut;
 
         Zone(String name, FloorPlan.Room area, boolean follows, String seen) {
             this.name = name;
@@ -255,6 +279,7 @@ public class Reflex implements Handover {
             Presence.InRoom was = room;
             String kept = keptOn;
             ScheduledFuture<?> wait = off;
+            Instant till = dimsTill();
             room = next;
             if (blind()) {
                 // Nothing more will be heard; keep the lights as they are rather than guess.
@@ -263,7 +288,7 @@ public class Reflex implements Handover {
                 if (came) {
                     boolean lit = expected != null;
                     cancelOff();
-                    if (follows && !resting && !lit) {
+                    if (follows && !resting && !lit && !undim(seen)) {
                         act(true, seen);
                     }
                 } else if (was != null && !was.seen()) {
@@ -283,7 +308,7 @@ public class Reflex implements Handover {
             }
             rest(now);
             return was == null || came || was.is() != next.is() || was.seen() != next.seen() || was.why() == Presence.Why.BLIND != blind()
-                    || !Objects.equals(kept, keptOn) || wait != off;
+                    || !Objects.equals(kept, keptOn) || wait != off || !Objects.equals(till, dimsTill());
         }
 
         /**
@@ -323,12 +348,113 @@ public class Reflex implements Handover {
 
         /** Whoever lay in the dark is out of bed and walking: lit for them, even if they put the light out themselves. */
         private void gotUp(Instant now) {
-            if (!follows || darkSince == null || anyOn() || room.lain() == null
-                    || now.isBefore((room.lain().isAfter(darkSince) ? room.lain() : darkSince).plusSeconds(LAIN))) {
+            if (!follows || undim("someone got up")) {
+                return;
+            }
+            if (darkSince == null || anyOn() || room.lain() == null
+                    || !dimmedOut && now.isBefore((room.lain().isAfter(darkSince) ? room.lain() : darkSince).plusSeconds(LAIN))) {
                 return;
             }
             resting = false;
             act(true, "someone got up");
+        }
+
+        /**
+         * Dims the lit bedroom while someone lies in it, a step a minute, and puts it out at the end. The time counts from the
+         * latest of lying down, the light coming on and the last change to it, so a light set by hand from bed gets all of it.
+         */
+        private void dims(Instant now) {
+            if (litSince == null) {
+                forget();
+                dimNext = null;
+                return;
+            }
+            if (!follows || blind() || room.abed() == null) {
+                // Stopped where it is; lying down again starts from there.
+                dimNext = null;
+                if (undimWhy != null && follows && !blind() && !now.isBefore(undimNext)) {
+                    undim(undimWhy);
+                }
+                return;
+            }
+            undimWhy = null;
+            if (dimNext != null && now.isBefore(dimNext)) {
+                return;
+            }
+            long changed = lights.changedAt(name);
+            Instant start = Collections.max(List.of(room.abed(), litSince, Instant.ofEpochMilli(changed)));
+            if (now.isBefore(start.plusSeconds(DIM_STEP))) {
+                dimNext = start.plusSeconds(DIM_STEP);
+                return;
+            }
+            Instant end = start.plusSeconds(DIM_OVER * 60L);
+            if (dim == null || !start.equals(dim.start())) {
+                boolean same = dim != null && dim.changed() == changed;
+                dim = new Dim(start, now, lights.levels(name), changed, same ? dim.look() : lights.look(name), same ? dim.byHand() : lights.setByHand(name));
+                save();
+                log.info("{} dims to off by {}: someone is lying in it", name, end);
+            }
+            dimNext = now.plusSeconds(DIM_STEP);
+            if (!now.isBefore(end)) {
+                if (act(false, "dimmed over " + DIM_OVER + " minutes, someone is lying in it")) {
+                    dimmedOut = true;
+                    litSince = dimNext = null;
+                }
+                return;
+            }
+            Instant to = dimNext.isAfter(end) ? end : dimNext;
+            dimNext = to;
+            double share = Duration.between(to, end).toMillis() / (double) Duration.between(dim.from(), end).toMillis();
+            Map<String, Integer> levels = new LinkedHashMap<>();
+            dim.levels().forEach((bulb, was) -> levels.put(bulb, (int) Math.max(1, Math.round(was * share))));
+            try {
+                lights.dim(name, levels, Math.max(Lights.FADE, Duration.between(now, to).toMillis() / 1000.0));
+            } catch (RuntimeException e) {
+                log.warn("Could not dim the {}: {}", name.toLowerCase(), e.getMessage());
+            }
+        }
+
+        /** When the dimming under way will have put the room out; null with none. */
+        private Instant dimsTill() {
+            return dimNext == null || dim == null ? null : dim.start().plusSeconds(DIM_OVER * 60L);
+        }
+
+        /** Whether the dimming is still what the room shows: nothing else has changed its lights since. */
+        private boolean dimmed() {
+            return dim != null && anyOn() && lights.changedAt(name) == dim.changed();
+        }
+
+        /** Brings a bedroom that was dimming back to how it was; false when it was not, or its light was changed since. */
+        private boolean undim(String why) {
+            undimWhy = null;
+            if (!dimmed()) {
+                return false;
+            }
+            Dim was = dim;
+            dimNext = null;
+            Level at = was.byHand() ? null : level.apply(name);
+            try {
+                if (at != null) {
+                    lights.apply(new Lights.Request(name, "room", null, at.brightness(), at.warmth(), null, RELEVEL_FADE),
+                            LightLog.Source.sensorRule(why + ", " + at.why()));
+                } else if (was.look() != null) {
+                    lights.restore(name, was.look(), was.byHand() ? LightLog.Source.sensorRuleBack(why) : LightLog.Source.sensorRule(why));
+                }
+                forget();
+                log.info("{} no longer dims: {}", name, why);
+            } catch (RuntimeException e) {
+                undimWhy = why;
+                undimNext = clock.instant().plusSeconds(RETRY_FIRST);
+                log.warn("Could not bring the {} back up: {}", name.toLowerCase(), e.getMessage());
+            }
+            return true;
+        }
+
+        private void forget() {
+            if (dim != null) {
+                dim = null;
+                save();
+            }
         }
 
         /** Keeps {@link #resting} up to date: after a start too, when nobody knows who sleeps there. */
@@ -338,7 +464,12 @@ public class Reflex implements Handover {
             }
             if (darkLooked == null || Duration.between(darkLooked, now).toMillis() >= 1000) {
                 darkLooked = now;
-                darkSince = anyOn() ? null : darkSince == null ? now : darkSince;
+                boolean lit = anyOn();
+                darkSince = lit ? null : darkSince == null ? now : darkSince;
+                litSince = !lit ? null : litSince == null ? now : litSince;
+                // Just put out, the bulbs may still say they are on.
+                dimmedOut &= !lit || lastAction != null && now.isBefore(lastAction.at().plusSeconds(READY_AFTER));
+                dims(now);
             }
             boolean empty = room.is() == Presence.Is.NOBODY;
             // Too many people elsewhere to tell says nothing new of who is in here.
@@ -367,7 +498,7 @@ public class Reflex implements Handover {
             int people = all == null ? 0 : (int) all.people().stream().filter(p -> p.room() == area).count();
             Presence.Is is = room == null ? Presence.Is.UNKNOWN : room.is();
             return new Where(present(), room == null ? null : room.since(), off != null, lastAction, keptOn, offAt,
-                    is.name(), people, presence.watch(area));
+                    is.name(), people, dimsTill(), presence.watch(area));
         }
 
         /**
@@ -528,7 +659,7 @@ public class Reflex implements Handover {
             }
             if (!on) {
                 // Set by hand as it empties: kept, so coming back soon brings that look back.
-                picked = anyOn() && lights.setByHand(name) ? lights.look(name) : null;
+                picked = dimmed() ? dim.byHand() ? dim.look() : null : anyOn() && lights.setByHand(name) ? lights.look(name) : null;
                 pickedEmpty = picked == null ? null : !present() && room != null && room.since() != null ? room.since() : clock.instant();
             }
             try {
@@ -549,6 +680,7 @@ public class Reflex implements Handover {
                     picked = null;
                     pickedEmpty = null;
                 }
+                dim = null;
                 lastAction = Reflex.this.lastAction = new Action(on ? "on" : "off", clock.instant());
                 save();
                 log.info("{} {}: {}{}", name, on ? "on" : "off", why, back ? ", " + Lights.BACK : asked ? ", " + Lights.PICKED : "");
@@ -733,6 +865,10 @@ public class Reflex implements Handover {
                 if (!z.follows || z.lastAction == null || !"on".equals(z.lastAction.did()) || !z.allOn()) {
                     continue;
                 }
+                if (z.dimmed()) {
+                    log.info("{} left as it is for {}: it is dimming to off", z.name, at.why());
+                    continue;
+                }
                 if (lights.setByHand(z.name)) {
                     // A scene or a level picked by hand since the rule lit it: bedtime does not dim it away.
                     log.info("{} left as it is for {}: set by hand", z.name, at.why());
@@ -790,7 +926,8 @@ public class Reflex implements Handover {
         zones.forEach(z -> {
             z.room = null;
             z.resting = z.sleeps();
-            z.darkSince = null;
+            z.darkSince = z.litSince = z.dimNext = null;
+            z.dimmedOut = false;
         });
     }
 
@@ -942,6 +1079,10 @@ public class Reflex implements Handover {
             zone(BEDROOM).follows = n.path("bedroom").asBoolean(false);
             ahead = n.path("ahead").asBoolean(false);
             offAfter = Math.max(MIN_OFF_AFTER, Math.min(MAX_OFF_AFTER, n.path("offAfter").asInt(DEFAULT_OFF_AFTER)));
+            // How a bedroom that was dimming looked before: getting up still brings that back.
+            JsonNode d = n.path("dim");
+            zone(BEDROOM).dim = !d.hasNonNull("look") ? null : new Dim(Instant.EPOCH, Instant.EPOCH, Map.of(), d.path("changed").asLong(),
+                    json.treeToValue(d.get("look"), Lights.Look.class), d.path("byHand").asBoolean());
             // What the rule last did in each room, so a deploy's new copy still knows which rooms it lit: the level
             // for the evening reaches only those.
             for (Zone z : zones) {
@@ -985,8 +1126,13 @@ public class Reflex implements Handover {
                     rooms.put(z.name, room);
                 }
             }
-            Files.writeString(file, json.writeValueAsString(Map.of("follow", zone(ROOM).follows, "kitchen", zone(KITCHEN).follows,
-                    "bedroom", zone(BEDROOM).follows, "offAfter", offAfter, "ahead", ahead, "rooms", rooms)), StandardCharsets.UTF_8);
+            Map<String, Object> all = new LinkedHashMap<>(Map.of("follow", zone(ROOM).follows, "kitchen", zone(KITCHEN).follows,
+                    "bedroom", zone(BEDROOM).follows, "offAfter", offAfter, "ahead", ahead, "rooms", rooms));
+            Dim dim = zone(BEDROOM).dim;
+            if (dim != null && dim.look() != null) {
+                all.put("dim", Map.of("look", dim.look(), "changed", dim.changed(), "byHand", dim.byHand()));
+            }
+            Files.writeString(file, json.writeValueAsString(all), StandardCharsets.UTF_8);
         } catch (IOException e) {
             log.warn("Could not keep the policy in {}: {}", file, e.getMessage());
         }

@@ -446,6 +446,63 @@ public class Lights {
         return false;
     }
 
+    /** When {@code room}'s lights were last changed by anyone or any rule, as the history has it (ms since 1970); 0 for never. */
+    public long changedAt(String room) {
+        if (history == null) {
+            return 0;
+        }
+        Room r = gateway.house().room(room);
+        Set<String> bulbs = r == null ? Set.of() : Set.copyOf(r.lights());
+        return history.between(0, Long.MAX_VALUE).stream().filter(e -> !"light".equals(e.source()) && reaches(e, room, bulbs))
+                .mapToLong(LightLog.Event::at).findFirst().orElse(0);
+    }
+
+    /** How bright each lit bulb of {@code room} that can dim is, by its name. */
+    public Map<String, Integer> levels(String room) {
+        House house = gateway.house();
+        Room r = house.room(room);
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (String n : r == null ? List.<String>of() : r.lights()) {
+            Light l = house.light(n);
+            if (l != null && l.canDim() && Boolean.TRUE.equals(l.on()) && l.brightness() != null) {
+                out.put(n, l.brightness());
+            }
+        }
+        return out;
+    }
+
+    /**
+     * One step of a long dim: takes the bulbs of {@code room} that are still lit to {@code levels} over {@code fade} seconds.
+     * No line is kept in the history, so it still says how the room was set before; nor is it taken for a change by hand.
+     */
+    public void dim(String room, Map<String, Integer> levels, double fade) {
+        House house = connected();
+        Set<String> lit = levels(room).keySet();
+        Map<String, Integer> to = new LinkedHashMap<>(levels);
+        to.keySet().retainAll(lit);
+        if (to.isEmpty()) {
+            return;
+        }
+        Map<String, Change> out = new LinkedHashMap<>();
+        Room r = house.room(room);
+        // One message when the whole room goes to one level, so its bulbs dim together.
+        boolean one = to.values().stream().distinct().count() == 1 && to.keySet().containsAll(r.lights());
+        if (one) {
+            out.put(room, check(new Request(room, "room", null, to.values().iterator().next(), null, null, fade)));
+        } else {
+            to.forEach((n, b) -> out.put(n, check(new Request(n, "light", null, b, null, null, fade))));
+        }
+        take(out.size(), null);
+        if (history != null) {
+            history.again(to.keySet(), fade);
+        }
+        long now = System.currentTimeMillis();
+        out.forEach((t, c) -> {
+            gateway.send(t, c);
+            wanted(house, t, c, now);
+        });
+    }
+
     /** How the history says the rule put back a look picked by hand: that still counts as set by hand. */
     public static final String BACK = "back to how you had it";
     /** How the history says the rule lit a room in a look picked on the page while it was dark: set by hand as well. */
