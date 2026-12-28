@@ -749,6 +749,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       .then(function (token) { csrf = token; return token; });
   }
 
+  // Whose page this is, a mark the page came with (Whose.java): what was kept for anyone else is never drawn.
+  var whose = (/(?:^|; )home-control-whose=(\w+)/.exec(document.cookie) || [])[1] || null;
+
   function wholeHouse() { return !!access && access.whole; }
 
   // A guest gets the owner's page; what they may not use is greyed out, empty and can't be pressed. The look hangs on
@@ -771,6 +774,21 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return p || null;
   }
 
+  // The stream broke off and is back: somebody else may have signed in meanwhile, and what stands here is not theirs.
+  var person = null;
+  function samePerson() {
+    if (!person) { return; }
+    fetch('/osmosis/me', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (me) {
+        if (!me || me.user === person) { return; }
+        if (snap) { snap.forget(); }
+        keptGone = true;
+        location.reload();
+      })
+      .catch(function () { /* asked again the next time it breaks off */ });
+  }
+
   function loadAccess() {
     (early('me') || fetch('/osmosis/me', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' }))
       .catch(function () { throw unreachable(); })
@@ -782,9 +800,10 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       })
       .then(function (me) {
         var held = me.privileges || [];
+        person = me.user;
         var whole = me.owner === true || held.indexOf('*') >= 0 || held.indexOf('home-control:view') >= 0;
         if (problemNow === UNREACHABLE) { problem(null); }
-        keepAs('me', JSON.stringify({ whole: whole }));
+        keepAs('me', JSON.stringify({ whole: whole, whose: whose }));
         if (access && access.kept) {
           // The page was drawn from the kept picture for the same kind of visitor: nothing to redo, only to let fresh news in.
           if (access.whole === whole) { access = { whole: whole }; meReady = true; letFreshIn(); return; }
@@ -1000,6 +1019,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     said.forEach(function (e) { hear(e.type, e); });
     es.addEventListener('open', function () {
       retryMs = 2000;
+      samePerson();
       if (lostTouch()) { problem(null); }
     });
     es.onerror = function () {
@@ -6902,6 +6922,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function drawKept() {
     if (!snap) { return; }
     var me = keptJson('me'), stream = keptJson('stream');
+    // On a shared phone it may be another person's: nothing of theirs is drawn, or stays.
+    if (me && (!whose || me.whose !== whose)) { snap.forget(); return; }
     if (!me || !stream || !stream.house) { return; }
     access = { whole: !!me.whole, kept: true };
     keptScenes = snap.get('scenes', KEPT_FOR);
