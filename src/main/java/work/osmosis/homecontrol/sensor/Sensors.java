@@ -31,10 +31,7 @@ public class Sensors {
         return t;
     });
 
-    /** When it was last live, from the recordings; asked once per silence, as reading them takes a moment. */
-    private final Supplier<Instant> lastLive;
-    private Instant quietSince;
-    private boolean quietKnown;
+    private final QuietSince quiet;
 
     public Sensors(SensorGateway gateway) {
         this(gateway, () -> null);
@@ -47,7 +44,7 @@ public class Sensors {
 
     Sensors(SensorGateway gateway, Supplier<Instant> lastLive) {
         this.gateway = gateway;
-        this.lastLive = lastLive;
+        this.quiet = new QuietSince(lastLive);
         timer.scheduleAtFixedRate(() -> footprints.add(gateway.sensor()), 1, 1, TimeUnit.SECONDS);
     }
 
@@ -63,28 +60,7 @@ public class Sensors {
     /** Null while the sensor has never said anything, so the page shows no card. */
     public Summary summary() {
         Reading r = gateway.sensor();
-        if (r != null && r.online()) {
-            forget();
-        }
-        return summary(r, r == null || r.online() ? null : quietSince(r));
-    }
-
-    private synchronized void forget() {
-        quietKnown = false;
-    }
-
-    /** The recordings know better than the sensor, which forgets at every restart; the sensor's own time otherwise. */
-    private synchronized Instant quietSince(Reading r) {
-        if (!quietKnown) {
-            quietSince = lastLive.get();
-            quietKnown = true;
-        }
-        Instant own = r.heardAt();
-        return quietSince == null || own != null && own.isBefore(quietSince) ? own : quietSince;
-    }
-
-    static Summary summary(Reading r) {
-        return summary(r, r == null || r.online() ? null : r.heardAt());
+        return summary(r, quiet.of(r));
     }
 
     static Summary summary(Reading r, Instant quiet) {
@@ -106,9 +82,8 @@ public class Sensors {
         return footprints.cells();
     }
 
-    /** Starts the footprints over: after the sensor moves, the old ones are seen from somewhere else. */
-    public void forgetFootprints() {
-        footprints.clear();
+    Footprints walked() {
+        return footprints;
     }
 
     public void watch(Runnable onReading) {

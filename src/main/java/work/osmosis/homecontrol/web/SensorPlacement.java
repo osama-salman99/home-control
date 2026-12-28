@@ -1,6 +1,7 @@
 package work.osmosis.homecontrol.web;
 
 import eu.osmosis.auth.core.RequiresPrivilege;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -10,7 +11,7 @@ import work.osmosis.homecontrol.notify.CalibrationReminder;
 import work.osmosis.homecontrol.placement.Placement;
 import work.osmosis.homecontrol.placement.Placements;
 import work.osmosis.homecontrol.placement.SelfCheck;
-import work.osmosis.homecontrol.sensor.Sensors;
+import work.osmosis.homecontrol.sensor.MoreSensors;
 
 /**
  * Where the sensors hang, for the sensor view to draw them there, and every time the living room's was placed again;
@@ -43,11 +44,35 @@ public class SensorPlacement {
 
     private final Placements placements;
     private final SelfCheck selfCheck;
+    private final MoreSensors sensors;
+    /** Where each sensor hung when last looked at, and from how far off (m) it hangs elsewhere. */
+    private final Map<Integer, Placement> hung = new HashMap<>();
+    private static final double MOVED = 0.1;
 
-    public SensorPlacement(Placements placements, SelfCheck selfCheck, Sensors sensors) {
+    public SensorPlacement(Placements placements, SelfCheck selfCheck, MoreSensors sensors) {
         this.placements = placements;
         this.selfCheck = selfCheck;
-        placements.watch(sensors::forgetFootprints);
+        this.sensors = sensors;
+        sensors.numbers().forEach(n -> hung.put(n, hangs(n)));
+        placements.watch(this::moved);
+    }
+
+    /**
+     * What a sensor saw walked is from where it hung then: over again for one that hangs elsewhere now, not for one whose
+     * facing or lean a walk or the nightly look only corrected, and not when another copy of the app took over.
+     */
+    private synchronized void moved() {
+        for (int n : sensors.numbers()) {
+            Placement was = hung.get(n), is = hangs(n);
+            if (was != null && is != null && Math.hypot(is.x() - was.x(), is.z() - was.z()) > MOVED) {
+                sensors.forgetWalked(n);
+            }
+            hung.put(n, is);
+        }
+    }
+
+    private Placement hangs(int n) {
+        return n == sensors.followed() ? placements.current() : placements.others().get(n);
     }
 
     @CrossOrigin(origins = "${home.sensor.shared-with}", allowCredentials = "true")

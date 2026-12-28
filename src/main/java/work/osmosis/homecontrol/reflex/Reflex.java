@@ -676,6 +676,11 @@ public class Reflex implements Handover {
                 owes(true);
                 return false;
             }
+            if (!on && !heard() && clock.instant().isBefore(loaded.plusSeconds(HEAR_FOR))) {
+                // Nor is it known then whether there is anything to switch off.
+                retry = timer.schedule(() -> heardOff(why), HEAR_EVERY, TimeUnit.SECONDS);
+                return false;
+            }
             if (on && anyOn() && lights.setByHand(name)) {
                 // Lit, and last set by hand (a scene, a colour or a level picked on the page or at a light): it is
                 // kept until the room empties, so the rule's level does not sweep it away.
@@ -693,7 +698,7 @@ public class Reflex implements Handover {
                 log.info("{} on: {}, already lit, left as it is", name, why);
                 return true;
             }
-            if (!on) {
+            if (!on && heard()) {
                 // Set by hand as it empties: kept, so coming back soon brings that look back.
                 picked = dimmed() ? dim.byHand() ? dim.look() : null : anyOn() && lights.setByHand(name) ? lights.look(name) : null;
                 pickedEmpty = picked == null ? null : !present() && room != null && room.since() != null ? room.since() : clock.instant();
@@ -757,6 +762,17 @@ public class Reflex implements Handover {
             synchronized (Reflex.this) {
                 retry = null;
                 if (!follows || !present() || !act(true, why, 0, looks)) {
+                    return;
+                }
+            }
+            tell();
+        }
+
+        /** The same for an empty room: once its lights are heard, off only if one of them is on. */
+        private void heardOff(String why) {
+            synchronized (Reflex.this) {
+                retry = null;
+                if (!follows || room == null || present() || blind() || knownOff() || !act(false, why)) {
                     return;
                 }
             }

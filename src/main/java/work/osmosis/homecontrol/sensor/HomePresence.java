@@ -89,7 +89,10 @@ public class HomePresence {
     /** As {@link #sensors()}, at the moment of these readings, by number; one with none is left out. */
     List<Status> sensors(Map<Integer, Reading> readings) {
         return sensors.all().stream().filter(e -> readings.get(e.number()) != null)
-                .map(e -> status(e, Sensors.summary(readings.get(e.number())))).toList();
+                .map(e -> {
+                    Reading r = readings.get(e.number());
+                    return status(e, Sensors.summary(r, r.online() ? null : r.heardAt()));
+                }).toList();
     }
 
     private synchronized boolean spoken(List<MoreSensors.Entry> all) {

@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -13,6 +14,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.IntConsumer;
 import org.slf4j.Logger;
@@ -22,6 +24,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import work.osmosis.homecontrol.handover.Handover;
@@ -42,6 +45,7 @@ import work.osmosis.homecontrol.reflex.FloorPlan;
 public class MoreSensors implements Handover {
 
     private static final Logger log = LoggerFactory.getLogger(MoreSensors.class);
+    private static final ObjectMapper JSON = new ObjectMapper();
     /** A minute's letters, from nothing recorded through nobody and someone still to three people. */
     private static final String LETTERS = ".0s123";
 
@@ -96,6 +100,10 @@ public class MoreSensors implements Handover {
     private final Map<Integer, Recorder> recorders = new TreeMap<>();
     private final Map<Integer, History> histories = new TreeMap<>();
     private final Map<Integer, Footprints> footprints = new TreeMap<>();
+    private final Map<Integer, QuietSince> quiet = new ConcurrentHashMap<>();
+    /** Where the walked floor is kept, beside the recordings; null to keep it in memory. */
+    private final Path walkedFile;
+    private final Standby standby;
     private final Map<Integer, FloorPlan.Room> rooms;
     private final List<Runnable> watchers = new CopyOnWriteArrayList<>();
     private final List<IntConsumer> each = new CopyOnWriteArrayList<>();
@@ -108,8 +116,11 @@ public class MoreSensors implements Handover {
         this.gateway = gateway;
         this.followed = followed;
         this.rooms = readRooms(file);
+        this.standby = standby;
+        this.walkedFile = recordDir.isBlank() ? null : Path.of(recordDir).resolveSibling("sensors-walked.json");
         histories.put(gateway.number(), followedHistory);
         gateway.more().forEach(n -> footprints.put(n, new Footprints()));
+        footprints.put(gateway.number(), followed.walked());
         if (!recordDir.isBlank()) {
             Path dir = Path.of(recordDir);
             for (int n : gateway.more()) {
@@ -123,6 +134,9 @@ public class MoreSensors implements Handover {
             }
             gateway.watchMore(n -> recorders.get(n).capture());
         }
+        if (standby.active()) {
+            loadWalked();
+        }
         gateway.watchMore(this::heard);
         followed.watch(() -> heard(gateway.number()));
     }
@@ -134,10 +148,15 @@ public class MoreSensors implements Handover {
         out.add(new Entry(main, true, rooms.get(main), followed.summary(), Seen.of(gateway.sensor())));
         for (int n : gateway.more()) {
             Reading r = gateway.more(n);
-            out.add(new Entry(n, false, rooms.get(n), Sensors.summary(r), Seen.of(r)));
+            out.add(new Entry(n, false, rooms.get(n), Sensors.summary(r, quiet(n).of(r)), Seen.of(r)));
         }
         out.sort(Comparator.comparingInt(Entry::number));
         return out;
+    }
+
+    private QuietSince quiet(int number) {
+        History h = histories.get(number);
+        return quiet.computeIfAbsent(number, n -> new QuietSince(() -> h == null ? null : h.lastLive()));
     }
 
     /** The CO2 or the light one sensor measured, as a chart; null when nothing is recorded for it. */
@@ -241,9 +260,9 @@ public class MoreSensors implements Handover {
         return out.entrySet().stream().map(e -> new HomeMoment(e.getKey(), e.getValue())).toList();
     }
 
-    /** The floor each sensor has seen people on since the app started. */
+    /** The floor each sensor has seen people on since it was hung where it is. */
     public List<Walked> walked() {
-        return numbers().stream().map(n -> new Walked(n, n == gateway.number() ? followed.footprints() : footprints.get(n).cells())).toList();
+        return numbers().stream().map(n -> new Walked(n, footprints.get(n).cells())).toList();
     }
 
     /** The number of the sensor the living room goes by. */
@@ -254,7 +273,59 @@ public class MoreSensors implements Handover {
     @Scheduled(fixedRate = 1000)
     void flush() {
         recorders.values().forEach(Recorder::flush);
-        footprints.forEach((n, f) -> f.add(gateway.more(n)));
+        footprints.forEach((n, f) -> {
+            if (n != gateway.number()) {
+                f.add(gateway.more(n));
+            }
+        });
+    }
+
+    /** Starts a sensor's walked floor over: after it moves, the old one was seen from somewhere else. */
+    public void forgetWalked(int number) {
+        Footprints f = footprints.get(number);
+        if (f != null) {
+            f.clear();
+            keepWalked();
+        }
+    }
+
+    @Scheduled(fixedRate = 60_000, initialDelay = 60_000)
+    synchronized void keepWalked() {
+        if (walkedFile == null || !standby.active()) {
+            return;
+        }
+        saveWalked();
+    }
+
+    private synchronized void saveWalked() {
+        Map<Integer, Map<Long, Integer>> all = new TreeMap<>();
+        footprints.forEach((n, f) -> all.put(n, f.kept()));
+        try {
+            Path tmp = walkedFile.resolveSibling(walkedFile.getFileName() + ".tmp");
+            if (tmp.toAbsolutePath().getParent() != null) {
+                Files.createDirectories(tmp.toAbsolutePath().getParent());
+            }
+            Files.writeString(tmp, JSON.writeValueAsString(all), StandardCharsets.UTF_8);
+            Files.move(tmp, walkedFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | JacksonException e) {
+            log.warn("Could not keep the walked floor in {}: {}", walkedFile, e.getMessage());
+        }
+    }
+
+    private synchronized void loadWalked() {
+        if (walkedFile == null || !Files.exists(walkedFile)) {
+            return;
+        }
+        try {
+            JSON.readValue(Files.readString(walkedFile, StandardCharsets.UTF_8), new TypeReference<Map<Integer, Map<Long, Integer>>>() {
+            }).forEach((n, kept) -> {
+                if (footprints.containsKey(n)) {
+                    footprints.get(n).goOnFrom(kept);
+                }
+            });
+        } catch (IOException | JacksonException e) {
+            log.warn("Could not read the walked floor in {}: {}", walkedFile, e.getMessage());
+        }
     }
 
     @Scheduled(fixedRate = 3_600_000, initialDelay = 3_600_000)
@@ -270,11 +341,15 @@ public class MoreSensors implements Handover {
     @Override
     public void release() {
         recorders.values().forEach(Recorder::release);
+        if (walkedFile != null) {
+            saveWalked();
+        }
     }
 
     @Override
     public void take() {
         recorders.values().forEach(Recorder::take);
+        loadWalked();
     }
 
     private static Map<Integer, FloorPlan.Room> readRooms(String file) {
@@ -282,7 +357,7 @@ public class MoreSensors implements Handover {
             return Map.of();
         }
         try {
-            JsonNode n = new ObjectMapper().readTree(Files.readString(Path.of(file), StandardCharsets.UTF_8));
+            JsonNode n = JSON.readTree(Files.readString(Path.of(file), StandardCharsets.UTF_8));
             Map<Integer, FloorPlan.Room> read = new TreeMap<>();
             for (Map.Entry<String, JsonNode> e : n.properties()) {
                 read.put(Integer.valueOf(e.getKey()), FloorPlan.Room.valueOf(e.getValue().asString("")));

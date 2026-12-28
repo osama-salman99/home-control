@@ -182,14 +182,14 @@ class LivingSensorTest {
         say(s, "binary_sensor/ld2412_presence/state", "ON");
         say(s, "binary_sensor/ld2412_still_target/state", "ON");
         say(s, "sensor/scd40_temperature/state", "20.44");
-        Sensors.Summary sum = Sensors.summary(s.reading());
+        Sensors.Summary sum = Sensors.summary(s.reading(), null);
         assertThat(sum.present()).isTrue();
         assertThat(sum.still()).isTrue();
         assertThat(sum.people()).isZero();
         assertThat(sum.temperature()).isEqualTo(20.4);
         say(s, "binary_sensor/ld2412_moving_target/state", "ON");
-        assertThat(Sensors.summary(s.reading()).still()).isFalse();
-        assertThat(Sensors.summary(null)).isNull();
+        assertThat(Sensors.summary(s.reading(), null).still()).isFalse();
+        assertThat(Sensors.summary(null, null)).isNull();
     }
 
     @Test

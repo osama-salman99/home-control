@@ -512,6 +512,22 @@ class ReflexTest {
         assertThat(ons()).containsExactly("Living room");
     }
 
+    /** Nor is an empty room switched off just after a start: whatever was kept of its look would be lost with it. */
+    @Test
+    void anEmptyRoomIsOnlySwitchedOffOnceItsLightsAreHeard() {
+        reflex("");
+        bulbs.unheard = true;
+        at(SEAT);
+        at(KITCHEN);
+        clock.pass(5);
+        at(KITCHEN);
+        assertThat(bulbs.sent).as("nothing sent while the lights are not heard").isEmpty();
+        bulbs.unheard = false;
+        bulbs.on = false;
+        timer.fire();
+        assertThat(bulbs.sent).as("dark all along").doesNotContain("Living room");
+    }
+
     @Test
     void lightsThatNeverSpeakDoNotKeepARoomDarkForLong() {
         reflex("");

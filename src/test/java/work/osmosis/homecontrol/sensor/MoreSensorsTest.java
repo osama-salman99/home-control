@@ -208,6 +208,39 @@ class MoreSensorsTest {
         assertThat(presence.now().empty()).as("nobody watches the kitchen").isFalse();
     }
 
+    /** Unplugged for an hour, then the app starts anew: still quiet for an hour, and the walked floor is still there. */
+    @Test
+    void aRestartKeepsSinceWhenASensorIsQuietAndTheFloorWalkedOn(@TempDir Path dir) {
+        Home home = new Home();
+        MoreSensors before = sensors(home, dir);
+        home.hear("status", "online");
+        home.hear("sensor/ld2450_target-1_x/state", "-788");
+        home.hear("sensor/ld2450_target-1_y/state", "1620");
+        home.hear("binary_sensor/ld2450_presence/state", "ON");
+        before.flush();
+        home.hear("status", "offline");
+        Instant quiet = before.all().get(1).now().quietSince();
+        List<MoreSensors.Walked> walked = before.walked();
+        assertThat(walked.get(1).cells()).isNotEmpty();
+        before.release();
+        before.stop();
+
+        Instant later = Instant.now().plusSeconds(3600);
+        Home started = new Home() {
+            @Override
+            public Reading more(int number) {
+                Reading r = super.more(number);
+                return r == null ? null : new Reading(r.online(), later, r.tracker(), r.range(), r.air());
+            }
+        };
+        started.hear("status", "offline");
+        MoreSensors after = sensors(started, dir);
+        assertThat(after.all().get(1).now().quietSince()).isBetween(quiet.minusSeconds(2), quiet.plusSeconds(2));
+        assertThat(after.walked()).isEqualTo(walked);
+        after.forgetWalked(2);
+        assertThat(sensors(new Home(), dir).walked().get(1).cells()).as("hung elsewhere: over again").isEmpty();
+    }
+
     @Test
     void eachSensorHasChartsOfItsOwn(@TempDir Path dir) {
         Home home = new Home();

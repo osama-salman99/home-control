@@ -8,7 +8,7 @@ import java.util.Map;
 /**
  * Where people have been, as seen by the tracker: seconds spent in each square of floor. The radar cannot see
  * walls or furniture, but over a day the squares people stood and walked on draw the free floor of the room,
- * and its edges are where the walls and the furniture are. Kept in memory only, so a restart starts over.
+ * and its edges are where the walls and the furniture are. {@link MoreSensors} keeps them on the disk.
  */
 public final class Footprints {
 
@@ -32,6 +32,17 @@ public final class Footprints {
             long key = ((long) (int) Math.floor(t.x() / CELL) << 32) | ((int) Math.floor(t.y() / CELL) & 0xffffffffL);
             seconds.merge(key, 1, (a, b) -> Math.min(FULL, a + b));
         }
+    }
+
+    /** The seconds by square, to keep on the disk. */
+    synchronized Map<Long, Integer> kept() {
+        return new HashMap<>(seconds);
+    }
+
+    /** Goes on from what was kept, instead of what it has. */
+    synchronized void goOnFrom(Map<Long, Integer> kept) {
+        seconds.clear();
+        seconds.putAll(kept);
     }
 
     public synchronized void clear() {
