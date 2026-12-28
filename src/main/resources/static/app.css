@@ -2072,6 +2072,15 @@ html.paged .plan-box { aspect-ratio: 6.15 / 9.855; }
     .plan-side { justify-self: stretch; flex-direction: row; }
     .plan-side .phome { margin-left: auto; }
 }
+/* Where the width allows, the buttons and the dots are one line at the very bottom: the badge's corner, the sensor's
+   button, the dots in the middle, then the whole home's. Both have their middle 22px above --pdots-low. */
+@media (min-width: 390px) and (max-width: 559.98px), (min-width: 390px) and (max-width: 719.98px) and (min-height: 480.02px), (min-width: 390px) and (max-width: 719.98px) and (orientation: portrait) {
+    html.paged { --pdots-low: max(14px, calc(env(safe-area-inset-bottom) - 4px)); }
+    html.paged .pdots { bottom: var(--pdots-low); width: 56px; margin-left: -28px; }
+    .pdots .plit { left: 15px; }
+    .pscreen.plan { --pdots-room: calc(var(--pdots-low) - 4px); }
+    .plan-side .plan-sensor, .pager .plan-side.ghost i:first-child { margin-left: 56px; }
+}
 .plan-icons { position: absolute; inset: 0; pointer-events: none; }
 .pspot { position: absolute; width: 0; height: 0; }
 /* A room's round icon: plain glass while the room is off, filled with the room's own light while it is on (--c,
