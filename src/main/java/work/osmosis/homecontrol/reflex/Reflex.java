@@ -53,7 +53,9 @@ import work.osmosis.homecontrol.lights.Room;
  * <p><b>The bedroom</b> is slept in, so there the rule would rather leave a light off than wake anyone. It does not follow
  * until someone says it should. While it is dark with someone in it ({@link Zone#resting}) nobody coming in lights it, not
  * the sleeper turning over nor a second person. That ends when the only one in it is seen to go, once nothing has hinted at
- * anyone in it for {@link #REST_EMPTY} seconds, or when someone lights it by hand.
+ * anyone in it for {@link #REST_EMPTY} seconds, or when someone lights it by hand. The sleeper getting up does light it, day or
+ * night: once they have been lying in the dark for {@link #LAIN} seconds, are out of bed and walking. So putting the light out on
+ * the way to bed lights nothing.
  *
  * <p>A person's own word beats everything for the moment it is given ({@link #told}): the page's four buttons
  * say which of the three areas they are in, or none, and the named one goes on and the others off at once, with no wait,
@@ -131,6 +133,8 @@ public class Reflex implements Handover {
      * the only one in it was seen to go.
      */
     static final int REST_EMPTY = Presence.EMPTY_FOR;
+    /** Seconds someone must have been lying in the dark bedroom for their getting up to light it. */
+    static final int LAIN = 60;
     /** Seconds someone on their way in has to be seen in the room; else it goes off again. */
     static final int AHEAD_FOR = 3;
     /** Seconds nobody coming from the same side lights the room ahead after someone who never came. */
@@ -215,6 +219,8 @@ public class Reflex implements Handover {
         boolean resting;
         /** When the bedroom's lights were last looked at for {@link #resting}. */
         Instant restLooked;
+        /** The bedroom: since when its lights have been off, as far as is known, and when that was last looked at. */
+        Instant darkSince, darkLooked;
 
         Zone(String name, FloorPlan.Room area, boolean follows, String seen) {
             this.name = name;
@@ -266,6 +272,9 @@ public class Reflex implements Handover {
                         back();
                     }
                 }
+                if (was != null && next.rose() != was.rose()) {
+                    gotUp(now);
+                }
             } else if (was == null || blindWas || was.seen() || next.is() != was.is() || !Objects.equals(next.since(), was.since())) {
                 left(now);
             }
@@ -312,10 +321,24 @@ public class Reflex implements Handover {
             tell();
         }
 
+        /** Whoever lay in the dark is out of bed and walking: lit for them, even if they put the light out themselves. */
+        private void gotUp(Instant now) {
+            if (!follows || darkSince == null || anyOn() || room.lain() == null
+                    || now.isBefore((room.lain().isAfter(darkSince) ? room.lain() : darkSince).plusSeconds(LAIN))) {
+                return;
+            }
+            resting = false;
+            act(true, "someone got up");
+        }
+
         /** Keeps {@link #resting} up to date: after a start too, when nobody knows who sleeps there. */
         private void rest(Instant now) {
             if (!sleeps()) {
                 return;
+            }
+            if (darkLooked == null || Duration.between(darkLooked, now).toMillis() >= 1000) {
+                darkLooked = now;
+                darkSince = anyOn() ? null : darkSince == null ? now : darkSince;
             }
             boolean empty = room.is() == Presence.Is.NOBODY;
             // Too many people elsewhere to tell says nothing new of who is in here.
@@ -767,6 +790,7 @@ public class Reflex implements Handover {
         zones.forEach(z -> {
             z.room = null;
             z.resting = z.sleeps();
+            z.darkSince = null;
         });
     }
 

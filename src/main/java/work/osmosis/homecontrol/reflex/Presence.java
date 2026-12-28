@@ -4,7 +4,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +16,7 @@ import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -63,6 +66,8 @@ import work.osmosis.homecontrol.sensor.Sensors;
  *
  * <p>The bedroom has one door, so nobody leaves or comes in but through it: someone lost well inside is still there,
  * felt or not, until someone is seen walking elsewhere; and someone who turns up in the middle of it, or in bed, did not just come in.
+ * Someone who lay in it and is then up and walking about has got up ({@link InRoom#rose}): only the one who lay there, at any
+ * hour. Turning over, or sitting up, is no walking.
  *
  * <p>The first readings after a start are the starting point, not an arrival; and as someone sitting still takes a while
  * to show, a room nobody is seen in cannot be told to be empty for the first {@link #STILL_HOLD} seconds.
@@ -108,8 +113,10 @@ public class Presence {
      * @param left  whether whoever was in it was seen to go, rather than only lost, and nobody may have been in there with them
      * @param felt  when anything last hinted at someone in it, through a wall or not
      * @param next  who is on their way in, while nobody is seen in it; null for nobody
+     * @param rose  how many times someone who lay in it has got up and walked, in the bedroom; {@code lain} is since when the last one had been lying
      */
-    public record InRoom(Is is, boolean seen, Instant since, Instant until, Why why, int came, boolean left, Instant felt, Coming next) {
+    public record InRoom(Is is, boolean seen, Instant since, Instant until, Why why, int came, boolean left, Instant felt, Coming next,
+                         int rose, Instant lain) {
     }
 
     /** Someone walking towards a room, from which area, and when they will be in it if they keep walking as they do. */
@@ -327,6 +334,12 @@ public class Presence {
         Instant heldAt;
         /** When anyone was last seen walking in another room. */
         Instant elsewhereAt;
+        /** The bedroom: since when each person who lies in it has been lying, by who they are, and everyone listed at the last look. */
+        final Map<Integer, Instant> lying = new HashMap<>();
+        Set<Integer> listed = Set.of();
+        /** How many times someone who lay in it has got up, and since when the last one had been lying. */
+        int rose;
+        Instant lain;
         /** The bedroom: whether more than one person may be in it, so that one seen going leaves nobody certain to have. */
         boolean several = true;
 
@@ -713,6 +726,7 @@ public class Presence {
                                 && people.stream().anyMatch(p -> p.room() == room && FloorPlan.toDoor(new double[] {p.x(), p.z()}) > DOOR_LEFT)
                         || before == Who.LOST && who == Who.IN && at != null && FloorPlan.toDoor(at) > DOOR_LEFT && lastSpot != at
                                 && FloorPlan.toDoor(lastSpot) < DOOR_LEFT && fromOutside(own, now);
+                rises(now);
             }
             if (was && !quiet && who != Who.IN) {
                 // Heard again after going quiet: someone sitting still in it takes a while to show.
@@ -724,6 +738,34 @@ public class Presence {
             if (who == Who.OUT && !open && felt != null && !now.isBefore(felt.plusSeconds(EMPTY_FOR))) {
                 several = false;
             }
+        }
+
+        /**
+         * Notes who lies in the room, and whether one of them got up: they stand and walk, and the sensor that should see them
+         * best does. Somebody else walking about in it, come in since, did not get up.
+         */
+        private void rises(Instant now) {
+            Set<Integer> here = persons.stream().map(People.Person::id).collect(Collectors.toSet());
+            for (People.Person p : persons) {
+                if (p.room() != room) {
+                    if (p.room() != FloorPlan.Room.NONE && p.moving()) {
+                        lying.remove(p.id());
+                    }
+                    continue;
+                }
+                if (!listed.contains(p.id()) && FloorPlan.toDoor(new double[] {p.x(), p.z()}) > DOOR_LEFT) {
+                    // Someone new well inside, and someone who lay there is listed no more: that is them, seen again.
+                    lying.keySet().stream().filter(id -> !here.contains(id)).min(Comparator.comparing(lying::get))
+                            .ifPresent(id -> lying.put(p.id(), lying.remove(id)));
+                }
+                if (p.posture() == People.Posture.LYING) {
+                    lying.putIfAbsent(p.id(), now);
+                } else if (p.posture() == People.Posture.STANDING && p.moving() && p.sure() && who == Who.IN && lying.containsKey(p.id())) {
+                    lain = lying.remove(p.id());
+                    rose++;
+                }
+            }
+            listed = here;
         }
 
         private void step(Eye own, Instant now) {
@@ -780,6 +822,8 @@ public class Presence {
                         lastHere = true;
                         open = false;
                         if (!closed() || fromOutside(own, now)) {
+                            // It was empty: whoever once lay in it is long gone.
+                            lying.clear();
                             came++;
                         }
                     }
@@ -991,22 +1035,22 @@ public class Presence {
         InRoom taken(Instant now) {
             Eye own = own();
             if (who == null) {
-                return new InRoom(Is.UNKNOWN, false, null, null, Why.BLIND, came, false, felt, null);
+                return new InRoom(Is.UNKNOWN, false, null, null, Why.BLIND, came, false, felt, null, rose, lain);
             }
             if (who == Who.IN && !blind(own)) {
-                return new InRoom(Is.SOMEONE, true, since, null, null, came, false, felt, null);
+                return new InRoom(Is.SOMEONE, true, since, null, null, came, false, felt, null, rose, lain);
             }
             boolean ownDeaf = own != null && !own.usable;
             if (blind(own) || ownDeaf && (who == Who.LOST || lastHere)) {
-                return new InRoom(Is.UNKNOWN, who == Who.IN, since, null, Why.BLIND, came, false, felt, null);
+                return new InRoom(Is.UNKNOWN, who == Who.IN, since, null, Why.BLIND, came, false, felt, null, rose, lain);
             }
             if (who == Who.OUT && full(own)) {
-                return new InRoom(Is.UNKNOWN, false, since, null, Why.CROWDED, came, gone && !(closed() && several), felt, coming(now));
+                return new InRoom(Is.UNKNOWN, false, since, null, Why.CROWDED, came, gone && !(closed() && several), felt, coming(now), rose, lain);
             }
             if (who == Who.LOST || open) {
-                return new InRoom(who == Who.LOST ? Is.SOMEONE : Is.UNKNOWN, false, since, until(now), felt(now) ? Why.STILL : null, came, false, felt, null);
+                return new InRoom(who == Who.LOST ? Is.SOMEONE : Is.UNKNOWN, false, since, until(now), felt(now) ? Why.STILL : null, came, false, felt, null, rose, lain);
             }
-            return new InRoom(Is.NOBODY, false, since, null, null, came, gone && !(closed() && several), felt, coming(now));
+            return new InRoom(Is.NOBODY, false, since, null, null, came, gone && !(closed() && several), felt, coming(now), rose, lain);
         }
     }
 
@@ -1116,6 +1160,8 @@ public class Presence {
             z.heardSince = null;
             z.who = null;
             z.felt = null;
+            z.lying.clear();
+            z.listed = Set.of();
             z.lastHere = true;
             z.quiet = true;
             z.waived.clear();

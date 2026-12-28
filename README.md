@@ -29,8 +29,9 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   - A room it cannot tell anything of is left as it is.
   - **Light ahead** lights the living room or the kitchen just before someone walks in, when two sensors agree on their path. If
     nobody comes in within 3 seconds it goes off again, and that way in is ignored for 30 seconds. It has its own switch, off until you switch it on.
-  - **The bedroom** is off Auto until you switch it on, and never lights ahead. Only someone coming in through its door lights
-    it, never someone already in it or in bed. While it is dark with someone in it nobody lights it, until the only
+  - **The bedroom** is off Auto until you switch it on, and never lights ahead. Someone coming in through its door lights
+    it, and so does someone getting up, day or night: out of bed and walking after lying in the dark for a minute, even if
+    they put the light out themselves. Turning over in bed never does. While it is dark with someone in it nobody else lights it, until the only
     one in it is seen to leave, it has been empty for a minute, or it is lit by hand.
     Lit, it stays on while anyone rests in it: nobody last seen away from its door is taken to have left.
   - **Only the sensors switch a room on Auto** (and the page's own power button). A scene, a colour or a warmth picked

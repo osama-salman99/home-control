@@ -805,6 +805,98 @@ class RoomSensorsTest {
         assertThat(bedroomLit()).isZero();
     }
 
+    /** On the bed itself, not beside it. */
+    static final double[] IN_BED = {7.6, 2.6};
+
+    /** In the bed for some seconds, shifting a little as anyone does. */
+    void lies(int slot, double seconds) {
+        for (int i = 0; i < seconds * 5; i++) {
+            sees(SLEEPING, slot, new double[] {IN_BED[0] + (i % 2) * 0.03, IN_BED[1]});
+            clock.now = clock.now.plusMillis(200);
+        }
+    }
+
+    /** Out of bed and a few steps about the room, never near its door. */
+    void getsUp(int slot) {
+        for (int i = 1; i <= 12; i++) {
+            sees(SLEEPING, slot, new double[] {IN_BED[0] + 0.15 * i, IN_BED[1] + 0.2 * i});
+            clock.now = clock.now.plusMillis(200);
+        }
+    }
+
+    @Test
+    void gettingUpLightsTheBedroomPutOutByHand() {
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        lies(1, Reflex.LAIN + 5);
+        assertThat(bedroomLit()).as("lying there lights nothing").isEqualTo(1);
+        getsUp(1);
+        assertThat(bedroomLit()).as("without having left the room").isEqualTo(2);
+        assertThat(room("Bedroom").present()).isTrue();
+    }
+
+    /** The tracker lets go of a sleeper; they are the same one when it has them again, up at once. */
+    @Test
+    void gettingUpAfterBeingOutOfSightLightsTheBedroom() {
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        lies(1, 10);
+        radars.get(SLEEPING).lost();
+        for (int i = 0; i < 300; i++) {
+            still(SLEEPING);
+            clock.pass(1);
+        }
+        assertThat(bedroomLit()).isEqualTo(1);
+        lies(1, 0.4);
+        getsUp(1);
+        assertThat(bedroomLit()).isEqualTo(2);
+    }
+
+    /** Put out on the way to bed, or got up again straight after: they wanted it dark. */
+    @Test
+    void puttingTheLightOutAndWalkingAboutLightsNothing() {
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        lies(1, 20);
+        getsUp(1);
+        assertThat(bedroomLit()).isEqualTo(1);
+        // Nor when they lay there long before they put it out.
+        lights.apply(new Lights.Request("Bedroom", "room", true, null, null, null, null), LightLog.Source.page("iPhone"));
+        walksToBed(1);
+        lies(1, Reflex.LAIN + 30);
+        lightOut();
+        lies(1, 10);
+        long before = bedroomLit();
+        getsUp(1);
+        assertThat(bedroomLit()).isEqualTo(before);
+    }
+
+    @Test
+    void someoneWalkingInOnASleeperDidNotGetUp() {
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        lies(1, Reflex.LAIN + 5);
+        for (int i = 0; i < 25; i++) {
+            sees(SLEEPING, 1, new double[] {IN_BED[0] + (i % 2) * 0.03, IN_BED[1]});
+            sees(SLEEPING, 2, new double[] {4.6 + 0.15 * i, 2.8 - 0.06 * i});
+            clock.now = clock.now.plusMillis(200);
+        }
+        assertThat(home.now().people()).hasSize(2);
+        assertThat(bedroomLit()).isEqualTo(1);
+    }
+
+    @Test
+    void gettingUpLightsNothingInABedroomThatDoesNotFollow() {
+        walksToBed(1);
+        lies(1, Reflex.LAIN + 5);
+        getsUp(1);
+        assertThat(bedroomLit()).isZero();
+    }
+
     @Test
     void aSecondPersonComingInDoesNotLightASleeper() {
         bedroomFollows();
