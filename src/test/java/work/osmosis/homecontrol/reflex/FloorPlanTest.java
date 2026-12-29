@@ -62,6 +62,17 @@ class FloorPlanTest {
         assertThat(FloorPlan.keptIn(new double[] {2.8, 7.0})).as("more than a metre from both").isTrue();
     }
 
+    /** Of the ways out, only the one in the home's outer wall is the front door. */
+    @Test
+    void onlyTheDoorInTheOuterWallIsTheFrontDoor() {
+        double[] justIn = {2.9, 8.0};
+        assertThat(FloorPlan.atFrontDoor(justIn)).as("the plan names no ways out").isFalse();
+        work.osmosis.homecontrol.home.ExampleHome.waysOut(new double[] {4.0, 6.5, 4.0, 7.4}, new double[] {2.5, 8.7, 3.4, 8.7});
+        assertThat(FloorPlan.atFrontDoor(justIn)).isTrue();
+        assertThat(FloorPlan.atFrontDoor(new double[] {3.4, 7.0})).as("by the bathroom's door").isFalse();
+        assertThat(FloorPlan.atFrontDoor(new double[] {2.0, 7.6})).as("at the counter").isFalse();
+    }
+
     /** A bedroom door that opens on the end the kitchen shares: whoever stops in the doorway is still under the kitchen's lights. */
     @Test
     void theDoorwayIsNearTheKitchenWhereItOpensOnTheEndTheKitchenShares() {

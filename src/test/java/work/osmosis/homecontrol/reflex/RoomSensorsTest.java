@@ -1287,6 +1287,16 @@ class RoomSensorsTest {
         }
     }
 
+    /** Every gate of a sensor's range radar says next to nothing, and has for a while. */
+    void rangeFeelsNothing(int sensor) {
+        for (int g = 0; g < 14; g++) {
+            radars.get(sensor).say(String.format("sensor/ld2412_g%02d_move_energy/state", g), 2);
+            radars.get(sensor).say(String.format("sensor/ld2412_g%02d_still_energy/state", g), 3);
+        }
+        clock.pass(Presence.BODY_FOR + 1);
+        radars.get(sensor).sees(false);
+    }
+
     /** Long enough after the start to know that nobody sits still anywhere. */
     void knownEmpty() {
         for (String room : Reflex.ROOMS) {
@@ -1368,12 +1378,53 @@ class RoomSensorsTest {
         assertThat(switched(true)).as("now their path ends in the kitchen itself").containsExactly("Living room", "Kitchen");
     }
 
+    /** Whoever put it out left since: coming back in would light it, so walking up to it does too. */
     @Test
-    void aRoomPutOutByHandIsNotLitAhead() {
+    void anEmptyRoomPutOutByHandIsLitAheadAsWell() {
         knownEmpty();
         lights.apply(new Lights.Request("Living room", "room", false, null, null, null, null), LightLog.Source.page("iPhone"));
         bothSee(COOKING, LIVING, TO_THE_LIVING_ROOM);
+        assertThat(room("Living room").present()).isFalse();
+        assertThat(switched(true)).contains("Living room");
+        timer.fire();
+        assertThat(switched(false)).as("nobody came in").contains("Living room");
+    }
+
+    /** The first the sensors ever see of someone coming home: at the front door, with the range radar not feeling them yet. */
+    @Test
+    void someoneFirstSeenAtTheFrontDoorIsInAtOnce() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        knownEmpty();
+        rangeFeelsNothing(COOKING);
+        walks(COOKING, new double[] {2.95, 8.3}, new double[] {2.95, 8.27});
         assertThat(switched(true)).containsExactly("Kitchen");
+    }
+
+    /** The same after leaving by that door a while ago: they come back right where the kitchen last had them. */
+    @Test
+    void someoneBackAtTheFrontDoorTheyLeftByIsInAtOnce() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        knownEmpty();
+        still(COOKING);
+        walks(COOKING, new double[] {1.5, 6.4}, new double[] {1.8, 6.9});
+        clock.pass(Presence.BRIEF);
+        walks(COOKING, new double[] {2.2, 7.4}, new double[] {2.6, 7.9}, new double[] {2.95, 8.27});
+        radars.get(COOKING).lost();
+        kitchenUnfelt(Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 60);
+        assertThat(switched(false)).as("gone out").containsExactly("Kitchen");
+        rangeFeelsNothing(COOKING);
+        walks(COOKING, new double[] {2.95, 8.3}, new double[] {2.95, 8.27});
+        assertThat(switched(true)).containsExactly("Kitchen", "Kitchen");
+    }
+
+    /** The same, first seen in the middle of the floor: a tracker makes such people up, so the range radar has its say. */
+    @Test
+    void someoneFirstSeenElsewhereWaitsForTheRangeRadar() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        knownEmpty();
+        rangeFeelsNothing(COOKING);
+        walks(COOKING, new double[] {1.5, 7.0}, new double[] {1.5, 6.97}, new double[] {1.5, 6.8}, new double[] {1.5, 6.6}, new double[] {1.5, 6.4});
+        assertThat(switched(true)).isEmpty();
     }
 
     /** From the living room to the bedroom's door at 1.5 m/s, the last step still outside it. */

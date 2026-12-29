@@ -557,8 +557,25 @@ public class Lights implements Handover {
      * the level for now. A bulb going quiet or answering again says nothing either way.
      */
     public boolean setByHand(String room) {
+        LightLog.Event e = lastChange(room);
+        return e != null && (byHand(e)
+                || ("sensor".equals(e.source()) && e.detail() != null && (e.detail().endsWith(BACK) || e.detail().endsWith(PICKED))));
+    }
+
+    /** Whether somebody changed {@code room}'s lights themselves, on the page or at a light, since {@code since}. */
+    public boolean handled(String room, Instant since) {
+        LightLog.Event e = lastChange(room);
+        return e != null && byHand(e) && e.at() >= since.toEpochMilli();
+    }
+
+    private static boolean byHand(LightLog.Event e) {
+        return "page".equals(e.source()) || "outside".equals(e.source());
+    }
+
+    /** The newest change in the history that reached the room, whoever made it; null for none. */
+    private LightLog.Event lastChange(String room) {
         if (history == null) {
-            return false;
+            return null;
         }
         Room r = gateway.house().room(room);
         Set<String> bulbs = r == null ? Set.of() : Set.copyOf(r.lights());
@@ -566,10 +583,9 @@ public class Lights implements Handover {
             if ("light".equals(e.source()) || !reaches(e, room, bulbs)) {
                 continue;
             }
-            return "page".equals(e.source()) || "outside".equals(e.source())
-                    || ("sensor".equals(e.source()) && e.detail() != null && (e.detail().endsWith(BACK) || e.detail().endsWith(PICKED)));
+            return e;
         }
-        return false;
+        return null;
     }
 
     /** When {@code room}'s lights were last changed by anyone or any rule, as the history has it (ms since 1970); 0 for never. */

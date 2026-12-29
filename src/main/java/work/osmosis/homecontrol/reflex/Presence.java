@@ -644,7 +644,7 @@ public class Presence {
 
         /** Whether someone is coming in, as the class says; without a sign of a body it is only noted. */
         private boolean arriving(Eye own, Instant now) {
-            boolean body = false, coming = false;
+            boolean body = false, coming = false, home = false;
             boolean judged = own != null && own.usable;
             Eye.Slot mine = null;
             if (judged) {
@@ -652,7 +652,12 @@ public class Presence {
                     if (!s.held || waived.contains(key(own, s)) || !FloorPlan.enters(room, s.spot) || passing(s, now)) {
                         continue;
                     }
-                    if (back(s, now)) {
+                    if (s.moving(now) && FloorPlan.atFrontDoor(s.from) && FloorPlan.atFrontDoor(s.spot)) {
+                        // Just in at the front door. The range radar takes up to two seconds to feel them there, and
+                        // the place says it already: only a person is first seen at that door. Asked first, as whoever
+                        // left by that door comes back near where they were lost as well.
+                        coming = body = home = true;
+                    } else if (back(s, now)) {
                         coming = body = true;
                     } else if (comesIn(own, s, now)) {
                         coming = true;
@@ -682,7 +687,7 @@ public class Presence {
                 coming = true;
                 body = eyes.values().stream().anyMatch(e -> e.usable && e.body(now));
             }
-            body &= !madeUp(now) || closed() && felt(own, now) && walkedInto(own, now);
+            body &= home || !madeUp(now) || closed() && felt(own, now) && walkedInto(own, now);
             if (coming && !body) {
                 // Something crept in with no sign of a person, such as a robot vacuum. Wait for one.
                 if (!doubted) {

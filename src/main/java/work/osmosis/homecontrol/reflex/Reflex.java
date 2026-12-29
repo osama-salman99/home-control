@@ -323,11 +323,11 @@ public class Reflex implements Handover {
         }
 
         /**
-         * Someone is about to come in: lights the dark room for them. Never a room last switched by hand, which was put out
-         * for a reason, nor the bedroom unless it is surely empty: someone may be asleep in there.
+         * Someone is about to come in: lights the dark room for them, as coming in would a moment later, so also when
+         * somebody put it out by hand before it emptied. Never the bedroom unless it is surely empty: someone may be asleep in there.
          */
         private void lightAhead(Presence.Coming who, Instant now) {
-            if (sleeps() && (resting || room.is() != Presence.Is.NOBODY) || expected != null || !knownOff() || lights.setByHand(name)
+            if (sleeps() && (resting || room.is() != Presence.Is.NOBODY) || expected != null || !knownOff()
                     || notAhead.containsKey(who.from()) && now.isBefore(notAhead.get(who.from()))) {
                 return;
             }
@@ -350,7 +350,7 @@ public class Reflex implements Handover {
                 }
                 notAhead.put(expected.from(), clock.instant().plusSeconds(AHEAD_NOT));
                 expected = null;
-                if (!follows || present() || blind() || lights.setByHand(name)) {
+                if (!follows || present() || blind() || lights.handled(name, due.minusSeconds(AHEAD_FOR))) {
                     return;
                 }
                 act(false, "nobody came in after all");
