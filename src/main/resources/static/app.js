@@ -103,7 +103,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // ── The two screens ──
   // The page is two screens, for the owner and a guest alike: the flat's plan standing upright with a round icon
-  // in each room, then the house's things (the washer and the dryer, the speaker, the readings, the whole home).
+  // in each room, then the house's things (the speaker, the washer and the dryer, the readings, the whole home).
   // Under 720px wide (a phone) they are swiped sideways, with two dots at the bottom. From 720px (a tablet, a
   // computer) both stand side by side, the plan on the left, with the whole home's history under the things,
   // so every size of screen gets the same page. Laid out by
@@ -5239,11 +5239,19 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     cards = list.map(function (t) { return makeCard(t); });
     homeCard = null;
 
-    // Screen 2, top row: the washer and the dryer, stacked with the dryer on top, and the speaker.
+    // Screen 2, top row: the speaker, then the washer and the dryer, stacked with the dryer on top.
     var devs = document.createElement('div');
     devs.className = 'devs';
     // A guest is shown every one of these in place, greyed out and empty (lock): the machines, the speaker, the readings.
     var locked = guest() ? ' locked' : '';
+    if (speaker || locked) {
+      speakerCard = document.createElement('section');
+      speakerCard.className = 'card dev speaker' + locked;
+      speakerCard.innerHTML = speakerDevHtml();
+      if (locked) { speakerCard.querySelector('.mname').textContent = 'Speaker'; speakerCard.querySelector('.sfig').classList.add('is-off'); }
+      else { speakerCard.querySelector('.spk').addEventListener('click', switchSpeaker); }
+      devs.appendChild(speakerCard);
+    }
     var machines = (guest() ? [{ id: 'dryer' }, { id: 'washer' }] : stacked()).filter(function (m) { return LAUNDRY[m.id]; });
     if (machines.length) {
       washCard = document.createElement('section');
@@ -5257,14 +5265,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         laundryCards[m.id] = el;
       });
       devs.appendChild(washCard);
-    }
-    if (speaker || locked) {
-      speakerCard = document.createElement('section');
-      speakerCard.className = 'card dev speaker' + locked;
-      speakerCard.innerHTML = speakerDevHtml();
-      if (locked) { speakerCard.querySelector('.mname').textContent = 'Speaker'; speakerCard.querySelector('.sfig').classList.add('is-off'); }
-      else { speakerCard.querySelector('.spk').addEventListener('click', switchSpeaker); }
-      devs.appendChild(speakerCard);
     }
     if (devs.firstChild) { second.appendChild(devs); }
 

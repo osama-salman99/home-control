@@ -2179,7 +2179,7 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
 .pall .mark { width: 27px; height: 26px; margin-top: -2px; }
 .pall.shut { opacity: .45; pointer-events: none; }
 
-/* Screen 2: the washer and the dryer beside the speaker, then energy, light and air as one card, then the whole home. */
+/* Screen 2: the speaker beside the washer and the dryer, then energy, light and air as one card, then the whole home. */
 .pscreen.things { display: flex; flex-direction: column; gap: 12px; }
 .devs { flex: 1 1 auto; min-height: 250px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
 .card.washcard { --flow: to bottom; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
@@ -2317,7 +2317,8 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
 @media (min-width: 1180px) {
     .pager:has(> .feed.shut) { flex: 1 0 auto; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "plan things" "plan feed"; }
     /* Twice as wide: the washer and the dryer stand side by side. */
-    .pager:has(> .feed.shut) .devs { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
+    .pager:has(> .feed.shut) .devs { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); }
+    .pager:has(> .feed.shut) .devs > :only-child { grid-column: 1 / -1; }
     .pager:has(> .feed.shut) .washcard { --flow: to right; flex-direction: row; }
 }
 /* While it opens or folds, the cards show only what is on them; the plates behind them are their fill (glide in app.js). */
@@ -2573,7 +2574,7 @@ html.ios-app .hm-safe { top: calc(max(env(safe-area-inset-top), var(--safe-top-l
 
     /* The first screen on the left holds every thing at home; the history's heading looks in under it. */
     .pscreen.things { grid-area: things; display: flex; flex-direction: column; gap: 10px; margin-top: calc(var(--bar-h) + 6px); height: calc(var(--sh) - var(--bar-h) - 6px - 46px); }
-    .pscreen.things > .devs { flex: 1 1 0; min-height: 104px; gap: 10px; grid-auto-flow: row; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
+    .pscreen.things > .devs { flex: 1 1 0; min-height: 104px; gap: 10px; grid-auto-flow: row; grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); }
     .pscreen.things > .devs > :only-child { grid-column: 1 / -1; }
     .card.washcard { --flow: to right; flex-direction: row; container-type: normal; padding: 6px; }
     .mach { padding: 6px 4px 4px; gap: 6px; }
