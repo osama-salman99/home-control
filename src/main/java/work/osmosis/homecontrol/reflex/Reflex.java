@@ -74,11 +74,11 @@ public class Reflex implements Handover {
 
     /**
      * What the page shows: the policy ({@code follow} is the living room, {@code kitchen} the kitchen, {@code auto}
-     * every room by its name), what each room is taken to be, and the living room's reading again at the top
+     * every room by its name; {@code ahead} which of them light as someone walks up to them), what each room is taken to be, and the living room's reading again at the top
      * ({@code present}, {@code since}, {@code keptOn}) as the feedback lines have always recorded it.
      */
     public record State(boolean follow, boolean kitchen, int offAfter, boolean sensorOnline, boolean present, Instant since,
-                        Action lastAction, String keptOn, Map<String, Boolean> auto, boolean ahead, Map<String, Where> rooms) {
+                        Action lastAction, String keptOn, Map<String, Boolean> auto, Map<String, Boolean> ahead, Map<String, Where> rooms) {
     }
 
     /**
@@ -106,8 +106,8 @@ public class Reflex implements Handover {
     /**
      * What the page asks for: a room (the living room when left out) to follow the sensor, or to be left alone;
      * {@code "All"} sets every room at once. {@code offAfter} sets how many seconds a room's lights wait after the
-     * last person leaves it, for every room; {@code ahead} whether a room lights as someone walks up to it. Either
-     * can come alone.
+     * last person leaves it, for every room; {@code ahead} whether {@code room}, which then has to be named, lights as
+     * someone walks up to it. Either can come alone.
      */
     public record Request(String room, Boolean follow, Integer offAfter, Boolean ahead) {
         Request(String room, Boolean follow, Integer offAfter) {
@@ -194,8 +194,6 @@ public class Reflex implements Handover {
     private Instant readyLooked;
 
     private int offAfter = DEFAULT_OFF_AFTER;
-    /** Whether a room lights as someone walks up to it, rather than when they are in. */
-    private boolean ahead;
     private Action lastAction;
     /** The rooms, in the order they are switched. */
     private final List<Zone> zones;
@@ -217,6 +215,9 @@ public class Reflex implements Handover {
         final String seen;
         /** Whether it follows. Read by the lights as well, without the lock. */
         volatile boolean follows;
+        /** Whether it lights as someone walks up to it, rather than when they are in; and whether it does until told otherwise. */
+        boolean ahead;
+        final boolean aheadAtFirst;
         /** What it was last taken to be; null until anything was. */
         Presence.InRoom room;
         Action lastAction;
@@ -252,10 +253,11 @@ public class Reflex implements Handover {
         /** Whether the rule dimmed the bedroom to off with someone lying in it: whoever gets up then never put it out themselves. */
         boolean dimmedOut;
 
-        Zone(String name, FloorPlan.Room area, boolean follows, String seen) {
+        Zone(String name, FloorPlan.Room area, boolean follows, boolean ahead, String seen) {
             this.name = name;
             this.area = area;
             this.follows = follows;
+            this.ahead = this.aheadAtFirst = ahead;
             this.seen = seen;
             this.resting = sleeps();
         }
@@ -321,11 +323,11 @@ public class Reflex implements Handover {
         }
 
         /**
-         * Someone is about to come in: lights the dark room for them. Never the bedroom, where someone may sleep, nor a
-         * room last switched by hand, which was put out for a reason.
+         * Someone is about to come in: lights the dark room for them. Never a room last switched by hand, which was put out
+         * for a reason, nor the bedroom unless it is surely empty: someone may be asleep in there.
          */
         private void lightAhead(Presence.Coming who, Instant now) {
-            if (sleeps() || expected != null || !knownOff() || lights.setByHand(name)
+            if (sleeps() && (resting || room.is() != Presence.Is.NOBODY) || expected != null || !knownOff() || lights.setByHand(name)
                     || notAhead.containsKey(who.from()) && now.isBefore(notAhead.get(who.from()))) {
                 return;
             }
@@ -891,10 +893,11 @@ public class Reflex implements Handover {
         this.file = file.isBlank() ? null : Path.of(file);
         this.timer = timer;
         this.clock = clock;
+        // Many walk past the living room's line without going in, so it does not light ahead until asked to.
         this.zones = List.of(
-                new Zone(ROOM, FloorPlan.Room.LIVING_ROOM, true, "someone is in the room"),
-                new Zone(KITCHEN, FloorPlan.Room.KITCHEN, true, "someone is in the kitchen"),
-                new Zone(BEDROOM, FloorPlan.Room.BEDROOM, false, "someone is in the bedroom"));
+                new Zone(ROOM, FloorPlan.Room.LIVING_ROOM, true, false, "someone is in the room"),
+                new Zone(KITCHEN, FloorPlan.Room.KITCHEN, true, true, "someone is in the kitchen"),
+                new Zone(BEDROOM, FloorPlan.Room.BEDROOM, false, true, "someone is in the bedroom"));
         load();
         // In a room that follows, a scene or a colour picked on the page lights nothing: only its lit bulbs change.
         lights.followedBy(room -> zones.stream().anyMatch(z -> z.follows && z.name.equals(room)));
@@ -997,9 +1000,13 @@ public class Reflex implements Handover {
 
     /** Whether each room follows the sensors, by its name. */
     private Map<String, Boolean> auto() {
-        Map<String, Boolean> auto = new LinkedHashMap<>();
-        zones.forEach(z -> auto.put(z.name, z.follows));
-        return auto;
+        return each(z -> z.follows);
+    }
+
+    private Map<String, Boolean> each(Function<Zone, Boolean> says) {
+        Map<String, Boolean> rooms = new LinkedHashMap<>();
+        zones.forEach(z -> rooms.put(z.name, says.apply(z)));
+        return rooms;
     }
 
     public synchronized State state() {
@@ -1008,7 +1015,7 @@ public class Reflex implements Handover {
         Zone living = zone(ROOM);
         Where there = rooms.get(ROOM);
         return new State(living.follows, zone(KITCHEN).follows, offAfter, there.watch().sensorOnline(), there.present(), there.since(),
-                lastAction, living.keptOn, auto(), ahead, rooms);
+                lastAction, living.keptOn, auto(), each(z -> z.ahead), rooms);
     }
 
     /** Whether the rooms can be gone by: not in the first moments after a restart, while where everyone was is still worked out. */
@@ -1031,7 +1038,7 @@ public class Reflex implements Handover {
             offAfter(r.offAfter());
         }
         if (r.ahead() != null) {
-            ahead(r.ahead());
+            ahead(r.room(), r.ahead());
         }
         if (r.follow() == null && (r.offAfter() != null || r.ahead() != null)) {
             return;
@@ -1070,13 +1077,17 @@ public class Reflex implements Handover {
         tell();
     }
 
-    private void ahead(boolean on) {
+    private void ahead(String room, boolean on) {
+        if (room == null || !ROOMS.contains(room)) {
+            throw new Refused("Say which room lights as someone walks up to it");
+        }
         synchronized (this) {
-            if (on == ahead) {
+            Zone z = zone(room);
+            if (on == z.ahead) {
                 return;
             }
-            ahead = on;
-            log.info("The lights now come on {}", on ? "as someone walks up to a room" : "once someone is in the room");
+            z.ahead = on;
+            log.info("The {} now lights {}", room.toLowerCase(), on ? "as someone walks up to it" : "once someone is in it");
             save();
         }
         tell();
@@ -1151,7 +1162,8 @@ public class Reflex implements Handover {
             zone(ROOM).follows = n.path("follow").asBoolean(true);
             zone(KITCHEN).follows = n.path("kitchen").asBoolean(true);
             zone(BEDROOM).follows = n.path("bedroom").asBoolean(false);
-            ahead = n.path("ahead").asBoolean(false);
+            // One switch for every room until 2026-12-29, never used: a file from then says nothing of a room.
+            zones.forEach(z -> z.ahead = n.path("ahead").path(z.name).asBoolean(z.aheadAtFirst));
             offAfter = Math.max(MIN_OFF_AFTER, Math.min(MAX_OFF_AFTER, n.path("offAfter").asInt(DEFAULT_OFF_AFTER)));
             // How a bedroom that was dimming looked before: getting up still brings that back.
             JsonNode d = n.path("dim");
@@ -1245,7 +1257,7 @@ public class Reflex implements Handover {
                 }
             }
             Map<String, Object> all = new LinkedHashMap<>(Map.of("follow", zone(ROOM).follows, "kitchen", zone(KITCHEN).follows,
-                    "bedroom", zone(BEDROOM).follows, "offAfter", offAfter, "ahead", ahead, "rooms", rooms));
+                    "bedroom", zone(BEDROOM).follows, "offAfter", offAfter, "ahead", each(z -> z.ahead), "rooms", rooms));
             Dim dim = zone(BEDROOM).dim;
             if (dim != null && dim.look() != null) {
                 Map<String, Object> kept = new LinkedHashMap<>(Map.of("look", dim.look(), "changed", dim.changed(), "byHand", dim.byHand()));

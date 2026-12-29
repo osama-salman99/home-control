@@ -1,6 +1,7 @@
 package work.osmosis.homecontrol.reflex;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -1208,7 +1209,9 @@ class RoomSensorsTest {
 
     /** Long enough after the start to know that nobody sits still anywhere. */
     void knownEmpty() {
-        rule.apply(new Reflex.Request(null, null, null, true));
+        for (String room : Reflex.ROOMS) {
+            rule.apply(new Reflex.Request(room, null, null, true));
+        }
         clock.pass(Presence.STILL_HOLD);
         radars.values().forEach(r -> r.sees(false));
         timer.fire();
@@ -1250,14 +1253,17 @@ class RoomSensorsTest {
     }
 
     @Test
-    void lightAheadIsOffUntilSwitchedOn() {
-        assertThat(rule.state().ahead()).isFalse();
+    void eachRoomHasItsOwnLightAhead() {
+        assertThat(rule.state().ahead()).as("many only pass the living room").isEqualTo(Map.of("Living room", false, "Kitchen", true, "Bedroom", true));
         knownEmpty();
-        assertThat(rule.state().ahead()).isTrue();
-        rule.apply(new Reflex.Request(null, null, null, false));
-        assertThat(rule.state().ahead()).isFalse();
+        assertThat(rule.state().ahead().values()).containsOnly(true);
+        rule.apply(new Reflex.Request("Living room", null, null, false));
+        assertThat(rule.state().ahead()).isEqualTo(Map.of("Living room", false, "Kitchen", true, "Bedroom", true));
         bothSee(COOKING, LIVING, TO_THE_LIVING_ROOM);
         assertThat(switched(true)).containsExactly("Kitchen");
+        for (String room : new String[] {null, "All", "Bathroom"}) {
+            assertThatThrownBy(() -> rule.apply(new Reflex.Request(room, null, null, true))).isInstanceOf(Reflex.Refused.class);
+        }
     }
 
     /** One sensor alone is too often wrong on where someone is, and a line runs on through a wall. */
@@ -1290,14 +1296,44 @@ class RoomSensorsTest {
         assertThat(switched(true)).containsExactly("Kitchen");
     }
 
-    /** Someone may be asleep in there. */
+    /** From the living room to the bedroom's door at 1.5 m/s, the last step still outside it. */
+    static final double[][] TO_THE_BEDROOM = {{4.0, 2.8}, {4.15, 2.8}, {4.3, 2.8}, {4.45, 2.8}, {4.6, 2.8}, {4.75, 2.8}, {4.9, 2.8}};
+
     @Test
-    void theBedroomIsNeverLitAhead() {
+    void theEmptyBedroomLightsAsSomeoneWalksUpToItsDoor() {
         knownEmpty();
         bedroomFollows();
-        bothSee(SLEEPING, LIVING, new double[] {4.0, 2.8}, new double[] {4.15, 2.8}, new double[] {4.3, 2.8}, new double[] {4.45, 2.8},
-                new double[] {4.6, 2.8}, new double[] {4.75, 2.8}, new double[] {4.9, 2.8});
+        bothSee(SLEEPING, LIVING, TO_THE_BEDROOM);
+        assertThat(room("Bedroom").present()).isFalse();
+        assertThat(bedroomLit()).isEqualTo(1);
+        timer.fire();
+        assertThat(switched(false)).as("nobody came in").contains("Bedroom");
+    }
+
+    @Test
+    void theBedroomIsNotLitAheadWithItsLightAheadOff() {
+        knownEmpty();
+        bedroomFollows();
+        rule.apply(new Reflex.Request("Bedroom", null, null, false));
+        bothSee(SLEEPING, LIVING, TO_THE_BEDROOM);
         assertThat(bedroomLit()).isZero();
+    }
+
+    /** Someone lies in there in the dark: whoever walks up to the door does not wake them. */
+    @Test
+    void theBedroomIsNotLitAheadWithSomeoneAsleepInIt() {
+        for (String room : Reflex.ROOMS) {
+            rule.apply(new Reflex.Request(room, null, null, true));
+        }
+        walksToBed(1);
+        rule.apply(new Reflex.Request("Bedroom", true, null));
+        long before = bedroomLit();
+        for (double[] s : TO_THE_BEDROOM) {
+            sees(COOKING, s);
+            sees(LIVING, new double[] {s[0] + 0.1, s[1]});
+            clock.now = clock.now.plusMillis(100);
+        }
+        assertThat(bedroomLit()).isEqualTo(before).isZero();
     }
 
     /** The last sensor with any view of the kitchen is gone: whoever is in it cannot be told, so its light stays. */

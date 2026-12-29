@@ -58,7 +58,7 @@ class DaylightTest {
         when(history.heldMax(eq(History.Air.LIGHT), any())).thenAnswer(i ->
                 ((LongPredicate) i.getArgument(1)).test(Instant.parse("2026-10-30T12:00:00Z").toEpochMilli()) ? 400f : 40f);
         when(reflex.known()).thenReturn(true);
-        when(reflex.state()).thenAnswer(i -> new Reflex.State(follow, true, 10, true, someone, now, null, null, Map.of(), true,
+        when(reflex.state()).thenAnswer(i -> new Reflex.State(follow, true, 10, true, someone, now, null, null, Map.of(), Map.of(),
                 Map.of(Reflex.ROOM, new Reflex.Where(someone, now, false, null, null, null,
                         someone ? "SOMEONE" : "NOBODY", someone ? 1 : 0, null, new Presence.Watch(1, true)))));
         when(lights.view()).thenAnswer(i -> new Lights.View(null, null, List.of(new Room(Reflex.ROOM, List.of("Living room 1", "Living room 2"))),

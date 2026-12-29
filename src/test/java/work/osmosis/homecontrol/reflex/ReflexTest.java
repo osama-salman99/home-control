@@ -12,6 +12,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -1180,7 +1181,7 @@ class ReflexTest {
     void thePolicyIsKeptAcrossRestarts(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("data/reflex.json");
         Files.createDirectories(file.getParent());
-        Files.writeString(file, "{\"follow\":false,\"kitchen\":false,\"offAfter\":120}", StandardCharsets.UTF_8);
+        Files.writeString(file, "{\"follow\":false,\"kitchen\":false,\"offAfter\":120,\"ahead\":false}", StandardCharsets.UTF_8);
         Reflex r = reflex(file.toString());
         assertThat(r.state().follow()).isFalse();
         assertThat(r.state().kitchen()).isFalse();
@@ -1189,6 +1190,11 @@ class ReflexTest {
         r.apply(new Reflex.Request("Kitchen", true, null));
         r.apply(new Reflex.Request("Bedroom", true, null));
         assertThat(reflex(file.toString()).state().auto()).containsEntry("Bedroom", true).containsEntry("Living room", false);
+        assertThat(r.state().ahead()).as("a file from when one switch was for every room")
+                .isEqualTo(Map.of("Living room", false, "Kitchen", true, "Bedroom", true));
+        r.apply(new Reflex.Request("Kitchen", null, null, false));
+        r.apply(new Reflex.Request("Living room", null, null, true));
+        assertThat(reflex(file.toString()).state().ahead()).isEqualTo(Map.of("Living room", true, "Kitchen", false, "Bedroom", true));
         assertThat(Files.readString(file, StandardCharsets.UTF_8)).contains("\"follow\":false").contains("\"kitchen\":true")
                 .contains("\"offAfter\":120");
     }

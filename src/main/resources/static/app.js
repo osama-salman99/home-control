@@ -4385,10 +4385,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return house.rooms.map(function (r) { return r.name; }).filter(function (n) { return reflex.auto ? n in reflex.auto : !!AUTO_KEYS[n]; });
   }
 
-  // What the server last said of one switch: 'ahead', or a room's name for its Auto.
+  // What the server last said of one switch: a room's name for its Auto, 'ahead ' and its name for its Light ahead.
+  var AHEAD = 'ahead ';
   function serverSays(key) {
     if (!reflex) { return false; }
-    return !!(key === 'ahead' ? reflex.ahead : reflex.auto && key in reflex.auto ? reflex.auto[key] : reflex[AUTO_KEYS[key]]);
+    return !!(key.indexOf(AHEAD) === 0 ? (reflex.ahead || {})[key.slice(AHEAD.length)] : reflex.auto && key in reflex.auto ? reflex.auto[key] : reflex[AUTO_KEYS[key]]);
   }
   function switchNow(key) { return switchAsked[key] ? switchAsked[key].on : serverSays(key); }
   function following(room) { return switchNow(room); }
@@ -4428,7 +4429,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     });
   }
   function switchAuto(room) { askSwitch(room, function (on) { return { room: room, follow: on }; }); }
-  function switchAhead() { askSwitch('ahead', function (on) { return { ahead: on }; }); }
+  function switchAhead(room) { askSwitch(AHEAD + room, function (on) { return { room: room, ahead: on }; }); }
 
   // Who is in a room, as the lights go by it: worked out by the server from every sensor at once, so no sensor is
   // named here. `up` is false while nothing that watches the room answers: only that is shown as a problem. A room
@@ -4455,17 +4456,18 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function switchHtml(attr, spoken) {
     return '<button class="sw" type="button" role="switch" ' + attr + ' aria-label="' + esc(spoken) + '"></button>';
   }
-  // How long a room stays lit after the last person leaves, one time for every room; and lighting the way ahead.
-  function waitHtml() {
+  // How long a room stays lit after the last person leaves, one time for every room; and, on a room's own page, whether
+  // it lights as someone walks up to it.
+  function waitHtml(room) {
     return rowHtml('Off after', 'All rooms', setterHtml('off', CLOCK, 'How long the lights stay on after the last person leaves'), guest() ? 'locked' : '') +
-      rowHtml('Light ahead', 'As you walk to a room', switchHtml('data-ahead' + (guest() ? ' disabled' : ''), 'Light the room you are walking to'), 'ahead' + (guest() ? ' locked' : ''));
+      (room && !guest() ? rowHtml('Light ahead', 'As you walk up to it', switchHtml('data-ahead="' + esc(room) + '"', 'Light the ' + room.toLowerCase() + ' as you walk up to it'), 'ahead') : '');
   }
 
   // The Auto page: one room's own switch and what it goes by; or, for the whole home, a line for every room.
   function autoHtml(t) {
     if (t.kind === 'room') {
       return '<section class="part auto one">' + rowHtml('Auto lights', null, switchHtml('data-auto="' + esc(t.name) + '"', 'Auto lights in the ' + t.name.toLowerCase())) +
-        '<div class="while-on">' + (guest() ? '' : rowHtml('Here now', null, '<span class="tag state"></span>', 'sense', PERSON) + rowHtml('Kept on', null, '<span class="tag"></span>', 'kept')) + waitHtml() + '</div></section>';
+        '<div class="while-on">' + (guest() ? '' : rowHtml('Here now', null, '<span class="tag state"></span>', 'sense', PERSON) + rowHtml('Kept on', null, '<span class="tag"></span>', 'kept')) + waitHtml(t.name) + '</div></section>';
     }
     return '<div class="auto every"><section class="part"><h3>Auto lights</h3><div class="rooms"></div></section><section class="part while-on">' + waitHtml() + '</section></div>' + leftOnHtml() + backupHtml();
   }
@@ -4514,9 +4516,12 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     box.querySelector('.while-on').hidden = !on;
     var set = box.querySelector('[data-set="off"]');
     if (!guest()) { paintSetter(set, OFF_CHOICES, reflex.offAfter, secondsShort, function (v) { return 'Off ' + secondsLong(v) + ' after you leave'; }); }
-    // Only once the server can do it.
-    box.querySelector('.ahead').hidden = reflex.ahead == null || guest();
-    paintSwitch(box.querySelector('[data-ahead]'), switchNow('ahead'));
+    var ahead = box.querySelector('.ahead');
+    if (ahead) {
+      // Only once the server can do it for this room alone.
+      ahead.hidden = typeof (reflex.ahead || {})[t.name] !== 'boolean';
+      paintSwitch(ahead.querySelector('[data-ahead]'), switchNow(AHEAD + t.name));
+    }
   }
 
   // The phone is told when a light or the speaker has been on this long with nobody seen.
@@ -5454,7 +5459,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (auto) {
       auto.addEventListener('click', function (e) {
         var b = e.target.closest('.sw');
-        if (b && !b.disabled) { if (b.hasAttribute('data-ahead')) { switchAhead(); } else { switchAuto(b.getAttribute('data-auto')); } }
+        if (b && !b.disabled) { if (b.hasAttribute('data-ahead')) { switchAhead(b.getAttribute('data-ahead')); } else { switchAuto(b.getAttribute('data-auto')); } }
       });
     }
     swipeToClose(panel);
