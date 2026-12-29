@@ -279,7 +279,7 @@ class MqttGatewayTest {
             hear(gw, "Kitchen", "{\"color\":{\"x\":0.6987,\"y\":0.2995}}");
             // The colour is there already: the switch-on is one part, so it reaches the bulbs sooner.
             assertThat(sent).hasSize(3).last().asString()
-                    .isEqualTo("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":200,\"transition\":0.5}");
+                    .isEqualTo("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":200,\"transition\":0.4}");
         } finally {
             gw.stop();
         }
@@ -305,6 +305,49 @@ class MqttGatewayTest {
             assertThat(asked).isNotEmpty().allMatch(a -> a.endsWith("/get {\"state\":\"\",\"brightness\":\"\"}"))
                     .anyMatch(a -> a.startsWith("zigbee2mqtt/Kitchen 1/get"));
             assertThat(asked.stream().distinct().count()).isEqualTo(asked.size());
+        } finally {
+            gw.stop();
+        }
+    }
+
+    /** A dark room rises quickly and settles slowly: the second message slows the end down. A lit one only gets its new level. */
+    @Test
+    void aDarkRoomRisesQuicklyAndSettlesSlowly() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        try {
+            hear(gw, "Kitchen 1", "{\"state\":\"OFF\",\"brightness\":200,\"color_mode\":\"color_temp\",\"color_temp\":300}");
+            sent.clear();
+            gw.send("Kitchen", new Change(true, 200, null, null, Lights.FADE));
+            assertThat(sent).containsExactly("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":200,\"transition\":0.4}");
+            Thread.sleep(Lights.RISES_MS + 200);
+            assertThat(sent).hasSize(2).last().isEqualTo("zigbee2mqtt/Kitchen/set {\"state\":null,\"brightness\":200,\"transition\":0.5}");
+            hear(gw, "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
+            sent.clear();
+            gw.send("Kitchen", new Change(null, 120, null, null, Lights.FADE));
+            Thread.sleep(Lights.RISES_MS + 200);
+            assertThat(sent).containsExactly("zigbee2mqtt/Kitchen/set {\"brightness\":120,\"transition\":0.5}");
+        } finally {
+            gw.stop();
+        }
+    }
+
+    /** Switched off, or sent another level, while it comes on: nothing of the older order follows. */
+    @Test
+    void aNewerOrderWhileARoomComesOnIsTheLastWord() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        try {
+            hear(gw, "Kitchen 1", "{\"state\":\"OFF\",\"brightness\":200}");
+            for (Change newer : List.of(new Change(false, null, null, null, Lights.FADE), new Change(null, 90, null, null, Lights.FADE))) {
+                hear(gw, "Kitchen 1", "{\"state\":\"OFF\",\"brightness\":200}");
+                Thread.sleep(MqttGateway.SWITCHING_MS + 100);
+                sent.clear();
+                gw.send("Kitchen", new Change(true, 200, null, null, Lights.FADE));
+                gw.send("Kitchen 1", newer);
+                Thread.sleep(Lights.RISES_MS + 200);
+                assertThat(sent).hasSize(2).last().asString().startsWith("zigbee2mqtt/Kitchen 1/set");
+            }
         } finally {
             gw.stop();
         }
@@ -343,7 +386,7 @@ class MqttGatewayTest {
             hear(gw, "Kitchen", "{\"brightness\":2}");
             hear(gw, "Kitchen", "{\"color\":{\"x\":0.6987,\"y\":0.2995}}");
             assertThat(sent).hasSize(3).last().asString()
-                    .isEqualTo("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":120,\"transition\":0.5}");
+                    .isEqualTo("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":120,\"transition\":0.4}");
 
             hear(gw, "Kitchen 1", DARK);
             Thread.sleep(MqttGateway.SWITCHING_MS + 100);

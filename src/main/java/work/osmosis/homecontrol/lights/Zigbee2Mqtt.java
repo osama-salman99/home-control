@@ -428,6 +428,17 @@ public final class Zigbee2Mqtt {
      */
     static final int LOWEST = 2;
 
+    /** Whether {@code change} brings up a room of which a bulb is dark, {@code switching} naming those already told to come on. */
+    public synchronized boolean lightsUp(String room, Change change, Predicate<String> switching) {
+        return !Boolean.FALSE.equals(change.on()) && change.brightness() != null
+                && rooms.getOrDefault(room, List.of()).stream().anyMatch(n -> isOff(n) && !switching.test(n));
+    }
+
+    /** The level a room is on its way to, once more, with the time the rest of the way takes. It switches nothing on. */
+    static String settles(int brightness) {
+        return "{\"state\":null,\"brightness\":" + brightness + ",\"transition\":" + Lights.SETTLES + "}";
+    }
+
     private boolean isOff(String bulb) {
         JsonNode s = states.get(bulb);
         return s != null && s.path("state").asString("").equalsIgnoreCase("OFF");
@@ -488,8 +499,9 @@ public final class Zigbee2Mqtt {
             double[] xy = Colours.toBulb(change.colour(), gamut);
             p.putObject("color").put("x", Math.round(xy[0] * 10000) / 10000.0).put("y", Math.round(xy[1] * 10000) / 10000.0);
         }
-        // Never a jump, whatever made the change: see Lights.FADE.
-        p.put("transition", change.transition() == null ? Lights.FADE : Math.max(Lights.FADE, change.transition()));
+        // Never a jump, whatever made the change: see Lights.FADE. Only a room coming on starts faster than that.
+        Double asked = change.transition();
+        p.put("transition", asked == null ? Lights.FADE : asked == Lights.RISE ? Lights.RISE : Math.max(Lights.FADE, asked));
         return p.toString();
     }
 

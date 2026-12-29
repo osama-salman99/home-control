@@ -158,6 +158,8 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     long holdMs = HOLD_MS;
     /** Orders whose first steps (see {@link Zigbee2Mqtt#firstSteps}) are on their way, by the name they go to. */
     private final Map<String, Waiting> waiting = new LinkedHashMap<>();
+    /** Rooms coming on, by name: the message that slows the end of it down, still to go (see {@link Lights#RISE}). */
+    private final Map<String, ScheduledFuture<?>> settling = new HashMap<>();
     /** Bulbs just sent a switch-on, and when: Zigbee2MQTT shows them on only once it has sent it. */
     private final Map<String, Long> switching = new HashMap<>();
     /** Bulbs told on this connection to take colour and level while off. */
@@ -728,6 +730,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     public void send(String name, Change change) {
         long now = System.currentTimeMillis();
         synchronized (orders) {
+            noSettling(name);
             timed(name, change, now);
             List<String> members = model.members(name);
             for (String b : members.isEmpty() ? List.of(name) : members) {
@@ -1004,9 +1007,21 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     }
 
     private void publishNow(String name, Change change) {
-        List<String> payloads = model.payloads(name, change);
+        noSettling(name);
+        boolean eased = (change.transition() == null || change.transition() == Lights.FADE) && model.lightsUp(name, change, switchingNow());
+        List<String> payloads = model.payloads(name, !eased ? change
+                : new Change(change.on(), change.brightness(), change.warmth(), change.colour(), Lights.RISE));
         for (String p : payloads) {
             publish(base + "/" + name + "/set", p);
+        }
+        if (eased) {
+            settling.put(name, schedule(() -> {
+                synchronized (orders) {
+                    if (settling.remove(name) != null && standby.active() && model.members(name).stream().noneMatch(failing::containsKey)) {
+                        publish(base + "/" + name + "/set", Zigbee2Mqtt.settles(change.brightness()));
+                    }
+                }
+            }, Lights.RISES_MS));
         }
         Timing timed = timing.get(name);
         if (timed != null && timed.sent < 0) {
@@ -1032,6 +1047,11 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 switching.remove(b);
             }
         }
+    }
+
+    /** A newer order for {@code name}, or for bulbs of it, goes from where they are now. */
+    private void noSettling(String name) {
+        settling.entrySet().removeIf(e -> overlap(e.getKey(), name) && (e.getValue().cancel(false) || true));
     }
 
     /** Asks each bulb of {@code room} how it is once {@code change}'s fade is over; a newer order asks later instead. */
@@ -1271,6 +1291,8 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 cancel(w);
             });
             waiting.clear();
+            settling.values().forEach(f -> f.cancel(false));
+            settling.clear();
             switching.clear();
             timing.values().forEach(t -> {
                 if (t.timeout != null) {

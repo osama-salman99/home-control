@@ -71,6 +71,13 @@ public class Lights implements Handover {
      * levels do; never a quicker one.
      */
     public static final double FADE = 0.5;
+    /**
+     * A dark room comes on quickly at first and slows down at the end: it rises this fast (seconds for the whole way), and after
+     * {@link #RISES_MS} the rest of the way takes {@link #SETTLES}. A bulb only knows an even fade, so these are two messages;
+     * without the second one it is an even fade, a tenth of a second shorter than any other.
+     */
+    static final double RISE = 0.4, SETTLES = 0.5;
+    static final long RISES_MS = 200;
     /** Seconds the slowest fade may last. */
     static final double MAX_FADE = 60;
     private static final Pattern HEX = Pattern.compile("#[0-9a-fA-F]{6}");
