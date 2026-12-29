@@ -2259,7 +2259,7 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
     .card.washcard { container-type: inline-size; }
     @container (max-width: 172px) { .mach .minfo { flex-direction: column; flex-wrap: nowrap; gap: 0; } }
     #rooms .pager > .card.feed {
-        grid-area: feed; align-self: stretch; display: flex; flex-direction: column; contain: size; min-height: 280px; padding: 16px 0 0;
+        grid-area: feed; align-self: stretch; display: flex; flex-direction: column; contain: size; min-height: 280px; padding: 0;
     }
     /* A tap on the laundry square: the washer and the dryer's card lights up for a moment. */
     .washcard.nod, .pscreen.nod { animation: nod var(--t-panel) var(--ease) 400ms both; }
@@ -2274,6 +2274,46 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
     .pager { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "plan things feed"; }
     .pscreen.things { align-self: stretch; grid-template-rows: minmax(300px, 1fr) auto; }
 }
+/* ── The history folds ──
+   Folded it is one line with the newest change, under the readings, and the things take the width it leaves. */
+#rooms .card.feed.shut { contain: none; min-height: 0; align-self: start; }
+.card.feed.shut .log { display: none; }
+.card.feed.shut .feed-head { min-height: 52px; }
+.card.feed.shut:active { opacity: .7; }
+.card.feed.shut .last { display: flex; flex: 1; min-width: 0; justify-content: flex-end; align-items: baseline; gap: 8px; font-size: var(--fs-2); font-weight: 500; letter-spacing: 0; color: var(--soft); white-space: nowrap; }
+.card.feed .last .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card.feed .last b { font-weight: 700; color: var(--text); }
+.card.feed .last .t { margin-left: 8px; font-variant-numeric: tabular-nums; }
+@media (min-width: 720px) {
+    .pager:has(> .feed.shut) { flex: 0 0 auto; grid-template-rows: minmax(0, 1fr) auto; }
+    .pager:has(> .feed.shut) > .things { align-self: stretch; grid-template-rows: minmax(300px, 1fr) auto; }
+}
+@media (min-width: 1180px) {
+    .pager:has(> .feed.shut) { flex: 1 0 auto; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "plan things" "plan feed"; }
+    /* Twice as wide: the washer and the dryer stand side by side. */
+    .pager:has(> .feed.shut) .devs { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
+    .pager:has(> .feed.shut) .washcard { --flow: to right; flex-direction: row; }
+}
+html.folding .pscreen.plan { view-transition-name: plan; }
+html.folding .pager .washcard { view-transition-name: machines; }
+html.folding .pager .devs > .card:not(.washcard) { view-transition-name: speaker; }
+html.folding .pager .trio { view-transition-name: readings; }
+html.folding .pager > .feed { view-transition-name: feed; }
+html.folding::view-transition-group(*) { animation-duration: var(--t-panel); animation-timing-function: var(--ease); }
+/* Each card is one box that changes size; what was in it goes before what comes shows, so nothing lies over anything. */
+html.folding::view-transition-group(machines), html.folding::view-transition-group(speaker), html.folding::view-transition-group(readings), html.folding::view-transition-group(feed) {
+    background: var(--card); border-radius: var(--r-l); overflow: clip;
+}
+html.folding::view-transition-old(*), html.folding::view-transition-new(*) { height: 100%; object-fit: none; object-position: left top; }
+html.folding::view-transition-old(machines), html.folding::view-transition-new(machines),
+html.folding::view-transition-old(speaker), html.folding::view-transition-new(speaker) { object-position: center; }
+html.folding::view-transition-old(*) { animation: fold-out 100ms linear both; }
+html.folding::view-transition-new(*) { animation: fold-in 200ms linear 100ms both; }
+html.folding::view-transition-old(root), html.folding::view-transition-old(plan) { animation: none; opacity: 0; }
+html.folding::view-transition-new(root), html.folding::view-transition-new(plan) { animation: none; }
+@keyframes fold-out { to { opacity: 0; } }
+@keyframes fold-in { from { opacity: 0; } }
+
 /* The ring is there at once, stands a moment and fades. */
 @keyframes nod { from { box-shadow: 0 0 0 3px var(--gold); } }
 @media (prefers-reduced-motion: reduce) { .washcard.nod, .pscreen.nod { animation: none; outline: 2px solid var(--gold); } }
@@ -2358,14 +2398,21 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
    Narrower (a tablet upright), the history goes under the tiles, beside the rooms in one column. Shorter windows keep
    the layout above and scroll. */
 #rooms .card.feed { display: none; }
-.card.feed h3 { margin: 0 0 12px; padding: 0 16px; font-size: var(--fs-3); line-height: 20px; font-weight: 700; letter-spacing: -.01em; }
+.card.feed h3 { margin: 0; font-size: var(--fs-3); line-height: 20px; font-weight: 700; letter-spacing: -.01em; }
+.feed-head {
+    display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; margin: 0; padding: 14px 16px; border: 0; background: none; border-radius: inherit;
+    font: inherit; letter-spacing: inherit; color: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.feed-head:disabled { cursor: default; }
+.feed-head:focus-visible { outline: 2px solid var(--gold); outline-offset: -3px; }
+.feed-head .last { display: none; }
 .card.feed .log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: -12px; padding: 12px 16px 16px; scrollbar-width: thin; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12px); mask-image: linear-gradient(to bottom, transparent, #000 12px); }
 @media (min-width: 720px) and (min-height: 760px) {
     #page { display: flex; flex-direction: column; padding-bottom: 24px; }
     .list { flex: 1 0 auto; align-items: stretch; }
     .col.main { align-content: start; }
     .col.side { grid-template-rows: auto auto minmax(220px, 1fr); }
-    #rooms .card.feed { display: flex; flex-direction: column; order: 5; grid-row: -2 / -1; contain: size; min-height: 220px; padding: 16px 0 0; }
+    #rooms .card.feed { display: flex; flex-direction: column; order: 5; grid-row: -2 / -1; contain: size; min-height: 220px; padding: 0; }
 }
 @media (min-width: 1180px) and (min-height: 760px) {
     .wrap { padding-left: 32px; padding-right: 32px; }
@@ -2526,7 +2573,7 @@ html.ios-app .hm-safe { top: calc(max(env(safe-area-inset-top), var(--safe-top-l
     .dev .minfo, .mach .minfo { gap: 2px 8px; }
     .pscreen.things > .card.trio { flex: none; padding: 4px; }
     .trio .gauge { padding: 6px 8px 8px; gap: 5px; }
-    #rooms .pager > .card.feed { grid-area: feed; display: flex; flex-direction: column; contain: none; min-height: 0; padding: 14px 0 0; }
+    #rooms .pager > .card.feed { grid-area: feed; display: flex; flex-direction: column; contain: none; min-height: 0; padding: 0; }
     .pager .card.feed .log { overflow: visible; -webkit-mask-image: none; mask-image: none; }
     html .pdots { display: none; }
 

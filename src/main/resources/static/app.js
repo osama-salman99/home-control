@@ -4791,10 +4791,35 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     now.setAttribute('aria-label', e ? 'Last change: ' + logResult(e) + ' at ' + clock(e.at) + ', ' + logCause(e, t) + '. Show the history' : 'Nothing changed in the last day');
   }
 
+  // The history card folds to one line with the newest change, and stands folded on every open: it takes a third of the
+  // screen, and is looked at now and then. The whole line opens it, the heading folds it again.
+  var feedOpen = false;
+  function foldFeed() {
+    feedEl.innerHTML = '<h3><button class="feed-head" type="button"><span class="feed-name">History</span><span class="last"></span></button></h3>' +
+      '<div class="log" id="feed-log"><ol></ol></div>';
+    var head = feedEl.querySelector('.feed-head');
+    head.setAttribute('aria-controls', 'feed-log');
+    head.disabled = guest();
+    head.addEventListener('click', function () { glide(function () { feedOpen = !feedOpen; showFold(); }); });
+    showFold();
+  }
+  function showFold() {
+    feedEl.classList.toggle('shut', !feedOpen);
+    feedEl.querySelector('.feed-head').setAttribute('aria-expanded', String(feedOpen));
+  }
+  // The cards beside the plan move to their new places and sizes rather than jump there (app.css, "The history folds").
+  function glide(change) {
+    if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) { change(); return; }
+    var root = document.documentElement;
+    root.classList.add('folding');
+    document.startViewTransition(change).finished.finally(function () { root.classList.remove('folding'); });
+  }
+
   // The whole home's day on a big screen: every change, newest first, under the rooms.
   function paintFeed() {
     if (!feedEl || !lightLog || !house) { return; }
-    var t = home(), list = mergeLog(logFor(t));
+    var t = home(), list = mergeLog(logFor(t)), e = list[0];
+    setHtml(feedEl.querySelector('.last'), e ? '<span class="who">' + esc(logRoom(e)) + '</span><b>' + esc(logResult(e, true)) + '</b><span class="t">' + esc(clock(e.at)) + '</span>' : '');
     var ol = feedEl.querySelector('ol');
     setHtml(ol, logList(list, t));
     ol.classList.toggle('h12', /[a-z]/i.test(clock(Date.now())));
@@ -5112,7 +5137,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       feedEl = document.createElement('section');
       feedEl.className = 'card feed';
       feedEl.setAttribute('aria-label', 'History');
-      feedEl.innerHTML = '<h3>History</h3><div class="log"><ol></ol></div>';
+      foldFeed();
       placeFeed();
       rooms.style.setProperty('--room-rows', String(Math.ceil(list.length / 2)));
       if (lightLog) { paintFeed(); }
@@ -5214,7 +5239,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     feedEl = document.createElement('section');
     feedEl.className = 'card feed' + locked;
     feedEl.setAttribute('aria-label', 'History');
-    feedEl.innerHTML = '<h3>History</h3><div class="log"><ol></ol></div>';
+    foldFeed();
     if (locked) { feedEl.setAttribute('aria-disabled', 'true'); }
     placeFeed();
     if (lightLog) { paintFeed(); }
