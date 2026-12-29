@@ -4469,7 +4469,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       return '<section class="part auto one">' + rowHtml('Auto lights', null, switchHtml('data-auto="' + esc(t.name) + '"', 'Auto lights in the ' + t.name.toLowerCase())) +
         '<div class="while-on">' + (guest() ? '' : rowHtml('Here now', null, '<span class="tag state"></span>', 'sense', PERSON) + rowHtml('Kept on', null, '<span class="tag"></span>', 'kept')) + waitHtml(t.name) + '</div></section>';
     }
-    return '<div class="auto every"><section class="part"><h3>Auto lights</h3><div class="rooms"></div></section><section class="part while-on">' + waitHtml() + '</section></div>' + leftOnHtml() + backupHtml();
+    return '<div class="auto every"><section class="part"><h3>Auto lights</h3><div class="rooms"></div></section><section class="part while-on">' + waitHtml() + '</section>' +
+      (guest() ? '' : '<section class="part aheads"><h3>Light ahead</h3><div class="arooms"></div></section>') + '</div>' + leftOnHtml() + backupHtml();
   }
 
   function paintSwitch(sw, on) {
@@ -4512,6 +4513,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         small.classList.toggle('bad', !!s && !s.up);
         setHtml(small, !s ? '' : !s.up ? 'Can\'t tell' : is && keptWhy(n) ? 'Kept on: ' + keptWhy(n).toLowerCase() : s.says);
       });
+      paintAheads(box.querySelector('.aheads'), rooms);
     }
     box.querySelector('.while-on').hidden = !on;
     var set = box.querySelector('[data-set="off"]');
@@ -4522,6 +4524,24 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       ahead.hidden = typeof (reflex.ahead || {})[t.name] !== 'boolean';
       paintSwitch(ahead.querySelector('[data-ahead]'), switchNow(AHEAD + t.name));
     }
+  }
+
+  // The whole home's Light ahead: a line for every room whose lights are on Auto, as nothing lights ahead without it.
+  function paintAheads(card, rooms) {
+    if (!card) { return; }
+    var list = card.querySelector('.arooms'), key = rooms.join('|'), any = false;
+    if (list.key !== key) {
+      list.key = key;
+      list.innerHTML = rooms.map(function (n) { return rowHtml(n, null, switchHtml('data-ahead="' + esc(n) + '"', 'Light the ' + n.toLowerCase() + ' as you walk up to it'), 'aroom', ROOM_ICONS[areaOf(n)] || SUN); }).join('');
+      list.querySelectorAll('.aroom').forEach(function (l, i) { l.setAttribute('data-room', areaOf(rooms[i]) || ''); });
+    }
+    list.querySelectorAll('.aroom').forEach(function (l, i) {
+      var n = rooms[i], can = following(n) && typeof (reflex.ahead || {})[n] === 'boolean';
+      any = any || can;
+      l.hidden = !can;
+      paintSwitch(l.querySelector('.sw'), switchNow(AHEAD + n));
+    });
+    card.hidden = !any;
   }
 
   // The phone is told when a light or the speaker has been on this long with nobody seen.
