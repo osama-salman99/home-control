@@ -326,6 +326,28 @@ class RoomSensorsTest {
         assertThat(switched(false)).containsExactly("Kitchen");
     }
 
+    /**
+     * Someone went out of the front door, and the tracker's target slid on to the table with no speed of its own and stood
+     * there: seen live in fifteen minutes of light for nobody. They were last alive at the door.
+     */
+    @Test
+    void whatATrackerKeepsAfterSomeoneWentOutOfTheDoorHoldsNoLight() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        walks(COOKING, STEP_FROM_COUNTER, COUNTER);
+        clock.pass(Presence.BRIEF);
+        for (double[] s : new double[][] {{2.2, 7.8}, {2.4, 8.0}, {2.6, 8.2}, {2.8, 8.4}}) {
+            radars.get(COOKING).say("sensor/ld2450_target-1_speed/state", 400);
+            sees(COOKING, s);
+            clock.now = clock.now.plusMillis(100);
+        }
+        radars.get(COOKING).say("sensor/ld2450_target-1_speed/state", 0);
+        walks(COOKING, new double[] {2.6, 8.1}, new double[] {2.4, 7.8}, new double[] {2.2, 7.5}, new double[] {2.0, 7.2});
+        clock.pass(20);
+        radars.get(COOKING).lost();
+        kitchenUnfelt(Presence.LOST_WAIT + Reflex.DEFAULT_OFF_AFTER + 20);
+        assertThat(switched(false)).containsExactly("Kitchen");
+    }
+
     /** A home whose file names no ways out keeps nobody this way. */
     @Test
     void withNoWaysOutOnThePlanSomeoneLostIsWaitedForAsEver() {
@@ -494,6 +516,48 @@ class RoomSensorsTest {
         nobodyStill(COOKING);
         timer.fire();
         assertThat(switched(false)).contains("Kitchen");
+    }
+
+    /**
+     * Out of the bathroom and standing still in front of its door, someone is read a hand's width inside its wall. That is
+     * the kitchen, and it lights; further in is the bathroom, and it does not.
+     */
+    @Test
+    void standingInFrontOfTheBathroomLightsTheKitchen() {
+        for (int i = 0; i < 10; i++) {
+            bothSee(COOKING, LIVING, new double[] {4.9 + 0.02 * (i % 2), 7.0});
+        }
+        assertThat(switched(true)).as("in the bathroom").isEmpty();
+        for (double x = 4.88; x > 4.1; x -= 0.01) {
+            // Too slowly to be a walk, and the living room's sensor has lost them.
+            sees(COOKING, new double[] {x, 7.0});
+            radars.get(LIVING).lost(1);
+            clock.now = clock.now.plusMillis(100);
+        }
+        assertThat(switched(true)).containsExactly("Kitchen");
+    }
+
+    /**
+     * Standing at the bedroom's door on the kitchen's side, its own tracker has them well into the bedroom for a moment and the
+     * living room's does not: together they are at the door still, and stay lit.
+     */
+    @Test
+    void oneTrackerAMetreOffIsNoLeavingForWhoeverStandsAtTheBedroomsDoor() {
+        ExampleHome.doorAt(4.6, 5.6);
+        rule.apply(new Reflex.Request(null, null, 1));
+        double door = work.osmosis.homecontrol.home.Home.get().plan().bedroomWall();
+        bothSee(COOKING, LIVING, new double[] {3.4, 7.0}, new double[] {3.4, 6.8}, new double[] {3.5, 6.6}, new double[] {3.7, 6.3}, new double[] {4.0, 6.0},
+                new double[] {4.3, 5.7}, new double[] {4.6, 5.5}, new double[] {4.8, 5.3}, new double[] {5.0, 5.2});
+        assertThat(switched(true)).contains("Kitchen");
+        double[] off = {-0.4, -0.1, 0.2, 0.5, 0.75, 0.77, 0.75, 0.5, 0.2, -0.1};
+        for (int i = 0; i < 80; i++) {
+            sees(COOKING, new double[] {door + (i % 40 < 10 ? off[i % 40] : -0.4 + 0.02 * (i % 2)), 5.1});
+            sees(LIVING, new double[] {door - 0.45 + 0.02 * (i % 2), 5.1});
+            clock.now = clock.now.plusMillis(100);
+            timer.fireDue();
+        }
+        assertThat(switched(false)).doesNotContain("Kitchen");
+        assertThat(kitchen()).isEqualTo(Presence.Is.SOMEONE);
     }
 
     /** Each room is held by its own radar: someone sitting still in the kitchen, whom every tracker lost. */

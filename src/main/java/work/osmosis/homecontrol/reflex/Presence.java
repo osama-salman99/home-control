@@ -173,6 +173,8 @@ public class Presence {
      * finds the room empty under them, too long finds it occupied after they go.
      */
     static final int STILL_HOLD = 30;
+    /** For how long (ms) someone must be in front of the bathroom to have come into the kitchen ({@link Zone#inFront}). */
+    static final int FRONT_FOR = 400;
     /** The same in the bedroom, where people lie still for hours: three times the longest gap measured there (21 s). */
     static final int STILL_HOLD_BED = 60;
     /** Seconds without a hint of anyone in the bedroom after which nobody can be left in it, whoever went in or came out. */
@@ -335,8 +337,14 @@ public class Presence {
         final Set<Integer> outside = new HashSet<>();
         /** The bedroom: who was last seen well outside it, and who has come from there in at its door, by who they are. */
         final Set<Integer> beyond = new HashSet<>(), through = new HashSet<>();
+        /** Since when each person followed has been right in front of the bathroom. */
+        final Map<Integer, Instant> front = new HashMap<>();
         /** The spot on this room's floor its own sensor last had someone at. */
         double[] lastSpot;
+        /** The last spot in it where they had a speed of their own ({@link Eye.Slot#lively}). */
+        double[] lastLively;
+        /** Who has been in it, of the people followed. */
+        final Set<Integer> mine = new HashSet<>();
         /** Where whoever was in it was lost, once the room gave them up without anyone seen leaving; null once someone is in it or was seen elsewhere. */
         double[] lostSpot;
         /** When whoever is in it was seen coming in; null when they were found in it at the start or said so themselves. */
@@ -517,6 +525,7 @@ public class Presence {
                 }
                 if (in != null) {
                     lastSpot = in.spot;
+                    lastLively = in.lively != null ? in.lively : lastLively;
                     lastShared = room == FloorPlan.Room.KITCHEN && FloorPlan.room(in.spot) == FloorPlan.Room.LIVING_ROOM;
                     if (othersAwayFrom(in.spot, now)) {
                         companyAt = now;
@@ -534,12 +543,12 @@ public class Presence {
                     // Nobody leaves the bedroom but by its door: they are lying down, or the tracker lost them.
                     return Seen.NOBODY;
                 }
-                if (closed() && atDoor()) {
+                if (room != FloorPlan.Room.LIVING_ROOM && atDoor()) {
                     return Seen.MAYBE;
                 }
                 boolean company = companyAt != null && leftAt != null
                         && Duration.between(companyAt, leftAt).toMillis() < COMPANY * 1000L;
-                return gone || seenElsewhere(own, now) ? company && who == Who.LOST ? Seen.NOBODY : Seen.AWAY : Seen.NOBODY;
+                return gone || seenElsewhere(own, now) || followedOut() ? company && who == Who.LOST ? Seen.NOBODY : Seen.AWAY : Seen.NOBODY;
             }
             boolean anyone = false, someone = false, full = false, here = false, away = false;
             for (Eye e : eyes.values()) {
@@ -588,7 +597,16 @@ public class Presence {
         }
 
         /**
-         * Whether all the sensors taken together have someone in the bedroom or its doorway still. One sensor alone puts
+         * Whether whoever was in it has been followed into another room, and nobody else is known in it: they left, whatever the
+         * room's own sensor still feels. Not for the bedroom, which has its door and people lying still to go by.
+         */
+        private boolean followedOut() {
+            return !closed() && persons.stream().anyMatch(p -> mine.contains(p.id()) && p.moving() && p.sure() && FloorPlan.clearlyAway(room, new double[] {p.x(), p.z()}))
+                    && persons.stream().noneMatch(p -> FloorPlan.near(room, new double[] {p.x(), p.z()}));
+        }
+
+        /**
+         * Whether all the sensors taken together have someone in the room or the bedroom's doorway still. One sensor alone puts
          * somebody standing there on either side of the wall, up to a metre and a half off, so its word is no leaving.
          */
         private boolean atDoor() {
@@ -660,7 +678,7 @@ public class Presence {
                     }
                 }
             }
-            if (!coming && walkedInto(own, now)) {
+            if (!coming && (walkedInto(own, now) || inFront(now))) {
                 coming = true;
                 body = eyes.values().stream().anyMatch(e -> e.usable && e.body(now));
             }
@@ -675,6 +693,24 @@ public class Presence {
             }
             doubted = false;
             return coming;
+        }
+
+        /**
+         * Whether someone has been in front of the bathroom for a moment ({@link #FRONT_FOR}). Its door opens on the kitchen, and
+         * whoever comes out and stops there is neither walking nor a step inside, which is what any other arrival takes.
+         */
+        private boolean inFront(Instant now) {
+            if (room != FloorPlan.Room.KITCHEN) {
+                return false;
+            }
+            Map<Integer, Instant> before = Map.copyOf(front);
+            front.clear();
+            for (People.Person p : persons) {
+                if (p.sure() && !p.held() && FloorPlan.atBathroom(new double[] {p.x(), p.z()})) {
+                    front.put(p.id(), before.getOrDefault(p.id(), now));
+                }
+            }
+            return front.values().stream().anyMatch(t -> !now.isBefore(t.plusMillis(FRONT_FOR)));
         }
 
         /** Whether the room's own sensor shows a sign of a person, wherever that is. */
@@ -777,6 +813,8 @@ public class Presence {
             Who before = who;
             double[] at = lastSpot;
             step(own, now);
+            mine.retainAll(persons.stream().map(People.Person::id).collect(Collectors.toSet()));
+            persons.stream().filter(p -> p.sure() && FloorPlan.counts(room, new double[] {p.x(), p.z()})).forEach(p -> mine.add(p.id()));
             if (closed()) {
                 // Two seen at once, or one walking in on another who was not seen at that moment. Not two at the door: one
                 // person standing in it is often taken for two.
@@ -934,7 +972,7 @@ public class Presence {
          * away from every way out of the sensors' sight, and nobody has been seen walking about anywhere else since.
          */
         private boolean stayed(Instant now) {
-            return !closed() && lastSpot != null && !brief && FloorPlan.keptIn(lastSpot) && (elsewhereAt == null || !elsewhereAt.isAfter(leftAt))
+            return !closed() && lastSpot != null && !brief && FloorPlan.keptIn(lastLively != null ? lastLively : lastSpot) && (elsewhereAt == null || !elsewhereAt.isAfter(leftAt))
                     && Duration.between(leftAt, now).toSeconds() < STAYS_MAX;
         }
 
@@ -1081,6 +1119,7 @@ public class Presence {
             waived.clear();
             beyond.clear();
             through.clear();
+            front.clear();
             if (!here) {
                 for (Eye e : eyes.values()) {
                     for (Eye.Slot s : e.slots) {
@@ -1120,7 +1159,11 @@ public class Presence {
             replace(outside, o.outside);
             replace(beyond, o.beyond);
             replace(through, o.through);
+            front.clear();
+            front.putAll(o.front);
             lastSpot = o.lastSpot;
+            lastLively = o.lastLively;
+            replace(mine, o.mine);
             lostSpot = o.lostSpot;
             cameAt = o.cameAt;
             brief = o.brief;

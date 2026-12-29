@@ -52,6 +52,11 @@ final class Eye {
         /** When the position last changed, and whether it has since the slot was taken. */
         Instant movedAt;
         boolean moved;
+        /**
+         * The last spot it had them with a speed of their own. What a tracker keeps after someone went out of its sight has none,
+         * though it may slide a metre on before it stands: out of the front door, it ended up at the table each time.
+         */
+        double[] lively;
         /** Since when a jump of one half of the position waits for the other; null while none does. */
         private Instant half;
         /** The spots of the last {@link #STEP_WITHIN} ms: when, x and z. */
@@ -124,6 +129,12 @@ final class Eye {
             y = t.y();
             // Placed at every reading: the calibration can move the sensor on the plan at any moment.
             spot = place.floor(x, y);
+            if (!same) {
+                lively = null;
+            }
+            if (t.speed() != 0) {
+                lively = spot;
+            }
             if (!same) {
                 from = spot;
                 path.clear();

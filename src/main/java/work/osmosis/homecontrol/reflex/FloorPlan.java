@@ -51,6 +51,12 @@ public final class FloorPlan {
      */
     static final double WAY_OUT = 1.0;
 
+    /**
+     * How far (m) behind the bathroom's wall someone standing in front of it is read: the radars look at that wall aslant
+     * and put them up to this far into it. Measured at its door: 0.04 to 0.2 m.
+     */
+    static final double BATHROOM_FRONT = 0.2;
+
     private FloorPlan() {
     }
 
@@ -155,7 +161,13 @@ public final class FloorPlan {
         }
         double x = spot[0], z = spot[1];
         return counts(area, new double[] {x, z - MARGIN}) || counts(area, new double[] {x, z + MARGIN})
-                || counts(area, new double[] {x - (area == Room.KITCHEN ? SLACK : MARGIN), z}) || counts(area, new double[] {x + MARGIN, z});
+                || counts(area, new double[] {x - (area == Room.KITCHEN ? SLACK - BATHROOM_FRONT : MARGIN), z}) || counts(area, new double[] {x + MARGIN, z});
+    }
+
+    /** Whether a spot is where someone right in front of the bathroom's wall or door is read: less than {@link #MARGIN} into the kitchen. */
+    static boolean atBathroom(double[] spot) {
+        Home.Plan p = plan();
+        return p != null && spot[0] > p.bathroomWall() - MARGIN && room(spot) == Room.KITCHEN;
     }
 
     /** Whether someone seen at a spot has left an area: they are in the home, and not {@link #near} it. */
@@ -243,6 +255,6 @@ public final class FloorPlan {
             }
             return x > wall ? Room.BEDROOM : Room.LIVING_ROOM;
         }
-        return x > p.bathroomWall() - margin ? Room.NONE : Room.KITCHEN;
+        return x > p.bathroomWall() + (margin > 0 ? -margin : BATHROOM_FRONT) ? Room.NONE : Room.KITCHEN;
     }
 }
