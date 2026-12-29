@@ -818,7 +818,7 @@ public class Presence {
             if (closed()) {
                 // Two seen at once, or one walking in on another who was not seen at that moment. Not two at the door: one
                 // person standing in it is often taken for two.
-                several |= people.stream().filter(p -> p.room() == room).count() > 1
+                several |= two(persons.stream().filter(p -> p.room() == room).toList())
                                 && people.stream().anyMatch(p -> p.room() == room && FloorPlan.toDoor(new double[] {p.x(), p.z()}) > DOOR_LEFT)
                         || before == Who.LOST && who == Who.IN && at != null && FloorPlan.toDoor(at) > DOOR_LEFT && lastSpot != at
                                 && FloorPlan.toDoor(lastSpot) < DOOR_LEFT && fromOutside(own, now);
@@ -1300,6 +1300,15 @@ public class Presence {
     /** Where everyone is, as of the last reading. */
     public Snapshot now() {
         return now;
+    }
+
+    /**
+     * Whether two of these are two people for sure: one sensor sees both, or one of them rests while the other is about. Two that
+     * different sensors see are often one, put over a metre apart: someone lying on the bed above all.
+     */
+    static boolean two(List<People.Person> here) {
+        return here.stream().anyMatch(a -> here.stream().anyMatch(b -> a.id() != b.id()
+                && (a.held() != b.held() || a.sensors().stream().anyMatch(b.sensors()::contains))));
     }
 
     /** Where everyone is as of this moment: with no new reading, someone lost for long enough is gone. */

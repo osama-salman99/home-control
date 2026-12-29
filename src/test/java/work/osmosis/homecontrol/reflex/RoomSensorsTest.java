@@ -1194,6 +1194,22 @@ class RoomSensorsTest {
         assertThat(bedroomLit()).isEqualTo(2);
     }
 
+    /**
+     * Someone in bed whom two sensors put well over a metre apart was taken for two people, one of them still asleep once they had
+     * gone out: the bedroom stayed dark when they came back. Two that one sensor sees, or one resting and one about, are two.
+     */
+    @Test
+    void whomTwoSensorsPutApartIsNotTwoPeople() {
+        assertThat(Presence.two(List.of(inBed(1, false, 1), inBed(2, false, 3)))).isFalse();
+        assertThat(Presence.two(List.of(inBed(1, false, 1, 3), inBed(2, false, 3)))).isTrue();
+        assertThat(Presence.two(List.of(inBed(1, true, 1), inBed(2, false, 3)))).isTrue();
+        assertThat(Presence.two(List.of(inBed(1, false, 1, 3)))).isFalse();
+    }
+
+    static People.Person inBed(int id, boolean held, Integer... sensors) {
+        return new People.Person(IN_BED[0], IN_BED[1], FloorPlan.Room.BEDROOM, List.of(sensors), false, true, held, 9, id, 0, 0, People.Posture.LYING);
+    }
+
     /** One of two goes out and comes back: the other may be asleep in there, felt or not, until it has been empty for a minute. */
     @Test
     void oneOfTwoComingBackDoesNotLightTheOther() {
