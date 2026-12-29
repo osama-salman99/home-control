@@ -91,10 +91,29 @@ class ReflexTest {
     static class FakeSensor implements SensorGateway {
         final LivingSensor sensor = new LivingSensor();
         final List<Runnable> watchers = new ArrayList<>();
+        /** The test's own clock, which its readings are stamped by; the real one where there is none. */
+        final java.util.function.Supplier<Instant> clock;
+        Instant said, stamp;
+
+        FakeSensor() {
+            this(null);
+        }
+
+        FakeSensor(java.util.function.Supplier<Instant> clock) {
+            this.clock = clock;
+        }
 
         @Override
         public Reading sensor() {
-            return sensor.reading();
+            Reading r = sensor.reading();
+            if (clock == null || r == null || r.heardAt() == null) {
+                return r;
+            }
+            if (!r.heardAt().equals(said)) {
+                said = r.heardAt();
+                stamp = clock.get();
+            }
+            return new Reading(r.online(), stamp, r.tracker(), r.range(), r.air());
         }
 
         @Override
@@ -249,7 +268,7 @@ class ReflexTest {
 
     final HandClock clock = new HandClock();
     final FakeLights bulbs = new FakeLights();
-    final FakeSensor radar = new FakeSensor();
+    final FakeSensor radar = new FakeSensor(() -> clock.now);
     final Lights lights = new Lights(bulbs, 30, 10).by(() -> clock.now.toEpochMilli());
     final Sensors sensors = new Sensors(radar);
     final HandTimer timer = new HandTimer(clock);
@@ -280,6 +299,16 @@ class ReflexTest {
     /** Someone walks to a spot on the floor, the last step of it seen by the tracker. */
     void at(double[] spot) {
         at(1, spot);
+    }
+
+    /** Someone walks to a spot and stays there for a moment, as at the dining table. */
+    void stopsAt(double[] spot) {
+        double[] step = stepBefore(spot);
+        for (int i = 0; i <= 12 + (Presence.STOPPED_FOR + 1000) / 100; i++) {
+            double left = Math.max(0, 2 - i / 6.0);
+            stands(1, new double[] {spot[0] + (step[0] - spot[0]) * left, spot[1] + (step[1] - spot[1]) * left});
+            clock.now = clock.now.plusMillis(100);
+        }
     }
 
     /** Whom the tracker's slot {@code slot} holds walks to a spot on the floor. */
@@ -1282,7 +1311,7 @@ class ReflexTest {
         Reflex r = reflex("");
         bulbs.on = true;
         radar.sees(false);
-        at(spot);
+        stopsAt(spot);
         inSightAWhile();
         radar.lost();
         return r;
@@ -1412,14 +1441,14 @@ class ReflexTest {
     }
 
     /**
-     * The plan names the living room's end by the kitchen as the kitchen's too. Whoever is only there, as on the way past
-     * it, is under the kitchen's lights; the living room waits for them to come further in.
+     * The plan names the living room's end by the kitchen as the kitchen's too. Whoever stops there is under the kitchen's
+     * lights; the living room waits for them to come further in.
      */
     @Test
     void someoneAtTheLivingRoomsKitchenEndLightsTheKitchenOnly() {
         Reflex r = reflex("");
         radar.sees(false);
-        at(SHARED_END);
+        stopsAt(SHARED_END);
         assertThat(ons()).containsExactly("Kitchen");
         assertThat(room(r, "Living room").present()).isFalse();
         assertThat(room(r, "Kitchen").present()).isTrue();
@@ -1432,7 +1461,7 @@ class ReflexTest {
     void walkingFromTheSharedEndFurtherIntoTheLivingRoomLetsTheKitchenGo() {
         Reflex r = reflex("");
         radar.sees(false);
-        at(SHARED_END);
+        stopsAt(SHARED_END);
         at(SEAT);
         assertThat(room(r, "Kitchen").waiting()).isTrue();
         assertThat(room(r, "Living room").waiting()).isFalse();
@@ -1456,9 +1485,9 @@ class ReflexTest {
     void theSharedEndBeginsAStepPastItsLine() {
         Reflex r = reflex("");
         radar.sees(false);
-        at(new double[] {3.0, FloorPlan.sharedFrom() + 0.1});
+        stopsAt(new double[] {3.0, FloorPlan.sharedFrom() + 0.1});
         assertThat(ons()).as("a hair past the line they have come into neither yet").isEmpty();
-        at(new double[] {3.0, FloorPlan.sharedFrom() + 0.4});
+        stopsAt(new double[] {3.0, FloorPlan.sharedFrom() + 0.4});
         assertThat(ons()).containsExactly("Kitchen");
         at(new double[] {3.0, FloorPlan.sharedFrom() - 0.1});
         assertThat(room(r, "Kitchen").waiting()).as("a hair back is no exit").isFalse();

@@ -55,6 +55,10 @@ import work.osmosis.homecontrol.sensor.Sensors;
  * ({@link Zone#walkedInto}), whether or not the room's own tracker has them yet. A tracker only sees what moves, and now and
  * then misses somebody who takes a few steps into its room and stands.
  *
+ * <p>The end of the living room the kitchen shares is where everybody passes, the bedroom's door opening on it. Someone there comes
+ * into the living room or the kitchen once they head for that room's own floor ({@link Zone#passing}), and into the kitchen as
+ * well once they have stopped there ({@link Zone#stopped}).
+ *
  * <p><b>On their way.</b> Someone is about to come in ({@link InRoom#next}) when two sensors agree on them, walking, and
  * their path reaches the room's own floor within {@link #AHEAD} ms: over the open line, or through the bedroom's door, never
  * through a wall. The living room's end that the kitchen shares is not enough: people pass it on their way elsewhere.
@@ -129,6 +133,10 @@ public class Presence {
     public record Coming(FloorPlan.Room from, Instant due) {
     }
 
+    /** Where someone last came to or walked on from, and since when they have been there. */
+    private record Stop(Instant since, double x, double z) {
+    }
+
     /** Where everyone is at one moment; {@code settled} once the first readings after a start are over. */
     public record Snapshot(Instant at, List<Someone> people, Map<FloorPlan.Room, InRoom> rooms, boolean settled) {
     }
@@ -175,6 +183,12 @@ public class Presence {
     static final int STILL_HOLD = 30;
     /** For how long (ms) someone must be in front of the bathroom to have come into the kitchen ({@link Zone#inFront}). */
     static final int FRONT_FOR = 400;
+    /**
+     * For how long (ms) someone must stay within {@link #SPOT} metres at the end of the living room the kitchen shares to have
+     * come there ({@link Zone#stopped}), rather than be crossing it on the way through the bedroom's door.
+     */
+    static final int STOPPED_FOR = 1000;
+    static final double SPOT = 0.5;
     /** The same in the bedroom, where people lie still for hours: three times the longest gap measured there (21 s). */
     static final int STILL_HOLD_BED = 60;
     /** Seconds without a hint of anyone in the bedroom after which nobody can be left in it, whoever went in or came out. */
@@ -339,6 +353,8 @@ public class Presence {
         final Set<Integer> beyond = new HashSet<>(), through = new HashSet<>();
         /** Since when each person followed has been right in front of the bathroom. */
         final Map<Integer, Instant> front = new HashMap<>();
+        /** Where each person at the end the kitchen shares was when they last came or walked on, and since when. */
+        final Map<Integer, Stop> stops = new HashMap<>();
         /** The spot on this room's floor its own sensor last had someone at. */
         double[] lastSpot;
         /** The last spot in it where they had a speed of their own ({@link Eye.Slot#lively}). */
@@ -430,7 +446,7 @@ public class Presence {
         /** Whether someone at a spot, walking so many metres a second, is about to cross into this room. */
         private Coming crossing(double x, double z, double vx, double vz, Instant now) {
             double[] at = {x, z};
-            if (FloorPlan.enters(room, at)) {
+            if (FloorPlan.room(at) == room) {
                 return null;
             }
             FloorPlan.Room from = FloorPlan.room(at), last = from;
@@ -445,7 +461,7 @@ public class Presence {
                     // Straight from the bedroom into another area without its doorway between: through the wall.
                     return null;
                 }
-                // Its own floor: the living room's end the kitchen shares already counts for the kitchen a while before.
+                // Its own floor: the living room's end the kitchen shares is on the way to every other room as well.
                 if (r == room) {
                     return new Coming(from, now.plusMillis(ms));
                 }
@@ -593,7 +609,8 @@ public class Presence {
                 return persons.stream().anyMatch(p -> through.contains(p.id()) && p.moving() && (p.sure() || felt(own, now))
                         && FloorPlan.clearlyIn(new double[] {p.x(), p.z()}) == room);
             }
-            return persons.stream().anyMatch(p -> p.room() == room && p.moving() && p.sure() && !passing(new double[] {p.x(), p.z()}, 0, 0));
+            return persons.stream().anyMatch(p -> p.room() == room && p.moving() && p.sure()
+                    && (room == FloorPlan.Room.KITCHEN || !passing(new double[] {p.x(), p.z()}, 0, 0)));
         }
 
         /**
@@ -649,7 +666,14 @@ public class Presence {
             Eye.Slot mine = null;
             if (judged) {
                 for (Eye.Slot s : own.slots) {
-                    if (!s.held || waived.contains(key(own, s)) || !FloorPlan.enters(room, s.spot) || passing(s, now)) {
+                    if (!s.held || waived.contains(key(own, s)) || !FloorPlan.enters(room, s.spot)) {
+                        continue;
+                    }
+                    if (passing(s, now)) {
+                        if (room == FloorPlan.Room.KITCHEN && mine == null) {
+                            // Under its lights already: another sensor that has them on its own floor is enough.
+                            mine = s;
+                        }
                         continue;
                     }
                     if (s.moving(now) && FloorPlan.atFrontDoor(s.from) && FloorPlan.atFrontDoor(s.spot)) {
@@ -683,7 +707,7 @@ public class Presence {
                     }
                 }
             }
-            if (!coming && (walkedInto(own, now) || inFront(now))) {
+            if (!coming && (walkedInto(own, now) || inFront(now) || stopped(now))) {
                 coming = true;
                 body = eyes.values().stream().anyMatch(e -> e.usable && e.body(now));
             }
@@ -716,6 +740,33 @@ public class Presence {
                 }
             }
             return front.values().stream().anyMatch(t -> !now.isBefore(t.plusMillis(FRONT_FOR)));
+        }
+
+        /**
+         * Whether someone has stopped at the end of the living room the kitchen shares ({@link #STOPPED_FOR}), at the dining
+         * table say: under the kitchen's lights, and not on their way elsewhere.
+         */
+        private boolean stopped(Instant now) {
+            if (room != FloorPlan.Room.KITCHEN) {
+                return false;
+            }
+            Map<Integer, Stop> before = Map.copyOf(stops);
+            stops.clear();
+            for (People.Person p : persons) {
+                double[] spot = {p.x(), p.z()};
+                if (!p.sure() || p.held() || !FloorPlan.atSharedEnd(spot) || !FloorPlan.enters(room, spot)) {
+                    continue;
+                }
+                Stop was = before.get(p.id());
+                if (p.moving() && (was == null || Math.hypot(spot[0] - was.x(), spot[1] - was.z()) >= SPOT)) {
+                    was = new Stop(now, spot[0], spot[1]);
+                }
+                // Never seen to walk there: an echo says no more than that.
+                if (was != null) {
+                    stops.put(p.id(), was);
+                }
+            }
+            return stops.values().stream().anyMatch(t -> !now.isBefore(t.since().plusMillis(STOPPED_FOR)));
         }
 
         /** Whether the room's own sensor shows a sign of a person, wherever that is. */
@@ -995,17 +1046,20 @@ public class Presence {
         }
 
         /**
-         * Whether someone at a spot is only passing the living room's end the kitchen shares, as on the way between the
-         * kitchen and the bedroom, rather than going on into the room: at the pace they have ({@code vx} to the right, {@code vz}
-         * away from the window wall, in m/s) they are not on the room's own floor within {@link #AHEAD} either.
+         * Whether someone at a spot is only passing the living room's end the kitchen shares, which the bedroom's door opens
+         * on, rather than going on into this room, the living room or the kitchen: at the pace they have ({@code vx} to the right,
+         * {@code vz} away from the window wall, in m/s) they are not on the room's own floor within {@link #AHEAD} either.
          */
         private boolean passing(double[] spot, double vx, double vz) {
+            if (closed() || !FloorPlan.planned()) {
+                return false;
+            }
             // Only from where the kitchen takes whoever comes in there: a step past the line the shared end begins at.
-            if (room != FloorPlan.Room.LIVING_ROOM || spot[1] < FloorPlan.sharedFrom()) {
+            if (room == FloorPlan.Room.KITCHEN ? FloorPlan.room(spot) == room : spot[1] < FloorPlan.sharedFrom()) {
                 return false;
             }
             double[] then = {spot[0] + vx * AHEAD / 1000, spot[1] + vz * AHEAD / 1000};
-            return then[1] >= FloorPlan.sharedFrom() || FloorPlan.room(then) != FloorPlan.Room.LIVING_ROOM;
+            return room == FloorPlan.Room.LIVING_ROOM && then[1] >= FloorPlan.sharedFrom() || FloorPlan.room(then) != room;
         }
 
         private boolean passing(Eye.Slot s, Instant now) {
@@ -1125,6 +1179,7 @@ public class Presence {
             beyond.clear();
             through.clear();
             front.clear();
+            stops.clear();
             if (!here) {
                 for (Eye e : eyes.values()) {
                     for (Eye.Slot s : e.slots) {
@@ -1166,6 +1221,8 @@ public class Presence {
             replace(through, o.through);
             front.clear();
             front.putAll(o.front);
+            stops.clear();
+            stops.putAll(o.stops);
             lastSpot = o.lastSpot;
             lastLively = o.lastLively;
             replace(mine, o.mine);

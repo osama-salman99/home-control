@@ -498,6 +498,64 @@ class RoomSensorsTest {
         assertThat(z).as("still in the end the kitchen shares").isGreaterThan(FloorPlan.sharedFrom());
     }
 
+    /** Out of the bedroom's door, across the end the kitchen shares and on into the living room: never bound for the kitchen. */
+    static final double[][] PAST_THE_KITCHEN = {{5.0, 5.4}, {4.85, 5.45}, {4.7, 5.5}, {4.55, 5.5}, {4.4, 5.5}, {4.25, 5.45}, {4.1, 5.4},
+            {3.95, 5.3}, {3.8, 5.2}, {3.7, 5.1}, {3.6, 5.0}, {3.5, 4.85}, {3.4, 4.7}, {3.3, 4.5}, {3.2, 4.3}, {3.1, 4.1}, {3.0, 3.9}};
+
+    @Test
+    void someoneOnlyPassingTheEndTheKitchenSharesDoesNotLightTheKitchen() {
+        bothSee(COOKING, LIVING, PAST_THE_KITCHEN);
+        assertThat(switched(true)).containsExactly("Living room");
+        assertThat(home.now().rooms().get(FloorPlan.Room.KITCHEN).came()).isZero();
+        List<double[]> back = new ArrayList<>(List.of(PAST_THE_KITCHEN));
+        java.util.Collections.reverse(back);
+        bothSee(COOKING, LIVING, back.toArray(double[][]::new));
+        assertThat(switched(true)).as("nor on the way back").containsExactly("Living room");
+    }
+
+    /** The same way out of the bedroom, but on into the kitchen: lit before they are on its own floor. */
+    @Test
+    void someoneHeadingIntoTheKitchenFromTheSharedEndLightsItOnTheWay() {
+        double z = 5.1;
+        for (; switched(true).isEmpty() && z < 6.0; z += 0.12) {
+            bothSee(COOKING, LIVING, new double[] {3.0, z});
+        }
+        assertThat(switched(true)).containsExactly("Kitchen");
+        assertThat(z).as("still short of it").isLessThan(5.9);
+    }
+
+    /** Whoever sits down at the table there is under the kitchen's lights a second later. */
+    @Test
+    void someoneWhoStopsAtTheEndTheKitchenSharesLightsTheKitchen() {
+        bothSee(COOKING, LIVING, new double[] {4.4, 5.4}, new double[] {4.25, 5.4}, new double[] {4.1, 5.4}, new double[] {3.95, 5.4},
+                new double[] {3.8, 5.4});
+        assertThat(switched(true)).as("on their way").isEmpty();
+        for (int i = 0; i < 12; i++) {
+            bothSee(COOKING, LIVING, new double[] {3.7 + i % 2 * 0.02, 5.4});
+        }
+        assertThat(switched(true)).containsExactly("Kitchen");
+    }
+
+    /** Lit for someone who then stops a step short of it, it stays on for as long as they stand there. */
+    @Test
+    void aRoomLitAheadStaysOnWhileTheyStandAtItsEdge() {
+        knownEmpty();
+        bedroomFollows();
+        bothSee(LIVING, SLEEPING, TO_THE_BEDROOM);
+        assertThat(switched(true)).contains("Bedroom");
+        assertThat(room("Bedroom").present()).isFalse();
+        for (int i = 0; i < Reflex.AHEAD_FOR * 10; i++) {
+            bothSee(LIVING, SLEEPING, new double[] {5.1 + i % 2 * 0.02, 2.8});
+        }
+        timer.fireDue();
+        assertThat(switched(false)).as("they are in the doorway still").doesNotContain("Bedroom");
+        bothSee(LIVING, SLEEPING, new double[] {5.1, 2.8}, new double[] {4.9, 2.8}, new double[] {4.7, 2.8}, new double[] {4.4, 2.8},
+                new double[] {4.0, 2.8}, new double[] {3.6, 2.8}, new double[] {3.2, 2.8});
+        clock.now = clock.now.plusSeconds(1);
+        timer.fireDue();
+        assertThat(switched(false)).as("gone back").contains("Bedroom");
+    }
+
     /**
      * A tracker keeps an echo standing just inside the bathroom's wall, a step off the kitchen's floor. Dead still for
      * seconds, it speaks for nobody: whoever was in the kitchen and walked off has left it.
@@ -1437,6 +1495,7 @@ class RoomSensorsTest {
         bothSee(SLEEPING, LIVING, TO_THE_BEDROOM);
         assertThat(room("Bedroom").present()).isFalse();
         assertThat(bedroomLit()).isEqualTo(1);
+        bothSee(SLEEPING, LIVING, new double[] {4.7, 2.8}, new double[] {4.4, 2.8}, new double[] {4.0, 2.8}, new double[] {3.6, 2.8});
         timer.fire();
         assertThat(switched(false)).as("nobody came in").contains("Bedroom");
     }

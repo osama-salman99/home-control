@@ -23,12 +23,13 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
     (`waysOut`), someone who was seen for a few seconds and lost more than a metre from each of them is still there, felt
     or not: the room stays lit until somebody is seen walking anywhere else, for two hours at most. When they are
     seen again where they were lost, that is them and not an arrival to wait and see about.
-  - **Passing is not coming in.** Where the living room's far end also counts for the kitchen (`sharedFrom`), someone
-    there is under the kitchen's lights. The living room lights once they head for its own floor, a second before
-    they are on it, not for someone crossing that end on the way between the kitchen and another door.
+  - **Passing is not coming in.** Where the living room's far end also counts for the kitchen (`sharedFrom`), people
+    cross it on the way between the kitchen, the living room and the bedroom's door. Each room lights once they head
+    for its own floor, a second before they are on it, and the other stays dark. Whoever stops at that end for a
+    second, at the dining table say, gets the kitchen's lights.
   - A room it cannot tell anything of is left as it is.
   - **Light ahead** lights a room just before someone walks in, when two sensors agree on their path. If
-    nobody comes in within 3 seconds it goes off again, and that way in is ignored for 30 seconds. Each room has its own switch: on for the kitchen and the bedroom, off for the living room, which many only walk past.
+    nobody comes in within 3 seconds, or stands at its door still, it goes off again, and that way in is ignored for 30 seconds. Each room has its own switch: on for the kitchen and the bedroom, off for the living room, which many only walk past.
   - **The bedroom** is off Auto until you switch it on, and lights ahead only while it is surely empty, never with someone lying in the dark. Someone coming in through its door lights
     it, whichever sensor follows them in: two of them, or one while the bedroom's own range radar feels somebody. So does someone getting up, day or night: out of bed and walking after lying in the dark for a minute, even if
     they put the light out themselves. Turning over in bed never does. While it is dark with someone in it nobody else lights it, until the only
