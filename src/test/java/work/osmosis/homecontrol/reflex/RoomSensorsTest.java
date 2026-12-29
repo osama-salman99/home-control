@@ -803,6 +803,32 @@ class RoomSensorsTest {
         assertThat(bedroomLit()).isZero();
     }
 
+    /**
+     * Standing in the doorway, the bedroom's own tracker reads them well into the living room and the others in the door:
+     * all together they have not left, and the light stays on until they walk away.
+     */
+    @Test
+    void someoneStandingInTheDoorKeepsTheBedroomLitWhereverItsOwnTrackerPutsThem() {
+        bedroomFollows();
+        for (double[] at : new double[][] {{4.6, 2.8}, {5.2, 2.8}, {5.8, 2.8}, {6.4, 2.8}, {6.1, 2.8}, {5.8, 2.8}, {5.6, 2.8}}) {
+            bothSee(SLEEPING, LIVING, at);
+            clock.now = clock.now.plusMillis(300);
+        }
+        assertThat(bedroomLit()).isOne();
+        for (int i = 0; i < 40; i++) {
+            sees(SLEEPING, new double[] {Math.max(4.75, 5.55 - i * 0.1) + (i % 2) * 0.05, 2.8});
+            sees(LIVING, new double[] {5.6 + (i % 2) * 0.05, 2.8});
+            clock.now = clock.now.plusMillis(200);
+        }
+        assertThat(home.now().people()).hasSize(1);
+        assertThat(room("Bedroom").present()).as("in its doorway").isTrue();
+        for (double x = 5.2; x > 2.5; x -= 0.3) {
+            bothSee(SLEEPING, LIVING, new double[] {x, 2.8});
+            clock.now = clock.now.plusMillis(300);
+        }
+        assertThat(room("Bedroom").present()).as("walked away from it").isFalse();
+    }
+
     /** One person standing in its door is easily read as two: that is nobody else staying behind when they go. */
     @Test
     void someoneReadTwiceInTheDoorDoesNotKeepTheBedroomDark() {

@@ -68,7 +68,8 @@ import work.osmosis.homecontrol.sensor.Sensors;
  * Someone lost within {@link #BRIEF} seconds of coming in, whom one tracker alone ever spoke for, is held by that radar
  * only once it says for itself that someone is there: a tracker now and then reports a target that is not.
  *
- * <p>The bedroom has one door, so nobody leaves or comes in but through it: someone lost well inside is still there,
+ * <p>The bedroom has one door, so nobody leaves or comes in but through it. Someone standing in it has not left, whatever
+ * one sensor says, until all of them taken together have them past it ({@link Zone#atDoor}). Someone lost well inside is still there,
  * felt or not, until someone is seen walking elsewhere; and someone who turns up in the middle of it, or in bed, did not just come in.
  * Someone who lay in it and is then up and walking about has got up ({@link InRoom#rose}): only the one who lay there, at any
  * hour. Turning over, or sitting up, is no walking.
@@ -533,6 +534,9 @@ public class Presence {
                     // Nobody leaves the bedroom but by its door: they are lying down, or the tracker lost them.
                     return Seen.NOBODY;
                 }
+                if (closed() && atDoor()) {
+                    return Seen.MAYBE;
+                }
                 boolean company = companyAt != null && leftAt != null
                         && Duration.between(companyAt, leftAt).toMillis() < COMPANY * 1000L;
                 return gone || seenElsewhere(own, now) ? company && who == Who.LOST ? Seen.NOBODY : Seen.AWAY : Seen.NOBODY;
@@ -581,6 +585,14 @@ public class Presence {
                         && FloorPlan.clearlyIn(new double[] {p.x(), p.z()}) == room);
             }
             return persons.stream().anyMatch(p -> p.room() == room && p.moving() && p.sure() && !passing(new double[] {p.x(), p.z()}, 0, 0));
+        }
+
+        /**
+         * Whether all the sensors taken together have someone in the bedroom or its doorway still. One sensor alone puts
+         * somebody standing there on either side of the wall, up to a metre and a half off, so its word is no leaving.
+         */
+        private boolean atDoor() {
+            return persons.stream().anyMatch(p -> p.sure() && FloorPlan.near(room, new double[] {p.x(), p.z()}));
         }
 
         /** Notes who comes into the bedroom through its door: seen well outside it before, and first seen in it beside the door. */
