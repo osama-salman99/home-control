@@ -71,7 +71,8 @@ export function walk({ root, sub, flat, sensors, places, post, start, done, chan
     me.style.display = going && d ? '' : 'none';
     if (!going || !d) { $('.wk-ways').innerHTML = ''; return; }
     // Its place on the plan in the drawing's own units, so it glides from one dot to the next.
-    me.style.transform = 'translate(' + d.x + 'px, ' + d.z + 'px)';
+    me.style.setProperty('--slide-x', d.x + 'px');
+    me.style.setProperty('--slide-y', d.z + 'px');
     me.querySelector('text').textContent = view.at + 1;
     // How far the dot is from the nearest wall each way: two lengths to pace out.
     const ways = view.stage === 'HOLDING' ? [] : toWalls(flat, d.x, d.z);

@@ -3966,10 +3966,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       var p = people.filter(function (q) { return q.n === +g.getAttribute('data-n'); })[0];
       if (p) {
         var far = Math.sqrt(p.x * p.x + p.y * p.y), k = far > SEES ? SEES / far : 1;
-        var to = 'translate(' + (FAN.x + p.x * k * FAN.m).toFixed(1) + 'px, ' + (FAN.y - p.y * k * FAN.m).toFixed(1) + 'px)';
+        var go = function () {
+          g.style.setProperty('--slide-x', (FAN.x + p.x * k * FAN.m).toFixed(1) + 'px');
+          g.style.setProperty('--slide-y', (FAN.y - p.y * k * FAN.m).toFixed(1) + 'px');
+        };
         // Someone new appears where they are; from then on the dot glides between two answers.
-        if (!g.classList.contains('here')) { g.style.transition = 'none'; g.style.transform = to; g.getBoundingClientRect(); g.style.transition = ''; }
-        g.style.transform = to;
+        if (!g.classList.contains('here')) { g.style.transition = 'none'; go(); g.getBoundingClientRect(); g.style.transition = ''; }
+        go();
       }
       g.classList.toggle('here', !!p);
     });
@@ -5987,7 +5990,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // (A row drawn anew loses it.)
     if (p.glide.parentNode !== bar) { bar.insertBefore(p.glide, bar.firstChild); }
     p.glide.style.cssText = 'top:' + a.offsetTop + 'px;width:' + a.offsetWidth + 'px;height:' + a.offsetHeight + 'px;border-radius:' + getComputedStyle(a).borderRadius +
-      ';transform:translateX(' + (a.offsetLeft + (b ? (b.offsetLeft - a.offsetLeft) * share : 0)) + 'px);background:' +
+      ';translate:var(--slide-x) 0;--slide-x:' + (a.offsetLeft + (b ? (b.offsetLeft - a.offsetLeft) * share : 0)) + 'px;background:' +
       (b ? 'color-mix(in srgb, ' + fill(b) + ' ' + (share * 100).toFixed(1) + '%, ' + fill(a) + ')' : fill(a));
     bar.querySelectorAll('[role="tab"]').forEach(function (t) {
       t.style.setProperty('--lit', (t === a ? 100 - (b ? share * 100 : 0) : t === b ? share * 100 : 0).toFixed(1) + '%');
@@ -5997,7 +6000,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // Let go: on to the neighbour on that side, or back to where it was (0).
   function letPageGo(way) {
     var p = paging, x = p.x, to = way ? p.tabs.list[p.tabs.at + way] : null, focus = document.activeElement;
-    var look = p.live && [p.glide].concat(p.tabs.list).map(function (el) { var s = getComputedStyle(el); return { transform: s.transform, backgroundColor: s.backgroundColor, color: s.color }; });
+    var look = p.live && [p.glide].concat(p.tabs.list).map(function (el) { var s = getComputedStyle(el); return { at: s.getPropertyValue('--slide-x'), backgroundColor: s.backgroundColor, color: s.color }; });
     if (to) {
       var out = p.rooms ? p.live && copySheet(p.panel, true) : p.live && p.live[0], next = p.beside[way];
       p.switching = true;
@@ -6025,7 +6028,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     [p.glide].concat(p.tabs.list).forEach(function (el, i) {
       var was = look[i], now = getComputedStyle(el);
       if (!was) { return; }
-      p.moves.push(el.animate(i ? [{ color: was.color }, { color: now.color }] : [{ transform: was.transform, backgroundColor: was.backgroundColor }, { transform: now.transform, backgroundColor: now.backgroundColor }],
+      p.moves.push(el.animate(i ? [{ color: was.color }, { color: now.color }] : [{ '--slide-x': was.at, backgroundColor: was.backgroundColor }, { '--slide-x': now.getPropertyValue('--slide-x'), backgroundColor: now.backgroundColor }],
         { duration: ms, easing: 'cubic-bezier(.2, .8, .2, 1)' }));
     });
     p.moves[0].onfinish = function () { if (paging === p) { stopPaging(); } };
