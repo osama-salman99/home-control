@@ -1,5 +1,6 @@
 package work.osmosis.homecontrol.reflex;
 
+import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.List;
 import work.osmosis.homecontrol.home.Home;
@@ -26,10 +27,24 @@ final class Pose {
     /** How far (m) off it, and for how long (ms), someone has got up. */
     static final double OFF = 0.8;
     static final long UP = 1000;
+    /**
+     * How far (m) off it, and from where they rested, someone has got up at once when they walk away from it, at this pace (m/s)
+     * over the last moment (ms). Turning over in bed, a position jumps by half a metre and back.
+     */
+    static final double STEP = 0.5, AWAY = 0.7, WALKS = 0.7;
+    static final long MOMENT = 600;
+    /** Over how long (ms) the spot where they rest is averaged. */
+    static final double RESTS = 5000;
+    /** How far (m) inside a bed or sofa someone on it is, at least: the sensors put someone lying down up to a metre beside it. */
+    static final double INSIDE = 0.3;
 
     private double x = Double.NaN, z;
     private long calm, off = -1;
     private Home.Furniture on;
+    private final ArrayDeque<double[]> lately = new ArrayDeque<>();
+    /** Where they rest, and when that was last averaged. */
+    private double restX, restZ;
+    private long rested;
 
     /** Takes in where they are now, and says how they are there. Null with no furniture to go by, and outside the home. */
     People.Posture at(long t, double x, double z, boolean moving) {
@@ -43,9 +58,20 @@ final class Pose {
             this.z = z;
             calm = t;
         }
+        while (!lately.isEmpty() && t - lately.getFirst()[0] > MOMENT) {
+            lately.removeFirst();
+        }
+        lately.addLast(new double[] {t, x, z});
         if (on != null) {
-            double d = on.off(x, z);
-            if (d <= OFF && !(moving && d > BESIDE && t - calm < SETTLED)) {
+            double d = on.off(x, z), part = 1 - Math.exp(-(t - rested) / RESTS);
+            restX += part * (x - restX);
+            restZ += part * (z - restZ);
+            rested = t;
+            if (moving && d > STEP && walkingOff(t, x, z, d)) {
+                on = null;
+                calm = t;
+                off = -1;
+            } else if (d <= OFF && !(moving && d > BESIDE && t - calm < SETTLED)) {
                 off = -1;
             } else if (off < 0) {
                 off = t;
@@ -56,11 +82,25 @@ final class Pose {
         }
         if (on == null && !moving && t - calm >= SETTLED) {
             double seconds = (t - calm) / 1000.0;
+            restX = this.x;
+            restZ = this.z;
+            rested = t;
             on = all.stream().filter(f -> f.off(x, z) <= (f.chair() ? Math.min(CHAIR_AT_MOST, CHAIR_A_SECOND * (seconds - CHAIR_AFTER))
                     : Math.min(BESIDE_AT_MOST, BESIDE + BESIDE_A_SECOND * seconds))).min(Comparator.comparingDouble(f -> f.off(x, z))).orElse(null);
             off = -1;
         }
         return on != null ? on.bed() ? People.Posture.LYING : People.Posture.SITTING
                 : FloorPlan.outside(x, z) ? null : People.Posture.STANDING;
+    }
+
+    /** Where they are, seen at a spot: on the bed or sofa they rest on, however far beside it the sensors have them. */
+    double[] spot(double x, double z) {
+        return on == null || on.chair() ? new double[] {x, z} : on.inside(x, z, INSIDE);
+    }
+
+    /** Whether they have been going away from what they were on for the last moment, at a walk. */
+    private boolean walkingOff(long t, double x, double z, double d) {
+        double[] then = lately.getFirst();
+        return t - then[0] >= MOMENT / 2 && Math.hypot(x - restX, z - restZ) >= AWAY && on.off(then[1], then[2]) < d && Math.hypot(x - then[1], z - then[2]) >= WALKS * (t - then[0]) / 1000;
     }
 }

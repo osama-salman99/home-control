@@ -70,6 +70,14 @@ public record Home(String zone, Location location, Plan plan, Placement sensor, 
             double u = Math.abs(dx * Math.cos(a) + dz * Math.sin(a)), v = Math.abs(dz * Math.cos(a) - dx * Math.sin(a));
             return Math.hypot(Math.max(0, u - size[0] / 2), Math.max(0, v - size[1] / 2));
         }
+
+        /** The spot on it closest to this one, at least so far (m) from its edges. */
+        public double[] inside(double x, double z, double edge) {
+            double a = Math.toRadians(turn), c = Math.cos(a), s = Math.sin(a), dx = x - at[0], dz = z - at[1];
+            double w = Math.max(0, size[0] / 2 - edge), d = Math.max(0, size[1] / 2 - edge);
+            double u = Math.clamp(dx * c + dz * s, -w, w), v = Math.clamp(dz * c - dx * s, -d, d);
+            return new double[] {at[0] + u * c - v * s, at[1] + u * s + v * c};
+        }
     }
 
     /** What there is to sit and lie on; a piece that makes no sense is left out. */

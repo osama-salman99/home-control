@@ -854,6 +854,63 @@ class PeopleTest {
         return people.now().getFirst().posture();
     }
 
+    /** Walking off the bed is getting up, from the first step: no waiting until they are well across the room. */
+    @Test
+    void whoeverWalksOffTheBedIsUpAtOnce() {
+        sees(1);
+        sees(3);
+        double[] x = {4.5};
+        pass(2, () -> sees(2, x[0] += 0.3, 2.5));
+        pass(6, () -> sees(2, 7.5 + sway(), 2.5));
+        assertThat(posture()).isEqualTo(People.Posture.LYING);
+        double[] z = {2.5};
+        while (posture() == People.Posture.LYING && z[0] < 6) {
+            pass(0.1, () -> sees(2, 7.5, z[0] += 0.1));
+        }
+        assertThat(work.osmosis.homecontrol.home.Home.get().rests().stream().filter(work.osmosis.homecontrol.home.Home.Furniture::bed).findFirst().orElseThrow().off(7.5, z[0]))
+                .as("how far off the bed").isBetween(Pose.STEP, Pose.STEP + 0.35);
+    }
+
+    /** Turning over near the edge, a position jumps half a metre off the bed and back: that is no getting up. */
+    @Test
+    void turningOverInBedIsNoGettingUp() {
+        sees(1);
+        sees(3);
+        double[] x = {4.5};
+        pass(2, () -> sees(2, x[0] += 0.3, 2.5));
+        double edge = edgeOfTheBed();
+        pass(8, () -> sees(2, 7.5 + sway(), edge + 0.2));
+        assertThat(posture()).isEqualTo(People.Posture.LYING);
+        for (int i = 0; i < 5; i++) {
+            pass(0.4, () -> sees(2, 7.5, edge + 0.65));
+            pass(2, () -> sees(2, 7.5 + sway(), edge + 0.2));
+            assertThat(posture()).isEqualTo(People.Posture.LYING);
+        }
+    }
+
+    /** The sensors put someone lying down up to a metre beside the bed: they are on it. */
+    @Test
+    void whoeverLiesIsShownOnTheBed() {
+        sees(1);
+        sees(3);
+        double[] x = {4.5};
+        pass(2, () -> sees(2, x[0] += 0.3, 2.5));
+        double edge = edgeOfTheBed();
+        pass(8, () -> sees(2, 7.5 + sway(), edge + 0.1));
+        assertThat(posture()).isEqualTo(People.Posture.LYING);
+        assertThat(people.now().getFirst().z()).isBetween(edge - Pose.INSIDE - 0.01, edge - Pose.INSIDE + 0.01);
+    }
+
+    /** Where the bed ends on the side away from the window wall. */
+    double edgeOfTheBed() {
+        double z = 1;
+        var bed = work.osmosis.homecontrol.home.Home.get().rests().stream().filter(work.osmosis.homecontrol.home.Home.Furniture::bed).findFirst().orElseThrow();
+        while (z < bed.at()[1] || bed.off(7.5, z) == 0) {
+            z += 0.01;
+        }
+        return z;
+    }
+
     @Test
     void someoneStillOnTheBedLiesAndStandsAgainOnceTheyAreUp() {
         sees(1);

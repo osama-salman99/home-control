@@ -790,8 +790,10 @@ public class People {
         }
         List<Person> out = new ArrayList<>();
         for (Resting.Rest r : rests) {
-            out.add(new Person(round(r.x), round(r.z), FloorPlan.room(new double[] {r.x, r.z}), r.by, false,
-                    r.now, true, (t - r.still) / 1000, r.id, 0, 0, r.pose.at(t, r.x, r.z, false)));
+            Posture posture = r.pose.at(t, r.x, r.z, false);
+            double[] spot = r.pose.spot(r.x, r.z);
+            out.add(new Person(round(spot[0]), round(spot[1]), FloorPlan.room(spot), r.by, false,
+                    r.now, true, (t - r.still) / 1000, r.id, 0, 0, posture));
         }
         for (Body b : bodies) {
             if (!some.contains(b)) {
@@ -815,8 +817,10 @@ public class People {
                 b.room = room;
             }
             // Else someone standing at a line, whose position wanders over it: they are in the area they walked into.
-            out.add(new Person(round(b.x), round(b.z), b.room, sensors, moving, sensors.size() > 1 || sensors.contains(closest),
-                    false, (t - b.still) / 1000, b.id, round(v[0]), round(v[1]), b.pose.at(t, b.x, b.z, moving)));
+            Posture posture = b.pose.at(t, b.x, b.z, moving);
+            double[] spot = b.pose.spot(b.x, b.z);
+            out.add(new Person(round(spot[0]), round(spot[1]), b.room, sensors, moving, sensors.size() > 1 || sensors.contains(closest),
+                    false, (t - b.still) / 1000, b.id, round(v[0]), round(v[1]), posture));
         }
         out.sort(Comparator.comparing((Person p) -> p.room().ordinal()).thenComparingDouble(Person::z).thenComparingDouble(Person::x));
         return out;
