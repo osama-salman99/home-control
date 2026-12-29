@@ -3,6 +3,12 @@
    a field of drifting light, and glass floating on it. The light is this service's
    own: Home Control's coral, with the warm white of bulbs and a violet beside it.
    It follows the phone: night when the system is dark, a pale morning when it is light. */
+/* What the phone keeps clear at its sides (the camera, held sideways). Upright that is nothing, but just after the
+   phone is turned back iOS still reports it, and the cards then stayed that much too narrow. So it only counts
+   sideways: use these two, never env(safe-area-inset-left) or -right directly. */
+:root { --safe-left: env(safe-area-inset-left); --safe-right: env(safe-area-inset-right); }
+@media (orientation: portrait) { :root { --safe-left: 0px; --safe-right: 0px; } }
+
 :root {
     color-scheme: light dark;
     --night: #150E0D;
@@ -150,7 +156,7 @@ input, textarea, select, [contenteditable] { -webkit-user-select: text; user-sel
     z-index: 1;
     max-width: 640px;
     margin: 0 auto;
-    padding: 0 calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));
+    padding: 0 calc(16px + var(--safe-right)) 0 calc(16px + var(--safe-left));
     height: 100vh;
     height: 100dvh;
     display: flex;
@@ -1664,7 +1670,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 }
 /* A phone on its side: tabs and segments share one row, the picture stands beside its strip and answers. */
 @media (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 480px) {
-    :is(#panel, .peek):has(> .sensor-body) { width: calc(min(660px, 78%) + env(safe-area-inset-right)); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 3fr) minmax(0, 2fr); }
+    :is(#panel, .peek):has(> .sensor-body) { width: calc(min(660px, 78%) + var(--safe-right)); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 3fr) minmax(0, 2fr); }
     :is(#panel, .peek):has(> .sensor-body) > .stabs { grid-area: 1 / 1; margin: 10px 6px 6px 20px; }
     :is(#panel, .peek):has(> .sensor-body) > .segs { grid-area: 1 / 2; margin: 10px 20px 6px 6px; }
     :is(#panel, .peek):has(> .sensor-body) > .stabs:has(+ .segs[hidden]) { grid-column: 1 / -1; margin-right: 20px; }
@@ -2050,7 +2056,7 @@ html.paged #rooms { display: block; }
     --pdots-room: calc(52px + max(6px, env(safe-area-inset-bottom) - 4px));
     flex: 0 0 100%; min-width: 0; height: 100%; box-sizing: border-box; overflow-x: hidden; overflow-y: auto;
     overscroll-behavior-y: contain; scrollbar-width: none; scroll-snap-align: start; scroll-snap-stop: always;
-    padding: 14px max(calc(16px + env(safe-area-inset-right)), calc(50vw - 304px)) var(--pdots-room) max(calc(16px + env(safe-area-inset-left)), calc(50vw - 304px));
+    padding: 14px max(calc(16px + var(--safe-right)), calc(50vw - 304px)) var(--pdots-room) max(calc(16px + var(--safe-left)), calc(50vw - 304px));
 }
 .pscreen::-webkit-scrollbar { display: none; }
 @media (max-width: 559.98px), (max-width: 719.98px) and (min-height: 480.02px), (max-width: 719.98px) and (orientation: portrait) { html.paged .pdots { display: flex; } }
@@ -2536,12 +2542,12 @@ html.ios-app .hm-safe { top: calc(max(env(safe-area-inset-top), var(--safe-top-l
    keyboard open. Last in the file, so it wins over the 720px rules. */
 @media (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 480px) {
     :root { --sh: 100dvh; --foot: max(12px, env(safe-area-inset-bottom)); --bar-h: 46px; --plan-h: calc(var(--sh) - 10px - var(--foot)); }
-    .wrap { max-width: none; padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+    .wrap { max-width: none; padding: 0 max(16px, var(--safe-right)) 0 max(16px, var(--safe-left)); }
     .bar { padding: 8px 0 4px; }
     .titlerow { min-height: 34px; }
     h1 { font-size: var(--fs-4); }
     .notice, .pushask { margin-top: 6px; }
-    .alloff { right: max(16px, env(safe-area-inset-right)); bottom: var(--foot); }
+    .alloff { right: max(16px, var(--safe-right)); bottom: var(--foot); }
     #page { padding-bottom: calc(12px + var(--foot)); }
 
     /* The plan reaches the top of the screen, beside the name: the page starts behind the bar (--bar-h, set by app.js, as
@@ -2552,7 +2558,7 @@ html.ios-app .hm-safe { top: calc(max(env(safe-area-inset-top), var(--safe-top-l
         display: block; margin-top: calc(-1 * var(--bar-h)); padding-top: 0;
         -webkit-mask: linear-gradient(to bottom, transparent calc(var(--bar-h) - 4px), #000 calc(var(--bar-h) + 8px)) left / var(--split) 100% no-repeat, linear-gradient(#000 0 0) right / calc(100% - var(--split)) 100% no-repeat;
         mask: linear-gradient(to bottom, transparent calc(var(--bar-h) - 4px), #000 calc(var(--bar-h) + 8px)) left / var(--split) 100% no-repeat, linear-gradient(#000 0 0) right / calc(100% - var(--split)) 100% no-repeat;
-        --split: calc(100% - max(16px, env(safe-area-inset-right)) - var(--plan-h) * .62405 - 76px);
+        --split: calc(100% - max(16px, var(--safe-right)) - var(--plan-h) * .62405 - 76px);
     }
     html.paged #rooms { display: block; height: auto; }
     .pager {
@@ -2594,9 +2600,9 @@ html.ios-app .hm-safe { top: calc(max(env(safe-area-inset-top), var(--safe-top-l
     /* A panel comes in from the right edge, as tall as the screen; its name, power and close button stand along its foot,
        by the thumb, and everything above them scrolls. */
     #panel {
-        top: 0; right: 0; bottom: 0; left: auto; margin: 0; width: calc(min(390px, 50%) + env(safe-area-inset-right)); max-width: none; max-height: none; height: auto !important;
+        top: 0; right: 0; bottom: 0; left: auto; margin: 0; width: calc(min(390px, 50%) + var(--safe-right)); max-width: none; max-height: none; height: auto !important;
         border-radius: var(--r-xl) 0 0 var(--r-xl); box-shadow: -2px 0 6px var(--shadow), -10px 0 40px var(--shadow);
-        padding-right: max(0px, env(safe-area-inset-right) - 18px); transform: translateX(100%);
+        padding-right: max(0px, var(--safe-right) - 18px); transform: translateX(100%);
     }
     #sheet.up #panel { transform: none; }
     #panel .grab { display: none; }
@@ -2611,11 +2617,11 @@ html.ios-app .hm-safe { top: calc(max(env(safe-area-inset-top), var(--safe-top-l
         -webkit-mask-image: linear-gradient(to top, transparent, #000 16px); mask-image: linear-gradient(to top, transparent, #000 16px); }
     .panel-body > h3:first-child, .panel-body > :first-child > h3:first-child { margin-top: 4px; }
     /* Room cards alone (someone who only has the lights): the whole home's button gets its own strip beside them. */
-    html:not(.paged) #page { padding-right: calc(66px + max(16px, env(safe-area-inset-right))); }
+    html:not(.paged) #page { padding-right: calc(66px + max(16px, var(--safe-right))); }
     .col.main:only-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     /* The question before a machine starts scrolls when the keyboard leaves it too little height. */
     .m-ask { place-items: safe center; padding: 12px; overflow-y: auto; touch-action: pan-y; }
-    .hm-safe { left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); }
+    .hm-safe { left: max(12px, var(--safe-left)); right: max(12px, var(--safe-right)); }
 }
 /* As a home-screen app the page is as tall as 100vh (see the standalone rules above), so the plan is too. */
 @media (display-mode: standalone) and (orientation: landscape) and (min-width: 560px) and (max-width: 1000px) and (max-height: 480px) {
