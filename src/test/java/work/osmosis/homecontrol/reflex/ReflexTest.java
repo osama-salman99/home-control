@@ -250,7 +250,7 @@ class ReflexTest {
     final HandClock clock = new HandClock();
     final FakeLights bulbs = new FakeLights();
     final FakeSensor radar = new FakeSensor();
-    final Lights lights = new Lights(bulbs, 30, 10);
+    final Lights lights = new Lights(bulbs, 30, 10).by(() -> clock.now.toEpochMilli());
     final Sensors sensors = new Sensors(radar);
     final HandTimer timer = new HandTimer(clock);
     final List<Reflex.State> told = new ArrayList<>();
@@ -544,7 +544,7 @@ class ReflexTest {
     /** A rule over lights that keep a history, as live: the living room lit by the rule, then a scene picked on the page. */
     Reflex handSet(Path dir, String file) {
         LightLog history = new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant);
-        Lights kept = new Lights(bulbs, history, 30, 10);
+        Lights kept = new Lights(bulbs, history, 30, 10).by(() -> clock.now.toEpochMilli());
         Reflex r = new Reflex(presence(() -> where), kept, new ObjectMapper(), file, timer, clock);
         r.levelBy(room -> new Reflex.Level(203, 447, "80% for the evening"));
         radar.sees(false);
@@ -565,7 +565,7 @@ class ReflexTest {
     @Test
     void aScenePickedForADarkRoomWaitsForSomeoneToWalkIn(@TempDir Path dir) {
         LightLog history = new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant);
-        Lights kept = new Lights(bulbs, history, 30, 10);
+        Lights kept = new Lights(bulbs, history, 30, 10).by(() -> clock.now.toEpochMilli());
         Reflex r = new Reflex(presence(() -> where), kept, new ObjectMapper(), "", timer, clock);
         r.levelBy(room -> new Reflex.Level(203, 447, "80% for the evening"));
         radar.sees(false);
@@ -664,7 +664,7 @@ class ReflexTest {
     @Test
     void aRoomKeepingAWhiteSceneIsLeftReadyForIt(@TempDir Path dir) {
         LightLog history = new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant);
-        Lights kept = new Lights(bulbs, history, 30, 10);
+        Lights kept = new Lights(bulbs, history, 30, 10).by(() -> clock.now.toEpochMilli());
         Reflex r = new Reflex(presence(() -> where), kept, new ObjectMapper(), "", timer, clock);
         r.readyBy(room -> new Reflex.Level(254, 366, "full for the day"));
         Scenes.Scene relax = Scenes.find("relax");
@@ -731,7 +731,7 @@ class ReflexTest {
         assertThat(Files.readString(file)).as("kept on the disk").contains("\"picked\"");
 
         LightLog history = new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant);
-        Reflex taking = new Reflex(presence(() -> where), new Lights(bulbs, history, 30, 10), new ObjectMapper(),
+        Reflex taking = new Reflex(presence(() -> where), new Lights(bulbs, history, 30, 10).by(() -> clock.now.toEpochMilli()), new ObjectMapper(),
                 file.toString(), timer, clock);
         taking.take();
         taking.levelBy(room -> new Reflex.Level(203, 447, "80% for the evening"));
@@ -781,7 +781,10 @@ class ReflexTest {
         assertThat(bulbs.changes.get(0).brightness()).isEqualTo(25);
         assertThat(bulbs.changes.get(0).on()).isNull();
 
-        // Switched off since: left off.
+        // They took it, and were switched off since: left off.
+        bulbs.level = 25;
+        bulbs.warmth = 500;
+        lights.house();
         bulbs.on = false;
         bulbs.sent.clear();
         r.relevel(new Reflex.Level(51, 500, "20% for the night"));
@@ -959,6 +962,34 @@ class ReflexTest {
         assertThat(room(r, "Living room").waiting()).as("the off timer was cancelled").isFalse();
         assertThat(room(r, "Living room").present()).isTrue();
         assertThat(bulbs.sent).as("still lit, so left at the level it has").isEmpty();
+    }
+
+    /** 2026-12-29: they walked back in 0.1 s after the "off", while the bulb still said it was on, and stood in the dark. */
+    @Test
+    void comingBackJustAsTheLightGoesOffLightsItAgain() {
+        reflex("");
+        bulbs.on = true;
+        at(KITCHEN);
+        at(SEAT);
+        timer.fire();
+        assertThat(offs()).containsExactly("Kitchen");
+        at(KITCHEN);
+        assertThat(ons()).as("whatever the bulb still says").containsExactly("Kitchen");
+    }
+
+    /** The other way round: gone again before the bulb said it came on. */
+    @Test
+    void leavingBeforeTheBulbSaysItIsOnStillPutsItOut() {
+        Reflex r = reflex("");
+        r.apply(new Reflex.Request(null, null, 1));
+        radar.sees(false);
+        at(KITCHEN);
+        assertThat(ons()).containsExactly("Kitchen");
+        at(SEAT);
+        for (int i = 0; i < 4 && offs().isEmpty(); i++) {
+            timer.fire();
+        }
+        assertThat(offs()).as("whatever the bulb still says").containsExactly("Kitchen");
     }
 
     @Test
@@ -1808,6 +1839,8 @@ class ReflexTest {
         clock.pass(Reflex.DEFAULT_OFF_AFTER);
         timer.fire();
         assertThat(room(r, "Living room").keptOn()).isEqualTo(Reflex.FULL);
+        // Its bulbs never came on: known once they have had the time to say so.
+        clock.pass(15);
         at(2, SEAT);
         assertThat(ons()).containsExactly("Living room", "Kitchen", "Living room");
         assertThat(room(r, "Living room").present()).isTrue();

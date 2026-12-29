@@ -262,6 +262,31 @@ class LightsTest {
         assertThat(lights.settle(t + 9000)).isEmpty();
     }
 
+    /** What was told counts from that moment on, whatever the bulbs said before; once they answered, they are as they say. */
+    @Test
+    void theHouseIsAsItWasLastTold() {
+        SlowKitchen k = new SlowKitchen();
+        long[] now = {1_000_000};
+        Lights lights = new Lights(k, 30, 10).by(() -> now[0]);
+        lights.apply(off("Kitchen", "room"), PAGE);
+        assertThat(lights.house().lights()).as("not a word from them yet").allMatch(l -> !l.on());
+        assertThat(lights.view().lights()).allMatch(l -> !l.on());
+        lights.apply(new Lights.Request("Kitchen", "room", true, 60, null, null, null), PAGE);
+        assertThat(lights.house().lights()).allMatch(l -> l.on() && l.brightness() == 60);
+        k.landAll();
+        assertThat(lights.house().lights()).allMatch(l -> l.on() && l.brightness() == 60);
+        // They answered: switched off at the wall the next moment, they are off.
+        k.send("Kitchen", new Change(false, null, null, null, 0.5));
+        k.landAll();
+        assertThat(lights.house().lights()).allMatch(l -> !l.on());
+        // One that never answers is as it says once it has had its time.
+        lights.apply(new Lights.Request("Kitchen", "room", true, 60, null, null, null), PAGE);
+        k.queue.clear();
+        assertThat(lights.house().lights()).allMatch(l -> l.on());
+        now[0] += 500 + Lights.SETTLE_UNTIL + 1;
+        assertThat(lights.house().lights()).allMatch(l -> !l.on());
+    }
+
     @Test
     void aBulbThatNeverTakesItIsToldTwiceMoreThenLeftAlone() {
         SlowKitchen k = new SlowKitchen();

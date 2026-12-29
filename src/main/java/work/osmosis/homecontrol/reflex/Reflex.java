@@ -500,8 +500,7 @@ public class Reflex implements Handover {
                 }
                 darkSince = lit ? null : darkSince == null ? now : darkSince;
                 litSince = !lit ? null : litSince == null ? from : litSince;
-                // Just put out, the bulbs may still say they are on.
-                dimmedOut &= !lit || lastAction != null && now.isBefore(lastAction.at().plusSeconds(READY_AFTER));
+                dimmedOut &= !lit;
                 if (turned || dimmedOut != wasOut) {
                     save();
                 }

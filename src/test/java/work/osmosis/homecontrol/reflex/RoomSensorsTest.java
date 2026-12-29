@@ -58,7 +58,7 @@ class RoomSensorsTest {
 
     @BeforeEach
     void start(@TempDir Path dir) {
-        lights = new Lights(bulbs, new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant), 1000, 10);
+        lights = new Lights(bulbs, new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant), 1000, 10).by(() -> clock.now.toEpochMilli());
         bulbs.tracks = true;
         PLACES.keySet().forEach(n -> radars.put(n, new ReflexTest.FakeSensor()));
         home = new Presence(new Presence.Eyes() {

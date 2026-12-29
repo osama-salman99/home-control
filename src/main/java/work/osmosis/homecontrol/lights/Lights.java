@@ -19,6 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import jakarta.annotation.PostConstruct;
@@ -126,6 +127,16 @@ public class Lights implements Handover {
                     : new Change(on, brightness, warmth, colour, FADE);
         }
 
+        /** {@code l} as it is once it has done this. */
+        Light on(Light l) {
+            Light told = on == null ? l : l.lit(on);
+            if (!Boolean.TRUE.equals(told.on())) {
+                return told;
+            }
+            return told.at(brightness != null && l.canDim() ? brightness : l.brightness(),
+                    warmth != null && l.canWarmth() ? (Integer) Math.max(l.warmthMin(), Math.min(l.warmthMax(), warmth)) : l.warmth());
+        }
+
         /** Whether {@code l} shows it, as far as its report can tell. */
         boolean shownBy(Light l) {
             if (l.on() == null) {
@@ -158,6 +169,17 @@ public class Lights implements Handover {
     }
 
     private final Map<String, Want> wants = new ConcurrentHashMap<>();
+    /** The order each bulb last showed it had taken. */
+    private final Map<String, Want> answered = new ConcurrentHashMap<>();
+    /** The time, in ms since 1970; the tests have their own. */
+    private volatile LongSupplier clock = System::currentTimeMillis;
+
+    /** For the tests: the time by {@code clock}. */
+    public Lights by(LongSupplier clock) {
+        this.clock = clock;
+        return this;
+    }
+
     private ScheduledExecutorService settler;
     private static final ObjectMapper JSON = new ObjectMapper();
     /** Where the last orders are left for the next copy; nowhere unless given. */
@@ -174,7 +196,7 @@ public class Lights implements Handover {
         if (file == null) {
             return;
         }
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         Map<String, Want> left = new LinkedHashMap<>(wants);
         left.values().removeIf(w -> now - w.at() > SETTLE_UNTIL);
         try {
@@ -200,7 +222,7 @@ public class Lights implements Handover {
         try {
             wants.putAll(JSON.readValue(Files.readString(file, StandardCharsets.UTF_8), new TypeReference<Map<String, Want>>() {
             }));
-            long now = System.currentTimeMillis();
+            long now = clock.getAsLong();
             wants.values().removeIf(w -> now - w.at() > SETTLE_UNTIL);
         } catch (IOException | RuntimeException e) {
             log.warn("Could not read the lights' last orders in {}: {}", file, e.getMessage());
@@ -227,6 +249,11 @@ public class Lights implements Handover {
         this.burst = burst;
         this.perSecond = perSecond;
         this.shared = new Bucket(burst, perSecond);
+        gateway.listen(() -> {
+            if (!wants.isEmpty()) {
+                answers(gateway.house());
+            }
+        });
     }
 
     /** Where resends are noted beside each order's timings; none in tests unless given. */
@@ -276,13 +303,11 @@ public class Lights implements Handover {
         return room != null && followed.test(room);
     }
 
-    /**
-     * Whether {@code bulb} is lit: as it was last told within the last seconds (what it reports lags behind an order by
-     * a moment), else as it says.
-     */
+    /** Whether {@code bulb} is lit: as it was last told until it has answered, then as it says. */
     private boolean lit(House house, String bulb, long now) {
-        Want w = wants.get(bulb);
-        if (w != null && w.on() != null && now - w.at() <= SETTLE_UNTIL) {
+        answers(house);
+        Want w = open(bulb, now);
+        if (w != null && w.on() != null) {
             return w.on();
         }
         Light l = house.light(bulb);
@@ -307,7 +332,7 @@ public class Lights implements Handover {
     public boolean holds(String room) {
         House house = gateway.house();
         Room r = house.room(room);
-        return r != null && !held.isEmpty() && heldNow(house, System.currentTimeMillis()).keySet().stream().anyMatch(r.lights()::contains);
+        return r != null && !held.isEmpty() && heldNow(house, clock.getAsLong()).keySet().stream().anyMatch(r.lights()::contains);
     }
 
     /**
@@ -320,7 +345,7 @@ public class Lights implements Handover {
         if (r == null || held.isEmpty()) {
             return null;
         }
-        Map<String, Held.Look> all = heldNow(house, System.currentTimeMillis());
+        Map<String, Held.Look> all = heldNow(house, clock.getAsLong());
         Held.Look first = null;
         for (String n : Scenes.present(house, r.lights())) {
             Held.Look l = all.get(n);
@@ -369,8 +394,42 @@ public class Lights implements Handover {
         }
     }
 
+    /** The house as it stands: each bulb as it was last told until it has answered, then as it says ({@link #asTold}). */
     public House house() {
-        return gateway.house();
+        return asTold(gateway.house(), clock.getAsLong());
+    }
+
+    /**
+     * {@code house} with every bulb that has not answered its last order yet as that order leaves it. A bulb takes up to a
+     * second to answer, and whoever goes by what it said before decides on the past: a kitchen walked into 0.1 s after its
+     * "off" was taken to be lit still, and stayed dark (2026-12-29). Once a bulb has answered, or has not for
+     * {@link #SETTLE_UNTIL}, or is away, it is as it says.
+     */
+    private House asTold(House house, long now) {
+        if (wants.isEmpty()) {
+            return house;
+        }
+        answers(house);
+        return new House(house.link(), house.linkSince(), house.rooms(), house.lights().stream().map(l -> {
+            Want w = open(l.name(), now);
+            return w == null || Boolean.FALSE.equals(l.online()) ? l : w.on(l);
+        }).toList());
+    }
+
+    /** What {@code bulb} was told and has not answered yet; null when there is nothing. */
+    private Want open(String bulb, long now) {
+        Want w = wants.get(bulb);
+        return w == null || now - w.at() > SETTLE_UNTIL || w.equals(answered.get(bulb)) ? null : w;
+    }
+
+    /** Notes which bulbs show what they were last told: from then on they are as they say, whoever changes them. */
+    private void answers(House house) {
+        for (Light l : house.lights()) {
+            Want w = wants.get(l.name());
+            if (w != null && l.on() != null && w.shownBy(l)) {
+                answered.put(l.name(), w);
+            }
+        }
     }
 
     @PostConstruct
@@ -384,7 +443,7 @@ public class Lights implements Handover {
         });
         settler.scheduleWithFixedDelay(() -> {
             try {
-                settle(System.currentTimeMillis());
+                settle(clock.getAsLong());
             } catch (RuntimeException e) {
                 log.debug("Checking the bulbs kept their last order: {}", e.getMessage());
             }
@@ -403,6 +462,7 @@ public class Lights implements Handover {
         Room room = house.room(target);
         for (String n : room != null ? room.lights() : List.of(target)) {
             wants.compute(n, (k, before) -> Want.after(before, change, now));
+            answered.remove(n);
         }
     }
 
@@ -479,8 +539,8 @@ public class Lights implements Handover {
                 showing.put(room.name(), id);
             }
         }
-        return new View(house.link(), house.linkSince(), house.rooms(), house.lights(), showing,
-                heldNow(house, System.currentTimeMillis()));
+        long now = clock.getAsLong();
+        return new View(house.link(), house.linkSince(), house.rooms(), asTold(house, now).lights(), showing, heldNow(house, now));
     }
 
     /**
@@ -555,7 +615,7 @@ public class Lights implements Handover {
         if (history != null) {
             history.again(to.keySet(), fade);
         }
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         out.forEach((t, c) -> {
             gateway.send(t, c);
             wanted(house, t, c, now);
@@ -668,7 +728,7 @@ public class Lights implements Handover {
         House house = connected();
         Change change = check(r);
         List<String> targets = targets(house, r.target(), r.kind());
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         boolean page = source != null && "page".equals(source.kind());
         boolean look = (change.warmth() != null || change.colour() != null) && !Boolean.FALSE.equals(change.on());
         // The page's dimmer lights a dark bulb as well: that is how the bulbs take a level. A rule's new level for a
@@ -766,7 +826,7 @@ public class Lights implements Handover {
         if (scene == null) {
             throw new Refused("There is no scene called that", false);
         }
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         Map<String, Change> out = new LinkedHashMap<>();
         Map<String, Held.Look> wait = new LinkedHashMap<>();
         for (String t : targets(house, r.target(), r.kind())) {

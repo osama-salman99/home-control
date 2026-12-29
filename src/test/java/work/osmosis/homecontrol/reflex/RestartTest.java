@@ -103,7 +103,7 @@ class RestartTest {
         }
 
         private void app() {
-            lights = new Lights(bulbs, new LightLog(bulbs, files.resolve("lights.jsonl"), clock::instant), 1000, 10);
+            lights = new Lights(bulbs, new LightLog(bulbs, files.resolve("lights.jsonl"), clock::instant), 1000, 10).by(() -> clock.now.toEpochMilli());
             presence = new Presence(new Presence.Eyes() {
                 @Override
                 public List<Integer> numbers() {

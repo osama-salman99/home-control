@@ -36,4 +36,16 @@ public record Light(
         this(name, vendor, model, canDim, canWarmth, canColour, warmthMin, warmthMax, on, brightness, warmth, mode,
                 shade, x, y, online, null, null);
     }
+
+    /** This bulb, on or off. */
+    Light lit(boolean on) {
+        return new Light(name, vendor, model, canDim, canWarmth, canColour, warmthMin, warmthMax, on, brightness, warmth, mode, shade,
+                x, y, online, signal, via);
+    }
+
+    /** This bulb at another level and warmth. */
+    Light at(Integer brightness, Integer warmth) {
+        return new Light(name, vendor, model, canDim, canWarmth, canColour, warmthMin, warmthMax, on, brightness, warmth, mode, shade,
+                x, y, online, signal, via);
+    }
 }
