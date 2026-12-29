@@ -506,7 +506,10 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 /* ── A room's panel: everything for it, pulled up from the bottom over the page ── */
 #sheet { position: fixed; inset: 0; z-index: 100; }
 #sheet[hidden] { display: none; }
-#scrim { position: absolute; inset: 0; background: rgba(8, 4, 10, .5); opacity: 0; transition: opacity var(--t-panel) var(--ease); }
+/* The dimming and the panel stay drawn apart from the page for as long as a panel is open. Left to itself the browser
+   does that only while they move and draws both anew the moment they stand still: on the tablet they were gone for a
+   frame or two there, a flash at the end of every opening. */
+#scrim { position: absolute; inset: 0; background: rgba(8, 4, 10, .5); opacity: 0; transition: opacity var(--t-panel) var(--ease); will-change: opacity; }
 #sheet.up #scrim { opacity: 1; }
 #panel {
     --c: var(--soft);
@@ -528,11 +531,12 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     background: var(--sheet);
     box-shadow: var(--sheet-shadow);
     transform: translateY(100%);
+    will-change: transform;
     /* Going away it gathers speed; coming in (below) it settles. */
     transition: transform var(--t-panel) var(--leave), height var(--t-panel) var(--ease);
 }
 #sheet.up #panel { transform: translateY(0); transition: transform var(--t-panel) var(--ease), height var(--t-panel) var(--ease); }
-#sheet #panel.dragging { transition: none; will-change: transform; }
+#sheet #panel.dragging { transition: none; }
 #panel::before {
     content: '';
     position: absolute;
