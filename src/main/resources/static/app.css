@@ -2283,12 +2283,15 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
 #rooms .card.feed.shut { contain: none; min-height: 0; align-self: start; }
 .card.feed.shut .log { display: none; }
 .card.feed.shut .feed-head { min-height: 52px; }
-.card.feed.shut:active { opacity: .7; }
+.card.feed.shut:active { background: color-mix(in srgb, rgb(var(--lift)) 7%, var(--card)); }
 .card.feed.shut .last { display: flex; flex: 1; min-width: 0; justify-content: flex-end; align-items: baseline; gap: 8px; font-size: var(--fs-2); font-weight: 500; letter-spacing: 0; color: var(--soft); white-space: nowrap; }
 .card.feed .last .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card.feed .last b { font-weight: 700; color: var(--text); }
 .card.feed .last .t { margin-left: 8px; font-variant-numeric: tabular-nums; }
 @media (min-width: 720px) {
+    /* Drawn apart from the rest of the page, folded and open alike. Open, the list scrolls, which the browser draws apart, and
+       it would split the page around it at that moment: the tablet shows a page drawn anew empty for a frame. */
+    .pager { will-change: opacity; }
     .pager:has(> .feed.shut) { flex: 0 0 auto; grid-template-rows: minmax(0, 1fr) auto; }
     .pager:has(> .feed.shut) > .things { align-self: stretch; grid-template-rows: minmax(300px, 1fr) auto; }
 }
@@ -2298,25 +2301,11 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
     .pager:has(> .feed.shut) .devs { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
     .pager:has(> .feed.shut) .washcard { --flow: to right; flex-direction: row; }
 }
-html.folding .pscreen.plan { view-transition-name: plan; }
-html.folding .pager .washcard { view-transition-name: machines; }
-html.folding .pager .devs > .card:not(.washcard) { view-transition-name: speaker; }
-html.folding .pager .trio { view-transition-name: readings; }
-html.folding .pager > .feed { view-transition-name: feed; }
-html.folding::view-transition-group(*) { animation-duration: var(--t-panel); animation-timing-function: var(--ease); }
-/* Each card is one box that changes size; what was in it goes before what comes shows, so nothing lies over anything. */
-html.folding::view-transition-group(machines), html.folding::view-transition-group(speaker), html.folding::view-transition-group(readings), html.folding::view-transition-group(feed) {
-    background: var(--card); border-radius: var(--r-l); overflow: clip;
-}
-html.folding::view-transition-old(*), html.folding::view-transition-new(*) { height: 100%; object-fit: none; object-position: left top; }
-html.folding::view-transition-old(machines), html.folding::view-transition-new(machines),
-html.folding::view-transition-old(speaker), html.folding::view-transition-new(speaker) { object-position: center; }
-html.folding::view-transition-old(*) { animation: fold-out 100ms linear both; }
-html.folding::view-transition-new(*) { animation: fold-in 200ms linear 100ms both; }
-html.folding::view-transition-old(root), html.folding::view-transition-old(plan) { animation: none; opacity: 0; }
-html.folding::view-transition-new(root), html.folding::view-transition-new(plan) { animation: none; }
-@keyframes fold-out { to { opacity: 0; } }
-@keyframes fold-in { from { opacity: 0; } }
+/* While it opens or folds, the cards show only what is on them; the plates behind them are their fill (glide in app.js). */
+/* Nothing on its way may reach past the page: a page that can suddenly scroll is drawn anew, which the tablet shows as a flash. */
+.pager.folding { position: relative; overflow: clip; overflow-clip-margin: 14px; }
+.pager.folding :is(.devs > .card, .trio), .pager.folding > .feed { background: none !important; box-shadow: none !important; transition: none !important; }
+.plate { position: absolute; pointer-events: none; }
 
 /* The ring is there at once, stands a moment and fades. */
 @keyframes nod { from { box-shadow: 0 0 0 3px var(--gold); } }

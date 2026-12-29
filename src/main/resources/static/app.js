@@ -4800,19 +4800,76 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var head = feedEl.querySelector('.feed-head');
     head.setAttribute('aria-controls', 'feed-log');
     head.disabled = guest();
-    head.addEventListener('click', function () { glide(function () { feedOpen = !feedOpen; showFold(); }); });
-    showFold();
+    head.addEventListener('click', function () { feedOpen = !feedOpen; glide(showFold, feedOpen); });
+    showFold(feedOpen);
   }
-  function showFold() {
-    feedEl.classList.toggle('shut', !feedOpen);
-    feedEl.querySelector('.feed-head').setAttribute('aria-expanded', String(feedOpen));
+  function showFold(open) {
+    feedEl.classList.toggle('shut', !open);
+    feedEl.querySelector('.feed-head').setAttribute('aria-expanded', String(open));
   }
-  // The cards beside the plan move to their new places and sizes rather than jump there (app.css, "The history folds").
-  function glide(change) {
-    if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) { change(); return; }
-    var root = document.documentElement;
-    root.classList.add('folding');
-    document.startViewTransition(change).finished.finally(function () { root.classList.remove('folding'); });
+  // The cards beside the plan move to their new places and sizes rather than jump there: a plain plate behind each goes from
+  // the old place to the new, while what was on the card fades out and what comes fades in, never outside its plate. Drawn
+  // here, step by step, on purpose: what the browser moves by itself (a view transition, a transition of opacity or
+  // transform) it first lifts out of the page, and the tablet shows the page empty for a frame while it does.
+  var GLIDE = 280, GLIDE_OUT = 90, gliding = null;
+  function glide(show, open) {
+    if (gliding) { gliding(); }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { show(open); return; }
+    var pager = feedEl.parentNode, cards = [].slice.call(pager.querySelectorAll('.devs > .card, .trio')).concat(feedEl);
+    var places = function () {
+      var b = pager.getBoundingClientRect(), z = b.width / pager.offsetWidth || 1;
+      return cards.map(function (el) {
+        var r = el.getBoundingClientRect();
+        return { x: (r.left - b.left) / z, y: (r.top - b.top) / z, w: r.width / z, h: r.height / z };
+      });
+    };
+    var from = places();
+    show(open);
+    var to = places();
+    show(!open);
+    var plates = cards.map(function (el) {
+      var i = document.createElement('i'), look = getComputedStyle(el);
+      i.className = 'plate';
+      i.style.background = look.background;
+      i.style.boxShadow = look.boxShadow;
+      i.style.borderRadius = look.borderRadius;
+      return i;
+    });
+    var radius = plates[0].style.borderRadius, start = 0, swapped = false, frame = 0;
+    pager.classList.add('folding');
+    plates.forEach(function (i) { pager.insertBefore(i, pager.firstChild); });
+    var step = function (t) {
+      start = start || t;
+      var gone = t - start, left = 1 - Math.min(1, gone / GLIDE), at = 1 - left * left * left;
+      if (gone >= GLIDE) { gliding(); return; }
+      if (!swapped && gone >= GLIDE_OUT) { swapped = true; show(open); }
+      var seen = swapped ? (gone - GLIDE_OUT) / (GLIDE - GLIDE_OUT) : 1 - gone / GLIDE_OUT;
+      cards.forEach(function (el, n) {
+        var a = from[n], b = to[n], c = swapped ? b : a, i = plates[n].style;
+        var x = a.x + (b.x - a.x) * at, y = a.y + (b.y - a.y) * at, w = a.w + (b.w - a.w) * at, h = a.h + (b.h - a.h) * at;
+        i.left = x + 'px'; i.top = y + 'px'; i.width = w + 'px'; i.height = h + 'px';
+        // The drawings keep to the middle of their plate, words to its top left corner.
+        var middle = n < cards.length - 2, dx = x - c.x + (middle ? (w - c.w) / 2 : 0), dy = y - c.y + (middle ? (h - c.h) / 2 : 0);
+        var cut = [y - c.y - dy, c.x + dx + c.w - x - w, c.y + dy + c.h - y - h, x - c.x - dx].map(function (v) { return Math.max(0, v) + 'px'; });
+        el.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+        el.style.clipPath = 'inset(' + cut.join(' ') + ' round ' + radius + ')';
+        el.style.opacity = seen;
+      });
+      frame = requestAnimationFrame(step);
+    };
+    // Also what a tap in the middle of it does: the end state at once, and from there the next.
+    gliding = function () {
+      gliding = null;
+      cancelAnimationFrame(frame);
+      show(open);
+      plates.forEach(function (i) { i.remove(); });
+      // Each gets its own fill back at once, not over its usual fade.
+      cards.forEach(function (el) { el.style.transform = el.style.clipPath = el.style.opacity = ''; el.style.transition = 'none'; });
+      pager.classList.remove('folding');
+      void pager.offsetWidth;
+      cards.forEach(function (el) { el.style.transition = ''; });
+    };
+    frame = requestAnimationFrame(step);
   }
 
   // The whole home's day on a big screen: every change, newest first, under the rooms.
