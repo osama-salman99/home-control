@@ -1413,6 +1413,51 @@ class RoomSensorsTest {
         assertThat(bedroomLit()).isEqualTo(2);
     }
 
+    /** Its sensor missed for a moment while the only one home is in view in the kitchen: nobody can have gone to bed meanwhile. */
+    @Test
+    void aGapInTheBedroomsSensorDoesNotPutSomeoneInItWithEveryoneSeenElsewhere() {
+        assertThat(litAfterAGap(true)).isEqualTo(2);
+    }
+
+    /** The same with nobody in view: whoever it was may have gone to bed meanwhile. */
+    @Test
+    void aGapInTheBedroomsSensorWithNobodySeenKeepsItDark() {
+        assertThat(litAfterAGap(false)).isEqualTo(1);
+    }
+
+    private long litAfterAGap(boolean inView) {
+        bedroomFollows();
+        walksToBed(1);
+        walksOut();
+        cooks(5, true);
+        clock.pass(Reflex.DEFAULT_OFF_AFTER);
+        timer.fire();
+        assertThat(switched(false)).contains("Bedroom");
+        cooks(5, true);
+        radars.get(SLEEPING).offline();
+        if (!inView) {
+            radars.get(COOKING).lost();
+        }
+        cooks(8, inView);
+        radars.get(SLEEPING).sees(false);
+        cooks(3, inView);
+        radars.get(COOKING).lost();
+        walksToBed(1);
+        return bedroomLit();
+    }
+
+    /** Seconds at the counter, seen there or not. */
+    private void cooks(int seconds, boolean seen) {
+        for (int i = 0; i < seconds * 5; i++) {
+            if (seen) {
+                sees(COOKING, i % 2 == 0 ? COUNTER : new double[] {COUNTER[0] + 0.05, COUNTER[1]});
+            } else {
+                radars.get(COOKING).sees(false);
+            }
+            clock.now = clock.now.plusMillis(200);
+        }
+    }
+
     /** Lit by hand again, the night is over: the next time it empties and fills it lights as usual. */
     @Test
     void aBedroomLitByHandFollowsAgain() {

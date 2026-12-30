@@ -340,6 +340,8 @@ public class Presence {
         boolean doubted;
         /** Whether nothing the room goes by was answering at the last look. */
         boolean quiet = true;
+        /** Everyone the app knew of when its sensor went quiet. */
+        Set<Integer> known = Set.of();
         /**
          * The tracker slots that held something in the room when the person said they were not in it, by sensor and
          * slot: that is not them, so it lights nothing until it leaves or is lost, and a new arrival is needed.
@@ -853,6 +855,9 @@ public class Presence {
             Eye own = own();
             boolean was = quiet;
             quiet = deaf(own);
+            if (quiet && !was) {
+                known = persons.stream().map(People.Person::id).collect(Collectors.toSet());
+            }
             if (quiet && (own == null || who == null && heardSince == null && !anyUsable())) {
                 return;
             }
@@ -883,8 +888,9 @@ public class Presence {
                 rises(now);
             }
             if (was && !quiet && who != Who.IN) {
-                // Heard again after going quiet: someone sitting still in it takes a while to show.
-                open |= who == Who.OUT;
+                // Heard again after going quiet: someone sitting still in it takes a while to show. Not in a room that was
+                // empty, when the other sensors have everyone there was somewhere else.
+                open |= who == Who.OUT && !allElsewhere();
                 sureAt = now.plusSeconds(hold());
             }
             fade(own, now);
@@ -892,6 +898,12 @@ public class Presence {
             if (who == Who.OUT && !open && felt != null && !now.isBefore(felt.plusSeconds(EMPTY_FOR))) {
                 several = false;
             }
+        }
+
+        /** Whether everyone known of when the sensor went quiet is seen this moment, and nobody at all is in this room. */
+        private boolean allElsewhere() {
+            return !known.isEmpty() && persons.stream().noneMatch(p -> p.held() || p.room() == room)
+                    && persons.stream().map(People.Person::id).collect(Collectors.toSet()).containsAll(known);
         }
 
         /**
@@ -1232,6 +1244,7 @@ public class Presence {
             companyAt = o.companyAt;
             doubted = o.doubted;
             quiet = o.quiet;
+            known = o.known;
             replace(waived, o.waived);
             felt = o.felt;
             replace(outside, o.outside);
@@ -1468,6 +1481,7 @@ public class Presence {
             z.listed = Set.of();
             z.lastHere = true;
             z.quiet = true;
+            z.known = Set.of();
             z.waived.clear();
         }
         now = snapshot(startedAt);
