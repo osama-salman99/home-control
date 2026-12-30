@@ -75,8 +75,8 @@ import work.osmosis.homecontrol.sensor.Sensors;
  * <p>The bedroom has one door, so nobody leaves or comes in but through it. Someone standing in it has not left, whatever
  * one sensor says, until all of them taken together have them past it ({@link Zone#atDoor}). Someone lost well inside is still there,
  * felt or not, until someone is seen walking elsewhere; and someone who turns up in the middle of it, or in bed, did not just come in.
- * Someone who lay in it and is then up and walking about has got up ({@link InRoom#rose}): only the one who lay there, at any
- * hour. Turning over, or sitting up, is no walking.
+ * Someone who lay in it and is then up and walking about, or for a moment clearly beside the bed, has got up ({@link InRoom#rose}): only the
+ * one who lay there, at any hour. Turning over, or sitting up in the middle of the bed, is neither.
  *
  * <p>The first readings after a start are the starting point, not an arrival; and as someone sitting still takes a while
  * to show, a room nobody is seen in cannot be told to be empty for the first {@link #STILL_HOLD} seconds.
@@ -122,7 +122,7 @@ public class Presence {
      * @param left  whether whoever was in it was seen to go, rather than only lost, and nobody may have been in there with them
      * @param felt  when anything last hinted at someone in it, through a wall or not
      * @param next  who is on their way in, while nobody is seen in it; null for nobody
-     * @param rose  how many times someone who lay in it has got up and walked, in the bedroom; {@code lain} is since when the last one had been lying
+     * @param rose  how many times someone who lay in it has got up, in the bedroom; {@code lain} is since when the last one had been lying
      * @param abed  since when someone has been lying in the bedroom with nobody up and about in it; null while that is not so
      */
     public record InRoom(Is is, boolean seen, Instant since, Instant until, Why why, int came, boolean left, Instant felt, Coming next,
@@ -373,6 +373,8 @@ public class Presence {
         Instant elsewhereAt;
         /** The bedroom: since when each person who lies in it has been lying, by who they are, and everyone listed at the last look. */
         final Map<Integer, Instant> lying = new HashMap<>();
+        /** The same for whoever has got up beside it without a step yet: lying down again they never left it, and walking off they get up for good. */
+        final Map<Integer, Instant> beside = new HashMap<>();
         Set<Integer> listed = Set.of();
         /** How many times someone who lay in it has got up, and since when the last one had been lying. */
         int rose;
@@ -893,8 +895,8 @@ public class Presence {
         }
 
         /**
-         * Notes who lies in the room, and whether one of them got up: they stand and walk, and the sensor that should see them
-         * best does. Somebody else walking about in it, come in since, did not get up.
+         * Notes who lies in the room, and whether one of them got up: they walk, and the sensor that should see them best does, or
+         * two of them have had them beside the bed for a moment. Somebody else walking about in it, come in since, did not get up.
          */
         private void rises(Instant now) {
             Set<Integer> here = persons.stream().map(People.Person::id).collect(Collectors.toSet());
@@ -902,6 +904,7 @@ public class Presence {
                 if (p.room() != room) {
                     if (p.room() != FloorPlan.Room.NONE && p.moving()) {
                         lying.remove(p.id());
+                        beside.remove(p.id());
                     }
                     continue;
                 }
@@ -911,22 +914,36 @@ public class Presence {
                             .ifPresent(id -> lying.put(p.id(), lying.remove(id)));
                 }
                 if (p.posture() == People.Posture.LYING) {
-                    lying.putIfAbsent(p.id(), now);
-                } else if (p.posture() == People.Posture.STANDING && p.moving() && p.sure() && who == Who.IN && lying.containsKey(p.id())) {
-                    lain = lying.remove(p.id());
+                    Instant before = beside.remove(p.id());
+                    lying.putIfAbsent(p.id(), before != null ? before : now);
+                } else if (isUp(p) && who == Who.IN && (lying.containsKey(p.id()) || walks(p) && beside.containsKey(p.id()))) {
+                    lain = lying.containsKey(p.id()) ? lying.remove(p.id()) : beside.remove(p.id());
+                    if (!walks(p)) {
+                        beside.put(p.id(), lain);
+                    }
                     rose++;
                 }
             }
+            beside.keySet().retainAll(here);
             listed = here;
             for (People.Person p : persons) {
                 if (p.room() != room || lying.containsKey(p.id())) {
                     up.remove(p.id());
-                } else if (p.posture() == People.Posture.STANDING && p.moving() && p.sure()) {
+                } else if (isUp(p)) {
                     up.add(p.id());
                 }
             }
             up.retainAll(here);
             abed = lying.isEmpty() || !up.isEmpty() || who == Who.OUT ? null : abed == null ? now : abed;
+        }
+
+        /** Whether someone is on their feet: walking, or clearly out of bed beside it. */
+        private boolean isUp(People.Person p) {
+            return p.posture() == People.Posture.STANDING && (walks(p) || p.up());
+        }
+
+        private boolean walks(People.Person p) {
+            return p.moving() && p.sure();
         }
 
         private void step(Eye own, Instant now) {
@@ -985,6 +1002,7 @@ public class Presence {
                         if (!closed() || fromOutside(own, now)) {
                             // It was empty: whoever once lay in it is long gone.
                             lying.clear();
+                            beside.clear();
                             came++;
                         }
                     }
@@ -1234,6 +1252,8 @@ public class Presence {
             elsewhereAt = o.elsewhereAt;
             lying.clear();
             lying.putAll(o.lying);
+            beside.clear();
+            beside.putAll(o.beside);
             listed = o.listed;
             rose = o.rose;
             lain = o.lain;
@@ -1444,6 +1464,7 @@ public class Presence {
             z.who = null;
             z.felt = null;
             z.lying.clear();
+            z.beside.clear();
             z.listed = Set.of();
             z.lastHere = true;
             z.quiet = true;

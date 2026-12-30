@@ -55,7 +55,7 @@ import work.osmosis.homecontrol.lights.Room;
  * until someone says it should. While it is dark with someone in it ({@link Zone#resting}) nobody coming in lights it, not
  * the sleeper turning over nor a second person. That ends when the only one in it is seen to go, once nothing has hinted at
  * anyone in it for {@link #REST_EMPTY} seconds, or when someone lights it by hand. The sleeper getting up does light it, day or
- * night: once they have been lying in the dark for {@link #LAIN} seconds, are out of bed and walking. So putting the light out on
+ * night: once they have been lying in the dark for {@link #LAIN} seconds and are out of bed, sitting on its edge included. So putting the light out on
  * the way to bed lights nothing.
  *
  * <p>Lit, it dims to off over {@link #DIM_OVER} minutes once someone is lying in it and nobody is up ({@link Zone#dims}), from
@@ -371,7 +371,7 @@ public class Reflex implements Handover {
             return presence.now().people().stream().anyMatch(p -> p.sure() && !p.held() && FloorPlan.near(area, new double[] {p.x(), p.z()}));
         }
 
-        /** Whoever lay in the dark is out of bed and walking: lit for them, even if they put the light out themselves. */
+        /** Whoever lay in the dark is out of bed: lit for them, even if they put the light out themselves. */
         private void gotUp(Instant now) {
             if (!follows || undim("someone got up")) {
                 return;

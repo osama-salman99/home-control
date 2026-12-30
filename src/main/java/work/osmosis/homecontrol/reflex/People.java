@@ -125,9 +125,10 @@ public class People {
      * @param posture how they are, from where they are and for how long ({@link Pose}); null when that cannot be told
      * @param held   whether no tracker sees them any more: they went still, and {@code sensors} are those that feel them there, or did last
      * @param stillFor for how long (seconds) they have been in this one spot
+     * @param up     whether they have been seen clearly off every bed for a moment, walking or not ({@link Pose#up})
      */
     public record Person(double x, double z, FloorPlan.Room room, List<Integer> sensors, boolean moving, boolean sure,
-                         boolean held, long stillFor, int id, double vx, double vz, Posture posture) {
+                         boolean held, long stillFor, int id, double vx, double vz, Posture posture, boolean up) {
     }
 
     /** What someone is doing with their body, as far as can be told. */
@@ -790,10 +791,10 @@ public class People {
         }
         List<Person> out = new ArrayList<>();
         for (Resting.Rest r : rests) {
-            Posture posture = r.pose.at(t, r.x, r.z, false);
+            Posture posture = r.pose.at(t, r.x, r.z, false, false);
             double[] spot = r.pose.spot(r.x, r.z);
             out.add(new Person(round(spot[0]), round(spot[1]), FloorPlan.room(spot), r.by, false,
-                    r.now, true, (t - r.still) / 1000, r.id, 0, 0, posture));
+                    r.now, true, (t - r.still) / 1000, r.id, 0, 0, posture, false));
         }
         for (Body b : bodies) {
             if (!some.contains(b)) {
@@ -817,10 +818,12 @@ public class People {
                 b.room = room;
             }
             // Else someone standing at a line, whose position wanders over it: they are in the area they walked into.
-            Posture posture = b.pose.at(t, b.x, b.z, moving);
+            boolean clearly = by.stream().filter(k -> k.live(t) && !k.far).map(k -> k.sensor).distinct().count() > 1
+                    && by.stream().anyMatch(k -> k.live(t) && !k.far && closest != null && k.sensor == closest);
+            Posture posture = b.pose.at(t, b.x, b.z, moving, clearly);
             double[] spot = b.pose.spot(b.x, b.z);
             out.add(new Person(round(spot[0]), round(spot[1]), b.room, sensors, moving, sensors.size() > 1 || sensors.contains(closest),
-                    false, (t - b.still) / 1000, b.id, round(v[0]), round(v[1]), posture));
+                    false, (t - b.still) / 1000, b.id, round(v[0]), round(v[1]), posture, b.pose.up()));
         }
         out.sort(Comparator.comparing((Person p) -> p.room().ordinal()).thenComparingDouble(Person::z).thenComparingDouble(Person::x));
         return out;

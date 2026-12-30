@@ -29,6 +29,9 @@ import work.osmosis.homecontrol.sensor.Reading;
 class RoomSensorsTest {
 
     static final int LIVING = 3, COOKING = 2, SLEEPING = 1;
+    /** One more, in no room of its own, that sees the bed from the other side: only there when a test hangs it. */
+    static final int HALLWAY = 4;
+    static final Placement BY_THE_DOOR = new Placement(9.4, 5.6, 2.3, -130);
     static final Map<Integer, Placement> PLACES = Map.of(
             LIVING, new Placement(0.5, 0.5, 2.3, 50),
             COOKING, new Placement(0.6, 8.4, 2.2, -45),
@@ -78,7 +81,7 @@ class RoomSensorsTest {
 
             @Override
             public Placement placement(int number) {
-                return PLACES.get(number);
+                return place(number);
             }
 
             @Override
@@ -106,13 +109,17 @@ class RoomSensorsTest {
         timer.shutdownNow();
     }
 
+    static Placement place(int sensor) {
+        return sensor == HALLWAY ? BY_THE_DOOR : PLACES.get(sensor);
+    }
+
     /** A sensor's tracker has someone at a spot on the floor. */
     void sees(int sensor, double[] spot) {
         sees(sensor, 1, spot);
     }
 
     void sees(int sensor, int slot, double[] spot) {
-        double[] t = ReflexTest.tracker(PLACES.get(sensor), spot);
+        double[] t = ReflexTest.tracker(place(sensor), spot);
         radars.get(sensor).at(slot, (int) Math.round(-t[0] * 1000), (int) Math.round(t[1] * 1000));
     }
 
@@ -1113,6 +1120,67 @@ class RoomSensorsTest {
         assertThat(bedroomLit()).isEqualTo(before);
     }
 
+    /** Shifting slowly from one distance (m) off the bed's edge to another, by the bedroom's sensor and maybe another; less than 0 is on it. */
+    void shifts(double from, double to, double seconds, boolean both) {
+        for (int i = 0; i < seconds * 5; i++) {
+            double[] spot = {IN_BED[0] + (i % 2) * 0.03, 3.2 + from + (to - from) * i / (seconds * 5)};
+            if (both) {
+                sees(HALLWAY, spot);
+            }
+            sees(SLEEPING, spot);
+            clock.now = clock.now.plusMillis(200);
+        }
+    }
+
+    /** They sat on the edge or stood there in the dark for four to eight seconds until they took a step. */
+    @Test
+    void standingUpBesideTheBedLightsItBeforeTheFirstStep() {
+        radars.put(HALLWAY, new ReflexTest.FakeSensor());
+        radars.get(HALLWAY).sees(false);
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        lies(1, Reflex.LAIN + 5);
+        shifts(-0.6, 0.35, 5, true);
+        shifts(0.35, 0.35, 5, true);
+        assertThat(bedroomLit()).as("still as good as on it").isEqualTo(1);
+        shifts(0.45, 0.55, 1.2, true);
+        assertThat(bedroomLit()).as("not for a moment only: that is somebody turning over").isEqualTo(1);
+        shifts(0.55, 0.55, 1, true);
+        assertThat(bedroomLit()).isEqualTo(2);
+    }
+
+    /** Sitting up for a moment before the minute was over started it again: they then got up for good in the dark. */
+    @Test
+    void sittingUpEarlyDoesNotTakeAwayTheLightForGettingUpLater() {
+        radars.put(HALLWAY, new ReflexTest.FakeSensor());
+        radars.get(HALLWAY).sees(false);
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        lies(1, 40);
+        shifts(-0.6, 0.55, 5, true);
+        shifts(0.55, 0.55, 3, true);
+        assertThat(bedroomLit()).as("not a minute in the dark yet").isEqualTo(1);
+        shifts(0.55, -0.6, 5, true);
+        radars.remove(HALLWAY);
+        lies(1, 20);
+        getsUp(1);
+        assertThat(bedroomLit()).isEqualTo(2);
+    }
+
+    /** One sensor alone puts a sleeper up to a metre beside the bed. */
+    @Test
+    void oneSensorThatPutsASleeperBesideTheBedLightsNothing() {
+        bedroomFollows();
+        walksToBed(1);
+        lightOut();
+        lies(1, Reflex.LAIN + 5);
+        shifts(-0.6, 0.6, 6, false);
+        shifts(0.6, 0.6, 20, false);
+        assertThat(bedroomLit()).isEqualTo(1);
+    }
+
     @Test
     void someoneWalkingInOnASleeperDidNotGetUp() {
         bedroomFollows();
@@ -1323,7 +1391,7 @@ class RoomSensorsTest {
     }
 
     static People.Person inBed(int id, boolean held, Integer... sensors) {
-        return new People.Person(IN_BED[0], IN_BED[1], FloorPlan.Room.BEDROOM, List.of(sensors), false, true, held, 9, id, 0, 0, People.Posture.LYING);
+        return new People.Person(IN_BED[0], IN_BED[1], FloorPlan.Room.BEDROOM, List.of(sensors), false, true, held, 9, id, 0, 0, People.Posture.LYING, false);
     }
 
     /** One of two goes out and comes back: the other may be asleep in there, felt or not, until it has been empty for a minute. */

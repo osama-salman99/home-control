@@ -24,7 +24,8 @@ import work.osmosis.homecontrol.sensor.Reading;
  * <p>Where nobody gets away unseen they stay unfelt too ({@link #stays}): standing at the kitchen counter both radars
  * lose a person for minutes. Someone seen again at the spot is them getting up. Someone new seen elsewhere may be them too, having walked there
  * unseen: then they do not count until the spot has been felt for {@link #SURE} longer, with nobody else about at the same
- * distance from that radar. Of two spots with nobody seen at either only the one they were last seen at counts. Not so with company: once two were clearly there at once, somebody seen elsewhere is the other
+ * distance from that radar. Whoever is seen getting up there and is followed to somewhere else has left it, whatever the radar goes on feeling:
+ * a bed was felt for minutes after the only one at home got out of it. Of two spots with nobody seen at either only the one they were last seen at counts. Not so with company: once two were clearly there at once, somebody seen elsewhere is the other
  * one, and it is better to count a chair for a moment than to lose a guest who sleeps.
  */
 final class Resting {
@@ -269,6 +270,15 @@ final class Resting {
                 r.met = true;
                 r.shown = false;
                 r.doubt = -1;
+            } else if (!two && r.others.isEmpty() && seen.stream().anyMatch(s -> s.id() == r.id)) {
+                // They got up from here themselves and have been followed since: what is still felt here is the bed or chair.
+                r.shown = false;
+                if (r.strange < 0) {
+                    r.strange = t;
+                }
+                if (t - r.strange >= GONE) {
+                    rests.remove(r);
+                }
             } else if (!strangers.isEmpty() && (!two || r.met)) {
                 r.open = true;
                 r.shown = false;

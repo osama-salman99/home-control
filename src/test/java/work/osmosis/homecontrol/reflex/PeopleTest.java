@@ -729,6 +729,30 @@ class PeopleTest {
         assertThat(people.now().getFirst().room()).isEqualTo(KITCHEN);
     }
 
+    /** The bed went on being felt for minutes after its only sleeper had walked out: they were counted twice, one of them still in it. */
+    @Test
+    void theBedSomebodyGotUpFromHoldsNobody() {
+        goesToSleep();
+        double[] at = {7.2, 3.0};
+        pass(400, () -> {
+            if (at[1] < 7.5) {
+                at[0] -= 0.08;
+                at[1] += 0.08;
+            }
+            if (at[1] < 6.5) {
+                sees(2, at[0] + sway(), at[1]);
+            } else {
+                sees(2);
+            }
+            if (at[1] > 4) {
+                sees(3, at[0] + sway(), at[1]);
+            }
+            feels(2, 7.5, 2.5, 14);
+            assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.held()).isFalse());
+        });
+        assertThat(people.areas()).containsExactly("KITCHEN");
+    }
+
     @Test
     void someoneSeenAgainElsewhereIsNotTwo() {
         goesToSleep();

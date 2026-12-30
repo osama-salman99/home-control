@@ -10,6 +10,9 @@ import work.osmosis.homecontrol.home.Home;
  * goes by where they are and for how long they have been calm. Calm on a bed is lying, calm on a sofa or chair is sitting, anything
  * else is standing. The sensors are a few decimetres out, so someone calm for longer may be further off the furniture and still
  * be taken to be on it, and they have to be well off it, for a moment, to have got up.
+ *
+ * <p>Sitting on the edge of the bed or standing beside it is being up as well, if two sensors have them there, the closest one
+ * among them ({@link #up}): people linger there for up to nine seconds before their first step, and nobody asleep was ever seen so.
  */
 final class Pose {
 
@@ -33,6 +36,9 @@ final class Pose {
      */
     static final double STEP = 0.5, AWAY = 0.7, WALKS = 0.7;
     static final long MOMENT = 600;
+    /** How far (m) off every bed, and for how long (ms) on end, someone seen clearly is up, walking or not. */
+    static final double BY_THE_BED = 0.4;
+    static final long LINGERS = 1500;
     /** Over how long (ms) the spot where they rest is averaged. */
     static final double RESTS = 5000;
     /** How far (m) inside a bed or sofa someone on it is, at least: the sensors put someone lying down up to a metre beside it. */
@@ -40,18 +46,36 @@ final class Pose {
 
     private double x = Double.NaN, z;
     private long calm, off = -1;
+    /** Since when they have been seen clearly off every bed, or -1. */
+    private long clear = -1;
+    private boolean up;
     private Home.Furniture on;
     private final ArrayDeque<double[]> lately = new ArrayDeque<>();
     /** Where they rest, and when that was last averaged. */
     private double restX, restZ;
     private long rested;
 
-    /** Takes in where they are now, and says how they are there. Null with no furniture to go by, and outside the home. */
-    People.Posture at(long t, double x, double z, boolean moving) {
+    /**
+     * Takes in where they are now, and says how they are there. Null with no furniture to go by, and outside the home.
+     *
+     * @param clearly whether the sensor closest to them and another one both see them this moment
+     */
+    People.Posture at(long t, double x, double z, boolean moving, boolean clearly) {
         List<Home.Furniture> all = Home.get().rests();
         if (all.isEmpty()) {
             on = null;
             return null;
+        }
+        if (!clearly || all.stream().anyMatch(f -> f.bed() && f.off(x, z) <= BY_THE_BED)) {
+            clear = -1;
+        } else if (clear < 0) {
+            clear = t;
+        }
+        up = clear >= 0 && t - clear >= LINGERS;
+        if (up && on != null && on.bed()) {
+            on = null;
+            calm = t;
+            off = -1;
         }
         if (!(Math.hypot(x - this.x, z - this.z) <= CALM)) {
             this.x = x;
@@ -85,12 +109,17 @@ final class Pose {
             restX = this.x;
             restZ = this.z;
             rested = t;
-            on = all.stream().filter(f -> f.off(x, z) <= (f.chair() ? Math.min(CHAIR_AT_MOST, CHAIR_A_SECOND * (seconds - CHAIR_AFTER))
+            on = all.stream().filter(f -> !(up && f.bed()) && f.off(x, z) <= (f.chair() ? Math.min(CHAIR_AT_MOST, CHAIR_A_SECOND * (seconds - CHAIR_AFTER))
                     : Math.min(BESIDE_AT_MOST, BESIDE + BESIDE_A_SECOND * seconds))).min(Comparator.comparingDouble(f -> f.off(x, z))).orElse(null);
             off = -1;
         }
         return on != null ? on.bed() ? People.Posture.LYING : People.Posture.SITTING
                 : FloorPlan.outside(x, z) ? null : People.Posture.STANDING;
+    }
+
+    /** Whether they are out of bed for certain, walking or not. */
+    boolean up() {
+        return up;
     }
 
     /** Where they are, seen at a spot: on the bed or sofa they rest on, however far beside it the sensors have them. */
