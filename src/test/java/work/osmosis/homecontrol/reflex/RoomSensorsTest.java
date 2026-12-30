@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -315,6 +317,62 @@ class RoomSensorsTest {
         kitchenUnfelt(300);
         assertThat(switched(false)).isEmpty();
         assertThat(kitchen()).isEqualTo(Presence.Is.SOMEONE);
+    }
+
+    /** The page counts down to {@code offAt}: nobody sitting, standing or lying still in a room is told its lights go off. */
+    @Test
+    void noRoomSaysItsLightsGoOffWhileSomeoneIsStillInIt() {
+        bedroomFollows();
+        Map<String, List<Instant>> told = new TreeMap<>();
+        rule.listen(() -> rule.state().rooms().forEach((name, w) -> told.computeIfAbsent(name, n -> new ArrayList<>()).add(w.offAt())));
+        stillOutOfSight(LIVING, "Living room", told, STEP_FROM_SEAT, SEAT);
+        stillOutOfSight(COOKING, "Kitchen", told, STEP_FROM_COUNTER, COUNTER);
+        stillOutOfSight(SLEEPING, "Bedroom", told, new double[] {5.2, 2.8}, new double[] {6.4, 2.9}, STEP_FROM_BED, BED);
+    }
+
+    void stillOutOfSight(int sensor, String room, Map<String, List<Instant>> told, double[]... spots) {
+        walks(sensor, spots);
+        clock.pass(Presence.BRIEF);
+        sees(sensor, spots[spots.length - 1]);
+        bulbs.sent.clear();
+        bulbs.changes.clear();
+        told.clear();
+        radars.get(sensor).lost();
+        for (int i = 0; i < 60; i++) {
+            if (i % 5 == 0) {
+                still(sensor);
+            }
+            assertThat(room(room).offAt()).as("%s, %s s out of sight", room, i).isNull();
+            clock.pass(1);
+            timer.fireDue();
+        }
+        assertThat(room(room).is()).isEqualTo("SOMEONE");
+        assertThat(switched(false)).doesNotContain(room);
+        assertThat(told.get(room)).as("told of the %s", room).containsOnlyNulls();
+        // On to the next room: this one is empty.
+        rule.told(sensor == LIVING ? FloorPlan.Room.KITCHEN : FloorPlan.Room.LIVING_ROOM);
+        nobodyStill(sensor);
+    }
+
+    /** Walked out of, a room says when its lights go off, and that is when they do. */
+    @Test
+    void aRoomWalkedOutOfGoesDarkWhenItSaysItWill() {
+        List<Instant> told = new ArrayList<>();
+        walks(COOKING, STEP_FROM_COUNTER, COUNTER);
+        clock.pass(Presence.BRIEF);
+        rule.listen(() -> told.add(room("Kitchen").offAt()));
+        walks(COOKING, STEP_FROM_COUNTER, new double[] {2.1, 6.4}, new double[] {2.0, 5.8}, new double[] {2.0, 5.2}, new double[] {2.0, 4.6});
+        radars.get(COOKING).lost();
+        walks(LIVING, new double[] {2.0, 4.4}, new double[] {1.8, 3.8}, STEP_FROM_SEAT, SEAT);
+        assertThat(told).as("the page was told").isNotEmpty();
+        Instant off = told.get(told.size() - 1);
+        assertThat(off).isAfter(clock.now);
+        while (switched(false).isEmpty() && clock.now.isBefore(off.plusSeconds(5))) {
+            clock.now = clock.now.plusMillis(100);
+            timer.fireDue();
+        }
+        assertThat(switched(false)).containsExactly("Kitchen");
+        assertThat(Duration.between(off, clock.now)).isLessThanOrEqualTo(Duration.ofMillis(100)).isGreaterThanOrEqualTo(Duration.ZERO);
     }
 
     /** Lost a step from a door that leads out of sight they may have gone through it: the wait, as ever. */

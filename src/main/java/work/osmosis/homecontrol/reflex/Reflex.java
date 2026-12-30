@@ -83,10 +83,10 @@ public class Reflex implements Handover {
 
     /**
      * What one room is taken to be: whether someone is seen in it and since when, whether its off wait is running, its
-     * last switch, and why it is being kept on with nobody seen. {@code offAt} is when the running wait ends, so the
-     * page can count it down; it only reports the timer, it never decides anything. {@code is} is what the room is taken
-     * to be ("SOMEONE", "NOBODY", or "UNKNOWN" while nothing can tell) and {@code people} how many are in it, as the
-     * lights go by them. {@code dimsTill} is when a bedroom dimming for whoever lies in it will be off, else null. {@code watch} is for the page alone.
+     * last switch, and why it is being kept on with nobody seen. {@code offAt} is when its lights go off unless someone
+     * comes, so the page can count down to it: null while someone may still be in it, wait or no wait. {@code is} is what
+     * the room is taken to be ("SOMEONE", "NOBODY", or "UNKNOWN" while nothing can tell) and {@code people} how many are
+     * in it, as the lights go by them. {@code dimsTill} is when a bedroom dimming for whoever lies in it will be off, else null. {@code watch} is for the page alone.
      */
     public record Where(boolean present, Instant since, boolean waiting, Action lastAction, String keptOn, Instant offAt,
                         String is, int people, Instant dimsTill, @JsonUnwrapped Presence.Watch watch) {
@@ -287,7 +287,7 @@ public class Reflex implements Handover {
             Presence.InRoom was = room;
             String kept = keptOn;
             ScheduledFuture<?> wait = off;
-            Instant till = dimsTill();
+            Instant till = dimsTill(), goesOff = offAt();
             room = next;
             if (blind()) {
                 // Nothing more will be heard; keep the lights as they are rather than guess.
@@ -319,7 +319,7 @@ public class Reflex implements Handover {
             }
             rest(now);
             return was == null || came || was.is() != next.is() || was.seen() != next.seen() || was.why() == Presence.Why.BLIND != blind()
-                    || !Objects.equals(kept, keptOn) || wait != off || !Objects.equals(till, dimsTill());
+                    || !Objects.equals(kept, keptOn) || wait != off || !Objects.equals(goesOff, offAt()) || !Objects.equals(till, dimsTill());
         }
 
         /**
@@ -537,12 +537,23 @@ public class Reflex implements Handover {
             }
         }
 
+        /**
+         * When the lights go off unless someone comes; null while they are to stay on. The wait also runs while someone may
+         * still be in the room, out of sight or expected: it then ends in another look, not in the dark.
+         */
+        private Instant offAt() {
+            if (off == null || expected != null || room == null || room.is() != Presence.Is.NOBODY) {
+                return null;
+            }
+            Instant over = room.since() == null ? due : room.since().plusSeconds(offAfter);
+            return due.isAfter(over) ? due : over;
+        }
+
         Where where() {
-            Instant offAt = off == null ? null : clock.instant().plusMillis(Math.max(0, off.getDelay(TimeUnit.MILLISECONDS)));
             Presence.Snapshot all = presence.now();
             int people = all == null ? 0 : (int) all.people().stream().filter(p -> p.room() == area).count();
             Presence.Is is = room == null ? Presence.Is.UNKNOWN : room.is();
-            return new Where(present(), room == null ? null : room.since(), off != null, lastAction, keptOn, offAt,
+            return new Where(present(), room == null ? null : room.since(), off != null, lastAction, keptOn, offAt(),
                     is.name(), people, dimsTill(), presence.watch(area));
         }
 
@@ -598,6 +609,9 @@ public class Reflex implements Handover {
             if (room.until() != null && room.until().isAfter(at)) {
                 at = room.until();
             }
+            if (room.is() == Presence.Is.NOBODY) {
+                keptOn = null;
+            }
             if (off != null && !due.isAfter(at)) {
                 return;
             }
@@ -617,6 +631,7 @@ public class Reflex implements Handover {
         /** The wait has run out: off if the room is empty now, else looked at again when it may be. */
         void offNow() {
             synchronized (Reflex.this) {
+                Instant goesOff = offAt();
                 off = null;
                 Instant now = clock.instant();
                 Presence.InRoom next = presence.look().rooms().get(area);
@@ -625,6 +640,7 @@ public class Reflex implements Handover {
                     look(next, now);
                 } else {
                     String before = keptOn;
+                    Presence.Is was = room.is();
                     room = next;
                     keptOn = null;
                     boolean acted = false;
@@ -637,7 +653,6 @@ public class Reflex implements Handover {
                         waits(room.until(), now);
                     } else if (now.isBefore(room.since().plusSeconds(offAfter))) {
                         // Someone still was felt in it until a moment ago.
-                        keptOn = before;
                         waits(room.since().plusSeconds(offAfter), now);
                     } else {
                         // Not seen leaving, they may be lying in the bedroom after all: it stays dark until it is empty.
@@ -647,7 +662,7 @@ public class Reflex implements Handover {
                             acted = true;
                         }
                     }
-                    if (!acted && Objects.equals(before, keptOn)) {
+                    if (!acted && was == room.is() && Objects.equals(before, keptOn) && Objects.equals(goesOff, offAt())) {
                         return;
                     }
                 }

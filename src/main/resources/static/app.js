@@ -5011,18 +5011,17 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var AUTO = '<span class="tag" title="The lights go by the sensor">' +
     '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="3.2" r="2"/><path d="M2 11.2c0-2.6 1.8-4.3 4-4.3s4 1.7 4 4.3z"/></svg>Auto</span>';
 
-  // While nobody is seen in an auto room its lights count down to off: the chip says when, so the lights going out is
-  // never a surprise, and walking back in (which stops the count) is the way to keep them on. Only the time is shown;
-  // the server's own wait decides.
+  // Once an auto room is empty its lights count down to off: the chip says when, so the lights going out is never a
+  // surprise, and walking back in (which stops the count) is the way to keep them on. The server says when, and only
+  // when they really will.
   var TIMER = '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6.6" r="4.4" fill="none" stroke="currentColor" stroke-width="1.4"/>' +
     '<path d="M6 4.2v2.6l1.6 1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
   var offTicker = 0;
   function offIn(room, named) {
     var mine = reflex && reflex.rooms && reflex.rooms[room];
-    var at = mine && !mine.present && !mine.keptOn && mine.offAt ? Date.parse(mine.offAt) : NaN;
-    // The bedroom dims to off while someone lies in it: that count is in minutes, and the one that holds. The short wait
-    // runs too whenever the sensors lose sight of a sleeper, and only ends in another look.
-    var dims = !!(mine && mine.dimsTill);
+    var at = mine && mine.offAt ? Date.parse(mine.offAt) : NaN;
+    // The bedroom dims to off while someone lies in it: that count is in minutes.
+    var dims = !!(mine && mine.dimsTill) && !at;
     var left = Math.ceil(((dims ? Date.parse(mine.dimsTill) : at) - Date.now()) / 1000);
     if (!(left > 0)) { return ''; }
     if (!offTicker) {
