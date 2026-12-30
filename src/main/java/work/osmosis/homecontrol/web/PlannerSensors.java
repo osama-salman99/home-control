@@ -2,7 +2,6 @@ package work.osmosis.homecontrol.web;
 
 import eu.osmosis.auth.core.RequiresPrivilege;
 import java.io.IOException;
-import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +52,6 @@ public class PlannerSensors {
     /** Cloudflare closes a connection that is quiet for 100 seconds. */
     private static final long HEARTBEAT_SECONDS = 20;
     /** How far a planner's clock may run ahead before the moment it asks for is refused. */
-    private static final long AHEAD_MS = 60_000;
 
     /** One person on the home's floor (m), the area they are in, the sensors that see or feel them, and how they are (null: unknown). */
     public record Someone(double x, double z, FloorPlan.Room room, List<Integer> sensors, People.Posture posture) {
@@ -90,7 +88,7 @@ public class PlannerSensors {
     private final Placements placements;
     private final PastPeople past;
     private final Access access;
-    private final long recordedMs;
+    private final RecordedMoments recorded;
     /** Each sensor's room: read once, as it never changes while the app runs. */
     private volatile Map<Integer, FloorPlan.Room> rooms;
     private final Map<SseEmitter, Stream> streams = new ConcurrentHashMap<>();
@@ -108,14 +106,14 @@ public class PlannerSensors {
     });
 
     public PlannerSensors(MoreSensors sensors, People people, Placements placements, PastPeople past, Access access,
-                          @Value("${home.sensor.record-keep-days:365}") int recordKeepDays,
+                          RecordedMoments recorded,
                           @Value("${home.events.recheck-seconds:5}") long recheckSeconds) {
         this.sensors = sensors;
         this.people = people;
         this.placements = placements;
         this.past = past;
         this.access = access;
-        this.recordedMs = Duration.ofDays(recordKeepDays + 1L).toMillis();
+        this.recorded = recorded;
         sensors.watch(() -> changed.set(true));
         placements.watch(() -> changed.set(true));
         timer.scheduleAtFixedRate(this::broadcast, EVERY_MS, EVERY_MS, TimeUnit.MILLISECONDS);
@@ -146,13 +144,10 @@ public class PlannerSensors {
     @CrossOrigin(origins = "${home.sensor.shared-with}", allowCredentials = "true")
     @GetMapping("/api/planner/sensors/frames")
     public List<Moment> frames(@RequestParam long at, @RequestParam(defaultValue = "0") int seconds) {
-        long now = System.currentTimeMillis();
         if (seconds < 0 || seconds > History.MAX_SECONDS) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "seconds is 0 to " + History.MAX_SECONDS);
         }
-        if (at < now - recordedMs || at > now + AHEAD_MS) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "at is a moment in the recordings, in milliseconds since 1970");
-        }
+        recorded.check(at);
         return past.frames(at, seconds).stream()
                 .map(m -> moment(m.at(), m.people(), sensors.numbers(), rooms(), m.readings(), m.places())).toList();
     }

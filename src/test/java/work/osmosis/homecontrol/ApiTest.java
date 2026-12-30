@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import jakarta.servlet.http.Cookie;
+import java.util.List;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -170,6 +171,12 @@ class ApiTest {
         mvc.perform(get("/api/sensor/history/frames").param("at", "1793042145000").param("seconds", "5").cookie(SIGNED_IN))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
+        // A moment no recording can hold is refused, whichever address asks.
+        for (String frames : List.of("/api/sensor/history/frames", "/api/sensors/history/frames")) {
+            for (String at : List.of("0", "99999999999999")) {
+                mvc.perform(get(frames).param("at", at).cookie(SIGNED_IN)).andExpect(status().isBadRequest());
+            }
+        }
         mvc.perform(get("/api/sensor/history").cookie(SIGNED_IN).header("Origin", "https://evil.example"))
                 .andExpect(status().isForbidden());
     }

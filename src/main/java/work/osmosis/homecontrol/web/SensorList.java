@@ -28,11 +28,13 @@ public class SensorList {
     private final MoreSensors sensors;
     private final HomeAir air;
     private final PastPeople past;
+    private final RecordedMoments recorded;
 
-    public SensorList(MoreSensors sensors, HomeAir air, PastPeople past) {
+    SensorList(MoreSensors sensors, HomeAir air, PastPeople past, RecordedMoments recorded) {
         this.sensors = sensors;
         this.air = air;
         this.past = past;
+        this.recorded = recorded;
     }
 
     @GetMapping("/api/sensors")
@@ -68,6 +70,7 @@ public class SensorList {
      */
     @GetMapping("/api/sensors/history/frames")
     public List<HomeThen> homeFrames(@RequestParam long at, @RequestParam(defaultValue = "0") int seconds) {
+        recorded.check(at);
         List<MoreSensors.HomeMoment> seen = sensors.homeMoments(at, seconds);
         if (seen.isEmpty()) {
             return List.of();
@@ -95,6 +98,8 @@ public class SensorList {
     /** What it saw at {@code at} (milliseconds since 1970), then five times a second for up to 30 seconds. */
     @GetMapping("/api/sensors/{number}/history/frames")
     public List<MoreSensors.Moment> frames(@PathVariable int number, @RequestParam long at, @RequestParam(defaultValue = "0") int seconds) {
+        recorded(number, sensors.outline(number));
+        recorded.check(at);
         return recorded(number, sensors.moments(number, at, seconds));
     }
 

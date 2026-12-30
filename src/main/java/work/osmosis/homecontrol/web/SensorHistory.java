@@ -22,10 +22,12 @@ public class SensorHistory {
 
     private final History history;
     private final Daylight daylight;
+    private final RecordedMoments recorded;
 
-    public SensorHistory(History history, Daylight daylight) {
+    SensorHistory(History history, Daylight daylight, RecordedMoments recorded) {
         this.history = history;
         this.daylight = daylight;
+        this.recorded = recorded;
     }
 
     /** One letter a minute for the days kept: {@code .} nothing recorded, {@code 0} nobody, {@code s} someone still, 1-3 people. */
@@ -39,6 +41,7 @@ public class SensorHistory {
     @CrossOrigin(origins = "${home.sensor.shared-with}", allowCredentials = "true")
     @GetMapping("/api/sensor/history/frames")
     public List<History.Frame> frames(@RequestParam long at, @RequestParam(defaultValue = "0") int seconds) {
+        recorded.check(at);
         return history.frames(at, seconds);
     }
 

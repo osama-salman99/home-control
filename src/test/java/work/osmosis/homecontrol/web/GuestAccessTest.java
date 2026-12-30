@@ -278,6 +278,20 @@ class GuestAccessTest {
     }
 
     @Test
+    void aGuestDoesNotChangeWhichRoomsLightAhead() throws Exception {
+        LOGIN.give("finn", "home-control:lights");
+        Cookie finn = FakeLogin.guest("finn");
+        boolean was = rule().path("ahead").path("Kitchen").booleanValue();
+
+        mvc.perform(reflex(finn, "{\"room\":\"Kitchen\",\"ahead\":" + !was + "}")).andExpect(status().isForbidden());
+        assertThat(rule().path("ahead").path("Kitchen").booleanValue()).as("light ahead, which stays the owner's").isEqualTo(was);
+
+        mvc.perform(reflex(FakeLogin.owner(), "{\"room\":\"Kitchen\",\"ahead\":" + !was + "}")).andExpect(status().isOk());
+        assertThat(rule().path("ahead").path("Kitchen").booleanValue()).isEqualTo(!was);
+        mvc.perform(reflex(FakeLogin.owner(), "{\"room\":\"Kitchen\",\"ahead\":" + was + "}")).andExpect(status().isOk());
+    }
+
+    @Test
     void aGuestSwitchesOneRoomsFollowOnItsOwn() throws Exception {
         LOGIN.give("finn", "home-control:lights");
         Cookie finn = FakeLogin.guest("finn");

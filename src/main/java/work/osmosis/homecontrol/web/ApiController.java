@@ -141,11 +141,12 @@ public class ApiController {
         return occupancy.state();
     }
 
-    /** A guest may switch whether the rooms follow the sensor; how long the lights wait stays the owner's. */
+    /** A guest may switch whether the rooms follow the sensor; how long the lights wait and which
+     *  rooms light ahead stay the owner's. */
     @RequiresPrivilege({Access.LIGHTS, Access.EDIT})
     @PostMapping("/api/reflex")
     public ResponseEntity<Map<String, Object>> reflex(@RequestBody Reflex.Request request) {
-        if (request.offAfter() != null && !access.has(Access.EDIT)) {
+        if ((request.offAfter() != null || request.ahead() != null) && !access.has(Access.EDIT)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "forbidden"));
         }
         reflex.apply(request);
