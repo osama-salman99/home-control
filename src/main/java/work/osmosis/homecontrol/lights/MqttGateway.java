@@ -1009,8 +1009,9 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     private void publishNow(String name, Change change) {
         noSettling(name);
         boolean eased = (change.transition() == null || change.transition() == Lights.FADE) && model.lightsUp(name, change, switchingNow());
-        List<String> payloads = model.payloads(name, !eased ? change
-                : new Change(change.on(), change.brightness(), change.warmth(), change.colour(), Lights.RISE));
+        Change told = eased && model.holdsShade(name, change) ? withoutShade(change) : change;
+        List<String> payloads = model.payloads(name, !eased ? told
+                : new Change(told.on(), told.brightness(), told.warmth(), told.colour(), Lights.RISE));
         for (String p : payloads) {
             publish(base + "/" + name + "/set", p);
         }

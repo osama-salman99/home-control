@@ -332,6 +332,26 @@ class MqttGatewayTest {
         }
     }
 
+    /**
+     * A room left ready holds its warmth already. Sent again with the switch-on it goes out 200 ms later as a radio message of its own,
+     * just when the end of the fade is slowed down, and the two reached the bulbs in any order.
+     */
+    @Test
+    void aRoomThatHoldsItsWarmthComesOnWithTheSwitchOnAlone() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        try {
+            hear(gw, "Kitchen 1", "{\"state\":\"OFF\",\"brightness\":25,\"color_mode\":\"color_temp\",\"color_temp\":500}");
+            sent.clear();
+            gw.send("Kitchen", new Change(true, 25, 500, null, Lights.FADE));
+            Thread.sleep(Lights.RISES_MS + 200);
+            assertThat(sent).containsExactly("zigbee2mqtt/Kitchen/set {\"state\":\"ON\",\"brightness\":25,\"transition\":0.4}",
+                    "zigbee2mqtt/Kitchen/set {\"state\":null,\"brightness\":25,\"transition\":0.5}");
+        } finally {
+            gw.stop();
+        }
+    }
+
     /** Switched off, or sent another level, while it comes on: nothing of the older order follows. */
     @Test
     void aNewerOrderWhileARoomComesOnIsTheLastWord() throws Exception {

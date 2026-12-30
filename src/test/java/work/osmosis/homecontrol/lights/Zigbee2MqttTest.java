@@ -304,6 +304,23 @@ class Zigbee2MqttTest {
         assertThat(z.readySteps("Nowhere", 144, 447)).isEmpty();
     }
 
+    /** A Hue bulb ends at 454 and says 447 there: asked for the night's 500 it holds all it can. */
+    @Test
+    void aBulbAtItsWarmestHoldsAnyWarmthBeyondIt() {
+        say("bridge/devices", DEVICES);
+        say("bridge/groups", BOTH);
+        say("Kitchen 1", "{\"state\":\"OFF\",\"brightness\":25,\"color_temp\":447,\"color_mode\":\"color_temp\"}");
+        say("Living room L1", "{\"state\":\"OFF\",\"brightness\":25,\"color_temp\":500,\"color_mode\":\"color_temp\"}");
+        Change night = new Change(true, 25, 500, null, 0.5);
+        assertThat(z.readySteps("Both", 25, 500)).isEmpty();
+        assertThat(z.firstSteps("Both", night, b -> false)).isEmpty();
+        assertThat(z.holdsShade("Both", night)).isTrue();
+        // Within its range a bulb is taken at its word.
+        assertThat(z.holdsShade("Kitchen 1", new Change(true, 25, 440, null, 0.5))).isFalse();
+        say("Kitchen 1", "{\"state\":\"OFF\",\"brightness\":25,\"color_temp\":370,\"color_mode\":\"color_temp\"}");
+        assertThat(z.holdsShade("Both", night)).isFalse();
+    }
+
     @Test
     void theLevelIsLoweredFirstOnlyWhenABulbIsLeftAboveIt() {
         say("bridge/devices", DEVICES);

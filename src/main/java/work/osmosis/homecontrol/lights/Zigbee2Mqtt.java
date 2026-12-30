@@ -412,14 +412,40 @@ public final class Zigbee2Mqtt {
         return Math.abs(held - asked) * 4 <= asked;
     }
 
-    /** Whether {@code bulb} says it shows white at this warmth: what it will come on in, while it is off. */
+    /**
+     * Whether every bulb {@code name} reaches holds the warmth {@code change} asks for. The change then goes without
+     * it: Zigbee2MQTT sends a room its level and its warmth as two radio messages 200 ms apart, and the second would
+     * reach the bulbs in the middle of the fade, at the moment the end of it is slowed down ({@link #settles}).
+     */
+    public synchronized boolean holdsShade(String name, Change change) {
+        List<String> names = rooms.containsKey(name) ? rooms.get(name) : bulbs.containsKey(name) ? List.of(name) : List.of();
+        return change.warmth() != null && change.colour() == null && !names.isEmpty()
+                && names.stream().allMatch(n -> holdsWarmth(n, change.warmth()));
+    }
+
+    /**
+     * How far from its limit a bulb asked for more than it can may say it is, in mireds: the Hue bulbs answer 447 to
+     * their own limit of 455. Asked for the night's 500 they never said 500, and got their warmth again before every switch-on.
+     */
+    static final int LIMIT_OFF_BY = 10;
+
+    /**
+     * Whether {@code bulb} says it shows white at this warmth, or at its own limit when asked for more than it can:
+     * what it will come on in, while it is off.
+     */
     private boolean holdsWarmth(String bulb, int warmth) {
         JsonNode s = states.get(bulb);
         if (s == null || !s.path("color_temp").isNumber()) {
             return false;
         }
         String mode = s.path("color_mode").asString("");
-        return (mode.isEmpty() || mode.equals("color_temp")) && s.path("color_temp").asInt() == warmth;
+        if (!mode.isEmpty() && !mode.equals("color_temp")) {
+            return false;
+        }
+        int held = s.path("color_temp").asInt();
+        Bulb b = bulbs.get(bulb);
+        return held == warmth || b != null && (warmth > b.warmthMax() && held >= b.warmthMax() - LIMIT_OFF_BY
+                || warmth < b.warmthMin() && held <= b.warmthMin() + LIMIT_OFF_BY);
     }
 
     /**
