@@ -38,7 +38,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
-import tools.jackson.databind.ObjectMapper;
 import work.osmosis.homecontrol.backup.BackupGateway;
 import work.osmosis.homecontrol.backup.BackupWifi;
 import work.osmosis.homecontrol.handover.Handover;
@@ -102,16 +101,10 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
      * A bulb Zigbee2MQTT could not get a message to is sent nothing more until it is heard from again, or this long has
      * passed. Each message to it waited its turn in Zigbee2MQTT for up to 10 s, so the orders sent meanwhile (taps, the
      * check that it answers, the app's own repeats) piled up and landed half a minute late, after newer ones: a room
-     * just switched off could light up again on its own. Its newest order is kept instead and sent once it answers.
+     * just switched off could light up again on its own. What it should be is in the {@link LightState} instead, and
+     * {@link LightWatcher} sends it that once it answers.
      */
     static final long HOLD_MS = 30_000;
-    /**
-     * How recent a bulb's last order must be to count as missed when it then cannot be reached. A room's order goes out
-     * as one broadcast that a bulb off the network misses without a word; only the check after it fails. A bulb that
-     * drops off the network for a while as its room is switched off would otherwise come back on and stay on. Now
-     * that order is resent once it answers.
-     */
-    static final long MISSED_MS = 60_000;
     /** Zigbee2MQTT repeats a room's order at once as each member's state: that is not the bulb answering. */
     static final long ECHO_MS = 1500;
 
@@ -128,33 +121,17 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     private final Object orders = new Object();
     /** Bulbs a message could not reach, and when Zigbee2MQTT said so. */
     private final Map<String, Long> failing = new HashMap<>();
-    /** The newest order for each of those, sent when it answers. */
-    private final Map<String, Change> held = new HashMap<>();
+    /** Who is told when a bulb cannot be reached, and when it can again. */
+    private final List<Reach> reach = new CopyOnWriteArrayList<>();
     /** When each room was last sent an order, to tell its members' echo from their answer. */
     private final Map<String, Long> roomSent = new HashMap<>();
-    /** The last order each bulb was sent, alone or with its room, and when. */
-    private final Map<String, Order> last = new HashMap<>();
-    /** Orders sent to a bulb that was still silent: sent again the next time it is heard from. */
-    private final Map<String, Change> owed = new HashMap<>();
-    /**
-     * Orders the copy before had not got to a bulb, by bulb, until that bulb is heard from. One no older than
-     * {@link #MISSED_MS} then goes. An older one, up to {@link #LEFT_MS}, goes only to a bulb that has been silent all
-     * along ({@link #silent}): any other was heard while no copy listened, and may have been set since by someone.
-     */
-    private final Map<String, Order> left = new HashMap<>();
-    /** Of those, the bulbs Zigbee2MQTT called offline, or could not reach, on this connection. */
-    private final Set<String> silent = new HashSet<>();
-    static final long LEFT_MS = Held.KEEP.toMillis();
-    /** How soon after an order the orders are on the disk, for an app that crashes. */
-    static final long KEEP_AFTER_MS = 1000;
-    private static final ObjectMapper JSON = new ObjectMapper();
-    /** Where the orders above are kept, and the last network map; nowhere unless given. */
-    private volatile Path ordersFile, mapFile;
-    /** This copy has the house, so the orders' file is its to write; and whether a write is on its way. */
-    private boolean mine, keeping;
+    /** When each bulb was last sent an order, alone or with its room. */
+    private final Map<String, Long> last = new HashMap<>();
+    /** Where the last network map is kept; nowhere unless given. */
+    private volatile Path mapFile;
     /** When the network map was last read, and last asked for. */
     private volatile long mapAt, mapAsked;
-    /** How long orders are held for a bulb that cannot be reached (a field so a test can shorten it). */
+    /** How long a bulb that cannot be reached is sent nothing (a field so a test can shorten it). */
     long holdMs = HOLD_MS;
     /** Orders whose first steps (see {@link Zigbee2Mqtt#firstSteps}) are on their way, by the name they go to. */
     private final Map<String, Waiting> waiting = new LinkedHashMap<>();
@@ -207,45 +184,13 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         ScheduledFuture<?> turn;
     }
 
-    record Order(Change change, long at) {
-    }
-
-    /** The orders' file: what each bulb was sent last, within {@link #MISSED_MS}, and what has not reached it. */
-    record Kept(Map<String, Order> last, Map<String, Order> left) {
-    }
-
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setFiles(@Value("${home.lights.orders-file:}") String orders, @Value("${home.lights.network-map-file:}") String map) {
-        this.ordersFile = orders.isBlank() ? null : Path.of(orders);
+    void setMapFile(@Value("${home.lights.network-map-file:}") String map) {
         this.mapFile = map.isBlank() ? null : Path.of(map);
     }
 
-    /** Goes on with the orders the copy before left, and with the last network map while it is no older than a new one would be. */
+    /** Goes on with the last network map while it is no older than a new one would be. */
     private void pickUp() {
-        synchronized (orders) {
-            mine = true;
-            left.clear();
-            silent.clear();
-            Path file = ordersFile;
-            if (file != null && Files.exists(file)) {
-                try {
-                    Kept k = JSON.readValue(Files.readString(file, StandardCharsets.UTF_8), Kept.class);
-                    long now = System.currentTimeMillis();
-                    k.last().forEach((b, o) -> {
-                        if (now - o.at() <= MISSED_MS) {
-                            last.put(b, o);
-                        }
-                    });
-                    k.left().forEach((b, o) -> {
-                        if (now - o.at() <= LEFT_MS) {
-                            left.put(b, o);
-                        }
-                    });
-                } catch (IOException | RuntimeException e) {
-                    log.warn("Could not read the orders bulbs still have to take in {}: {}", file, e.getMessage());
-                }
-            }
-        }
         Path map = mapFile;
         if (map != null && !model.knowsTheMesh() && Files.exists(map)) {
             try {
@@ -258,34 +203,6 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 log.warn("Could not read the network map in {}: {}", map, e.getMessage());
             }
         }
-    }
-
-    /** Writes the orders within {@link #KEEP_AFTER_MS}; called with {@link #orders} held. */
-    private void keepSoon() {
-        if (ordersFile == null || !mine || keeping) {
-            return;
-        }
-        keeping = true;
-        schedule(() -> {
-            synchronized (orders) {
-                keeping = false;
-                keepOrders();
-            }
-        }, KEEP_AFTER_MS);
-    }
-
-    /** Called with {@link #orders} held. */
-    private void keepOrders() {
-        if (ordersFile == null || !mine) {
-            return;
-        }
-        long now = System.currentTimeMillis();
-        Map<String, Order> sent = new HashMap<>(last), waits = new HashMap<>(left);
-        sent.values().removeIf(o -> now - o.at() > MISSED_MS);
-        for (Map<String, Change> m : List.of(owed, held)) {
-            m.forEach((b, c) -> waits.put(b, new Order(c, last.containsKey(b) ? last.get(b).at() : now)));
-        }
-        write(ordersFile, JSON.writeValueAsBytes(new Kept(sent, waits)));
     }
 
     private static void write(Path file, byte[] bytes) {
@@ -301,30 +218,12 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         }
     }
 
-    /** {@code bulb} said how it is: what the copy before could not get to it joins what it is owed, or is out of date. */
-    private void heardAgain(String bulb) {
-        synchronized (orders) {
-            long now = System.currentTimeMillis();
-            if (left.isEmpty() || !left.containsKey(bulb) || echo(bulb, now)) {
-                return;
-            }
-            Order o = left.remove(bulb);
-            boolean all = silent.remove(bulb);
-            if (now - o.at() <= MISSED_MS || all && now - o.at() <= LEFT_MS) {
-                (failing.containsKey(bulb) ? held : owed).merge(bulb, o.change(), (h, c) -> then(c, h));
-            } else {
-                log.info("Dropping an order {} never took: it was heard since", bulb);
-            }
-            keepSoon();
-        }
-    }
-
     /**
      * How long after a room's fade ends each of its bulbs is asked how it really is. A message to a room goes to all
      * its bulbs at once with no answer from any of them, and Zigbee2MQTT then shows each bulb as told, whether it took
      * the message or not: the bedroom once stayed nearly dark after a theme for the whole home while Zigbee2MQTT
      * said it was at full. Asked, the bulb says its real state and level, so a bulb that ended up wrong is sent its
-     * order again a moment later (see {@code Lights.settle}).
+     * order again a moment later (see {@link LightWatcher#settle}).
      */
     static final long READ_BACK_MS = 1500;
     /** The asking still to come after each room's latest order, by room. */
@@ -533,7 +432,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
 
     /**
      * Lets go of the hub, and forgets what it said, as if the connection had dropped. Orders still waiting for their
-     * first steps go before that; those a bulb has not taken are left for the other copy.
+     * first steps go before that; what a bulb has not taken is in the {@link LightState}, for the other copy.
      */
     @Override
     public void release() {
@@ -549,9 +448,6 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             } catch (IllegalStateException e) {
                 log.debug("Could not send the orders still waiting: {}", e.getMessage());
             }
-            keepOrders();
-            // From here on the file is the other copy's.
-            mine = false;
         }
         try {
             if (c.isConnected()) {
@@ -667,24 +563,24 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             return;
         }
         String sub = topic.substring(base.length() + 1);
+        boolean answers = false;
         if (sub.equals("bridge/logging")) {
             String bulb = Zigbee2Mqtt.failedBulb(message.getPayload());
             if (bulb != null) {
                 failed(bulb);
             }
         } else if (model.isBulb(sub)) {
-            if (!message.isRetained()) {
-                heardAgain(sub);
-            }
-            answered(sub);
+            answers = answered(sub, message.isRetained());
         }
         Zigbee2Mqtt.Heard heard = model.accept(sub, message.getPayload());
+        if (answers) {
+            // Once the house shows what the bulb said, so what goes to it now starts from there.
+            reach.forEach(r -> r.heard(sub));
+        }
         if (sub.endsWith("/availability")) {
             String bulb = sub.substring(0, sub.length() - "/availability".length());
-            synchronized (orders) {
-                if (left.containsKey(bulb) && model.isAway(bulb)) {
-                    silent.add(bulb);
-                }
+            if (model.isAway(bulb)) {
+                reach.forEach(r -> r.away(bulb));
             }
         } else if (sub.equals(Zigbee2Mqtt.NETWORK_MAP_REPLY) && heard == Zigbee2Mqtt.Heard.CHANGED) {
             mapAt = System.currentTimeMillis();
@@ -734,30 +630,33 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             timed(name, change, now);
             List<String> members = model.members(name);
             for (String b : members.isEmpty() ? List.of(name) : members) {
-                last.merge(b, new Order(change, now), (o, n) -> now - o.at() <= MISSED_MS
-                        ? new Order(then(o.change(), n.change()), now) : n);
-                owed.remove(b);
-                left.remove(b);
+                last.put(b, now);
             }
-            keepSoon();
             if (failing.containsKey(name)) {
-                held.merge(name, change, MqttGateway::then);
+                // Nothing goes to it for now. What it should be is in the State, and goes once it answers.
                 done(name, "held", now);
                 return;
             }
             publishAll(name, change);
             if (!members.isEmpty()) {
+                // A room's order goes to all its bulbs at once, but one that cannot be reached would miss it, or have
+                // it overtaken by its own older orders landing late: it gets what it should be when it answers.
                 roomSent.put(name, now);
-                // A room's order goes to all its bulbs at once, but one still being held for would miss it, or have
-                // it overtaken by its own older orders landing late: it gets it again when it answers.
-                for (String m : members) {
-                    if (failing.containsKey(m)) {
-                        held.merge(m, change, MqttGateway::then);
-                    }
-                }
             }
         }
         checkSoon(name);
+    }
+
+    @Override
+    public boolean unreachable(String bulb) {
+        synchronized (orders) {
+            return failing.containsKey(bulb);
+        }
+    }
+
+    @Override
+    public void reach(Reach reach) {
+        this.reach.add(reach);
     }
 
     /**
@@ -774,8 +673,8 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 return false;
             }
             for (String m : model.members(room)) {
-                Order o = last.get(m);
-                if (failing.containsKey(m) || switching.containsKey(m) || o != null && now - o.at() < READY_AFTER_MS) {
+                Long sent = last.get(m);
+                if (failing.containsKey(m) || switching.containsKey(m) || sent != null && now - sent < READY_AFTER_MS) {
                     return false;
                 }
             }
@@ -939,7 +838,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             Waiting q = waiting.remove(name);
             q.queued = false;
             if (failing.containsKey(name)) {
-                held.merge(name, q.change, (h, c) -> then(c, h));
+                // It goes once the bulb answers, from the State.
                 continue;
             }
             begin(name, q, null);
@@ -978,7 +877,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     }
 
     /**
-     * The order held back for {@code name} goes now, or waits with the held ones if it cannot be reached. Once its
+     * The order held back for {@code name} goes now, unless it cannot be reached (it goes when it answers). Once its
      * first steps were all heard sent, a colour or warmth they set for all of it is left out: the switch-on is then
      * one part rather than two, and reaches the bulbs sooner.
      */
@@ -994,7 +893,6 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             t.fallback = !heard;
         }
         if (failing.containsKey(name)) {
-            held.merge(name, w.change, (h, c) -> then(c, h));
             done(name, "held", System.currentTimeMillis());
         } else {
             try {
@@ -1190,83 +1088,45 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                 colour ? newer.colour() : white ? null : older.colour(), newer.transition());
     }
 
-    /** Zigbee2MQTT could not get a message to {@code bulb}: hold what follows until it answers. */
+    /** Zigbee2MQTT could not get a message to {@code bulb}: nothing more goes to it until it answers. */
     void failed(String bulb) {
         if (!model.isBulb(bulb)) {
             return;
         }
         long now = System.currentTimeMillis();
         synchronized (orders) {
-            if (left.containsKey(bulb)) {
-                silent.add(bulb);
-            }
-            keepSoon();
             if (failing.put(bulb, now) == null) {
-                log.info("{} did not take a message: holding its orders until it answers", bulb);
-                // What it was last told may be what it missed: it gets that again when it answers.
-                Order o = last.get(bulb);
-                if (o != null && now - o.at() <= MISSED_MS) {
-                    held.merge(bulb, o.change(), (h, c) -> then(c, h));
-                }
+                log.info("{} did not take a message: sending it nothing more until it answers", bulb);
             }
         }
+        // What it was last told may be what it missed: whoever keeps that sends it again when the bulb answers.
+        reach.forEach(r -> r.unreachable(bulb));
         schedule(() -> letGo(bulb, now), holdMs);
     }
 
-    /** {@code bulb} said how it is: it can be reached, so its newest held order goes now. */
-    void answered(String bulb) {
+    /**
+     * {@code bulb} said how it is. True when that is the bulb itself answering now (not its room's order repeated, and
+     * not a state the hub kept from before), so it can be reached: it is sent orders again from here on.
+     */
+    private boolean answered(String bulb, boolean kept) {
         long now = System.currentTimeMillis();
         synchronized (orders) {
             if (echo(bulb, now)) {
-                return;
+                return false;
             }
-            if (!failing.containsKey(bulb)) {
-                Change c = owed.remove(bulb);
-                if (c != null) {
-                    keepSoon();
-                    log.info("{} answers again: sending its last order once more", bulb);
-                    publishQuietly(bulb, c);
-                }
-                return;
-            }
-            failing.remove(bulb);
-            sendHeld(bulb, "answers again");
-            keepSoon();
+            return failing.remove(bulb) != null || !kept;
         }
     }
 
-    /** Held long enough with no word from it: its newest order goes anyway, once. */
+    /** Sent nothing long enough with no word from it: orders go to it again, starting with what it should be now. */
     private void letGo(String bulb, long at) {
         synchronized (orders) {
             if (!Objects.equals(failing.get(bulb), at)) {
                 return;
             }
             failing.remove(bulb);
-            Change c = sendHeld(bulb, "still silent");
-            if (c != null) {
-                // Most likely lost too: it goes again the moment the bulb is heard from.
-                owed.put(bulb, c);
-                keepSoon();
-            }
         }
-    }
-
-    private Change sendHeld(String bulb, String why) {
-        Change next = held.remove(bulb);
-        if (next == null) {
-            return null;
-        }
-        log.info("{} {}: sending its newest order", bulb, why);
-        publishQuietly(bulb, next);
-        return next;
-    }
-
-    private void publishQuietly(String bulb, Change change) {
-        try {
-            publishAll(bulb, change);
-        } catch (IllegalStateException e) {
-            log.debug("Could not send {} its newest order: {}", bulb, e.getMessage());
-        }
+        reach.forEach(r -> r.stillSilent(bulb));
     }
 
     private boolean echo(String bulb, long now) {
@@ -1281,13 +1141,8 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     private void forgetOrders() {
         synchronized (orders) {
             failing.clear();
-            held.clear();
             roomSent.clear();
             last.clear();
-            owed.clear();
-            left.clear();
-            silent.clear();
-            keepOrders();
             waiting.values().forEach(w -> {
                 cancel(w);
             });
@@ -1303,6 +1158,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
             timing.clear();
         }
         toldIfOff.clear();
+        reach.forEach(Reach::lost);
     }
 
     /**

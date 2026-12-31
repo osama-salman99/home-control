@@ -232,9 +232,15 @@ across. If the other copy stops answering, the waiting one takes the house after
 page in that moment is sent again by itself.
 
 A restart picks up where the app stopped, with or without a second copy. What it was in the middle of is in `data/`:
-a calibration walk, a laundry cycle and what was still to be sent to the machine, how long nobody has been home, an
-order a light without power has not taken yet. A normal stop saves everything first; after a crash, up to the last
-second or so is missing. Orders that waited too long are dropped, so nothing switches by itself later.
+a calibration walk, a laundry cycle and what was still to be sent to the machine, how long nobody has been home, and
+what every light should be. A normal stop saves everything first; after a crash, up to the last second or so is
+missing. What the lights should be is the exception: it is written before any order goes out.
+
+What every bulb should be is one file, `data/lights-state.json` (`LightState`). A rule or a tap on the page changes it
+there, in one step, and it is on the disk before an order goes out. One part (`LightWatcher`) sends each change and then
+keeps at it: a bulb that shows something else seconds later is told again, and a bulb that could not be reached gets
+what it should be once it is heard from, by this copy or the next. An order owed since before a restart goes only while
+it is fresh, or to a bulb that stayed silent all along, so nothing switches by itself later.
 
 ## A restart loses nothing
 

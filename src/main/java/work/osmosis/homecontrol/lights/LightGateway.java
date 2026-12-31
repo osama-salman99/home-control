@@ -13,12 +13,46 @@ public interface LightGateway {
     void send(String name, Change change);
 
     /**
-     * Whether {@code name} is a bulb a message could not reach lately (it is sent nothing more until it answers, and
-     * its newest order then, see {@link MqttGateway#HOLD_MS}), or one whose order the gateway still holds back for
-     * its turn or its first steps: either way, sending it again now would only add to the queue.
+     * Whether {@code name} is a bulb a message could not reach lately (it is sent nothing more until it answers, see
+     * {@link MqttGateway#HOLD_MS}), or one whose order the gateway still holds back for its turn or its first steps:
+     * either way, sending it again now would only add to the queue.
      */
     default boolean busy(String name) {
         return false;
+    }
+
+    /**
+     * Whether {@code bulb} is one a message could not reach lately: an order sent to it now, alone or with its room,
+     * is taken to be lost, and whoever keeps what the bulbs should be is told once it can be reached again.
+     */
+    default boolean unreachable(String bulb) {
+        return false;
+    }
+
+    /**
+     * What the gateway tells whoever keeps what the bulbs should be ({@link LightWatcher}) about reaching them. The
+     * gateway itself remembers no order: it only says when a bulb could have missed one, and when it can take it.
+     */
+    interface Reach {
+
+        /** A message could not reach {@code bulb}; nothing more goes to it until it answers or has been silent a while. */
+        void unreachable(String bulb);
+
+        /** {@code bulb} said how it is, itself and just now: neither a room's order repeated as its state nor something kept from before. */
+        void heard(String bulb);
+
+        /** {@code bulb} still has not answered, and orders go to it again from now on. */
+        void stillSilent(String bulb);
+
+        /** The hub calls {@code bulb} offline. */
+        void away(String bulb);
+
+        /** The connection to the house dropped, or was let go of. */
+        void lost();
+    }
+
+    /** Tells {@code reach} from now on. */
+    default void reach(Reach reach) {
     }
 
     /**

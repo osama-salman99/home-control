@@ -27,11 +27,25 @@ class LightLogTest {
             return new House(Link.CONNECTED, Instant.EPOCH, List.of(new Room("Kitchen", List.of("Kitchen 1", "Kitchen 2"))), List.copyOf(bulbs));
         }
 
+        /** Bulbs no message reaches for now, and who is told of that. */
+        final java.util.Set<String> cut = new java.util.HashSet<>();
+        Reach reach;
+
+        @Override
+        public void reach(Reach reach) {
+            this.reach = reach;
+        }
+
+        @Override
+        public boolean unreachable(String bulb) {
+            return cut.contains(bulb);
+        }
+
         @Override
         public void send(String name, Change change) {
             for (int i = 0; i < bulbs.size(); i++) {
                 Light l = bulbs.get(i);
-                if (name.equals("Kitchen") || l.name().equals(name)) {
+                if ((name.equals("Kitchen") || l.name().equals(name)) && !cut.contains(l.name())) {
                     set(i, change.on() != null ? change.on() : l.on(), change.brightness() != null ? change.brightness() : l.brightness(), l.online());
                 }
             }
@@ -202,6 +216,31 @@ class LightLogTest {
         later(Duration.ofSeconds(5));
         assertThat(all()).extracting(LightLog.Event::user, LightLog.Event::brightness)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple("alice", 60), org.assertj.core.groups.Tuple.tuple(null, 30));
+    }
+
+    /**
+     * A bulb that missed its room's off is sent it again once it answers, a while later. It going dark then is the app's
+     * doing: it used to be kept as a change by hand, and the rules then left the room as someone's own setting.
+     */
+    @Test
+    void aBulbSentWhatItShouldBeOnceItAnswersIsNotAChangeByHand() {
+        lights.apply(new Lights.Request("Kitchen", "room", true, 200, null, null, null), LightLog.Source.sensorRule("someone is in the kitchen"));
+        log.hear();
+        later(Duration.ofSeconds(20));
+        house.cut.add("Kitchen 1");
+        lights.apply(new Lights.Request("Kitchen", "room", false, null, null, null, null), LightLog.Source.sensorRule("nobody is in the kitchen"));
+        house.reach.unreachable("Kitchen 1");
+        log.hear();
+        later(Duration.ofSeconds(40));
+        assertThat(house.house().light("Kitchen 1").on()).as("it missed the off").isTrue();
+
+        house.cut.clear();
+        house.reach.heard("Kitchen 1");
+        log.hear();
+        later(Duration.ofSeconds(5));
+        assertThat(house.house().light("Kitchen 1").on()).as("sent it again").isFalse();
+        assertThat(all()).extracting(LightLog.Event::source).containsOnly("sensor");
+        assertThat(lights.setByHand("Kitchen")).isFalse();
     }
 
     /** The next copy of the app, on the same file. */

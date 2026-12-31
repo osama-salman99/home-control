@@ -1,10 +1,6 @@
 package work.osmosis.homecontrol.lights;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -29,15 +25,17 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
 import work.osmosis.homecontrol.handover.Handover;
+import work.osmosis.homecontrol.handover.Standby;
 
 /**
  * Every change passes through here before it reaches the house: the bulb or room must be one the house
  * reported, each value must be in range, and there is a cap on how many changes go out a second. The owner, the
  * rules and the page share one cap; each guest has one of their own, so no guest can use up the owner's. Each change
  * that goes out is kept in the lights' history ({@link LightLog}) with what made it.
+ *
+ * <p>Nothing here sends a bulb anything. A change that passes is decided in the {@link LightState}, in one step, and
+ * {@link LightWatcher} makes the bulbs match it.
  *
  * <p>In a room that follows the sensors, only they and the page's own switch turn a light on or off. A scene, a
  * colour or a warmth picked there on the page changes the bulbs that are lit; a dark bulb keeps it ({@link Held})
@@ -84,17 +82,10 @@ public class Lights implements Handover {
 
     private static final Logger log = LoggerFactory.getLogger(Lights.class);
 
-    /*
-     * The last pick wins. A colour scene goes bulb by bulb, and over weak links those messages can take several
-     * seconds to land; a white scene picked meanwhile goes to the room as one message and lands at once, so the
-     * colour messages still on their way could arrive after it and leave some bulbs on the scene before, as if the
-     * lights kept changing by themselves. So each bulb's last order is kept for a few seconds, and
-     * a bulb still not showing it then is sent it again, twice at most, and only for ten seconds after its fade, so a
-     * switch or the bulb maker's app used later is never fought. What it reports back still counts as ours. A copy
-     * that hands the house over leaves these orders on the disk, and the next one checks them for what is left of
-     * those seconds.
+    /**
+     * How a bulb's order is checked against what the bulb shows (see {@link LightWatcher}): how long after it the bulb
+     * is first checked, the gap between tries, the last check, and how many tries.
      */
-    /** How long after an order a bulb is first checked, the gap between tries, the last check, and how many tries. */
     static final long SETTLE_FROM = 4000, SETTLE_GAP = 3000, SETTLE_UNTIL = 10_000;
     /**
      * A bulb on when it was told off, or off when told on, is told again this soon after its fade: on and off go to a
@@ -102,82 +93,13 @@ public class Lights implements Handover {
      * room just switched off would otherwise light up again by itself for a few seconds).
      */
     static final long SETTLE_SWITCH_FROM = 1000;
+    /** How often a bulb is told again. */
     static final int SETTLE_TRIES = 2;
 
-    /**
-     * What one bulb was last told, and when: {@code at} is when its fade ends, so a slow fade (the daylight levels
-     * take half a minute) is never cut short. {@code tries} counts how often it has been told again since.
-     */
-    record Want(Boolean on, Integer brightness, Integer warmth, String colour, long at, long tried, int tries) {
-
-        /** {@code change} on top of what was wanted before, when that is recent enough to still count. */
-        static Want after(Want before, Change change, long sent) {
-            long now = sent + Math.round((change.transition() == null ? FADE : change.transition()) * 1000);
-            if (Boolean.FALSE.equals(change.on())) {
-                return new Want(false, null, null, null, now, now, 0);
-            }
-            Want b = before != null && sent - before.at() <= SETTLE_UNTIL ? before
-                    : new Want(null, null, null, null, now, now, 0);
-            boolean white = change.warmth() != null, colour = change.colour() != null;
-            return new Want(change.on() != null ? change.on() : b.on(),
-                    change.brightness() != null ? change.brightness() : b.brightness(),
-                    white ? change.warmth() : colour ? null : b.warmth(),
-                    colour ? change.colour() : white ? null : b.colour(), now, now, 0);
-        }
-
-        Want triedAt(long now) {
-            return new Want(on, brightness, warmth, colour, at, now, tries + 1);
-        }
-
-        Change change() {
-            return Boolean.FALSE.equals(on) ? new Change(false, null, null, null, FADE)
-                    : new Change(on, brightness, warmth, colour, FADE);
-        }
-
-        /** {@code l} as it is once it has done this. */
-        Light on(Light l) {
-            Light told = on == null ? l : l.lit(on);
-            if (!Boolean.TRUE.equals(told.on())) {
-                return told;
-            }
-            return told.at(brightness != null && l.canDim() ? brightness : l.brightness(),
-                    warmth != null && l.canWarmth() ? (Integer) Math.max(l.warmthMin(), Math.min(l.warmthMax(), warmth)) : l.warmth());
-        }
-
-        /** Whether {@code l} shows it, as far as its report can tell. */
-        boolean shownBy(Light l) {
-            if (l.on() == null) {
-                return true;
-            }
-            if (!l.on()) {
-                return !Boolean.TRUE.equals(on);
-            }
-            if (Boolean.FALSE.equals(on)) {
-                return false;
-            }
-            if (brightness != null && l.canDim() && (l.brightness() == null || Math.abs(l.brightness() - brightness) > 3)) {
-                return false;
-            }
-            if (warmth != null && l.canWarmth()) {
-                int want = Math.max(l.warmthMin(), Math.min(l.warmthMax(), warmth));
-                if (!"color_temp".equals(l.mode()) || l.warmth() == null || Math.abs(l.warmth() - want) > 4) {
-                    return false;
-                }
-            }
-            if (colour != null && l.canColour()) {
-                if ("color_temp".equals(l.mode()) || l.x() == null || l.y() == null) {
-                    return false;
-                }
-                double[] xy = Colours.toBulb(colour, Colours.gamut(l.vendor()));
-                return Math.hypot(l.x() - xy[0], l.y() - xy[1]) <= 0.02;
-            }
-            return true;
-        }
-    }
-
-    private final Map<String, Want> wants = new ConcurrentHashMap<>();
-    /** The order each bulb last showed it had taken. */
-    private final Map<String, Want> answered = new ConcurrentHashMap<>();
+    /** What every bulb should be: the one place a decision about a light is kept. */
+    private final LightState state = new LightState();
+    /** Makes the bulbs match it. */
+    private final LightWatcher watcher;
     /** The time, in ms since 1970; the tests have their own. */
     private volatile LongSupplier clock = System::currentTimeMillis;
 
@@ -188,52 +110,30 @@ public class Lights implements Handover {
     }
 
     private ScheduledExecutorService settler;
-    private static final ObjectMapper JSON = new ObjectMapper();
-    /** Where the last orders are left for the next copy; nowhere unless given. */
-    private volatile Path wantsFile;
 
+    /** Where the State is kept, so the next copy goes on from it; in memory only unless given. */
     @Autowired(required = false)
-    void setWantsFile(@Value("${home.lights.wants-file:}") String file) {
-        this.wantsFile = file.isBlank() ? null : Path.of(file);
+    void setStateFile(@Value("${home.lights.state-file:}") String file) {
+        state.keepIn(file.isBlank() ? null : Path.of(file));
+    }
+
+    /** A copy that starts while another has the house leaves the file to that one, until it takes the house. */
+    @Autowired(required = false)
+    void setStandby(Standby standby) {
+        if (!standby.active()) {
+            state.release();
+        }
     }
 
     @Override
     public void release() {
-        Path file = wantsFile;
-        if (file == null) {
-            return;
-        }
-        long now = clock.getAsLong();
-        Map<String, Want> left = new LinkedHashMap<>(wants);
-        left.values().removeIf(w -> now - w.at() > SETTLE_UNTIL);
-        try {
-            if (file.toAbsolutePath().getParent() != null) {
-                Files.createDirectories(file.toAbsolutePath().getParent());
-            }
-            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-            Files.writeString(tmp, JSON.writeValueAsString(left), StandardCharsets.UTF_8);
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException | RuntimeException e) {
-            log.warn("Could not leave the lights' last orders in {}: {}", file, e.getMessage());
-        }
-        wants.clear();
+        state.release();
     }
 
     @Override
     public void take() {
-        wants.clear();
-        Path file = wantsFile;
-        if (file == null || !Files.exists(file)) {
-            return;
-        }
-        try {
-            wants.putAll(JSON.readValue(Files.readString(file, StandardCharsets.UTF_8), new TypeReference<Map<String, Want>>() {
-            }));
-            long now = clock.getAsLong();
-            wants.values().removeIf(w -> now - w.at() > SETTLE_UNTIL);
-        } catch (IOException | RuntimeException e) {
-            log.warn("Could not read the lights' last orders in {}: {}", file, e.getMessage());
-        }
+        state.take();
+        watcher.fresh();
     }
 
     private final LightGateway gateway;
@@ -256,11 +156,11 @@ public class Lights implements Handover {
         this.burst = burst;
         this.perSecond = perSecond;
         this.shared = new Bucket(burst, perSecond);
-        gateway.listen(() -> {
-            if (!wants.isEmpty()) {
-                answers(gateway.house());
-            }
-        });
+        this.watcher = new LightWatcher(gateway, state, () -> clock.getAsLong());
+        if (history != null) {
+            // A bulb sent what it should be again changes by the app's doing: never taken for a change by hand.
+            watcher.onResend(history::again);
+        }
     }
 
     /** Where resends are noted beside each order's timings; none in tests unless given. */
@@ -312,13 +212,7 @@ public class Lights implements Handover {
 
     /** Whether {@code bulb} is lit: as it was last told until it has answered, then as it says. */
     private boolean lit(House house, String bulb, long now) {
-        answers(house);
-        Want w = open(bulb, now);
-        if (w != null && w.on() != null) {
-            return w.on();
-        }
-        Light l = house.light(bulb);
-        return l != null && Boolean.TRUE.equals(l.on());
+        return watcher.lit(house, bulb, now);
     }
 
     /** What each dark bulb keeps now. A bulb lit since by anything else (a remote, the maker's app) keeps nothing more. */
@@ -401,47 +295,17 @@ public class Lights implements Handover {
         }
     }
 
-    /** The house as it stands: each bulb as it was last told until it has answered, then as it says ({@link #asTold}). */
-    public House house() {
-        return asTold(gateway.house(), clock.getAsLong());
-    }
-
     /**
-     * {@code house} with every bulb that has not answered its last order yet as that order leaves it. A bulb takes up to a
-     * second to answer, and whoever goes by what it said before decides on the past: a kitchen walked into 0.1 s after its
-     * "off" was taken to be lit still, and stayed dark (2026-12-29). Once a bulb has answered, or has not for
-     * {@link #SETTLE_UNTIL}, or is away, it is as it says.
+     * The house as it stands: each bulb as it was last told until it has answered, then as it says
+     * ({@link LightWatcher#asTold}).
      */
-    private House asTold(House house, long now) {
-        if (wants.isEmpty()) {
-            return house;
-        }
-        answers(house);
-        return new House(house.link(), house.linkSince(), house.rooms(), house.lights().stream().map(l -> {
-            Want w = open(l.name(), now);
-            return w == null || Boolean.FALSE.equals(l.online()) ? l : w.on(l);
-        }).toList());
-    }
-
-    /** What {@code bulb} was told and has not answered yet; null when there is nothing. */
-    private Want open(String bulb, long now) {
-        Want w = wants.get(bulb);
-        return w == null || now - w.at() > SETTLE_UNTIL || w.equals(answered.get(bulb)) ? null : w;
-    }
-
-    /** Notes which bulbs show what they were last told: from then on they are as they say, whoever changes them. */
-    private void answers(House house) {
-        for (Light l : house.lights()) {
-            Want w = wants.get(l.name());
-            if (w != null && l.on() != null && w.shownBy(l)) {
-                answered.put(l.name(), w);
-            }
-        }
+    public House house() {
+        return watcher.asTold(gateway.house(), clock.getAsLong());
     }
 
     @PostConstruct
     void startSettling() {
-        // Started again within those few seconds; a copy that waits beside another reads them when it takes the house.
+        // A copy that waits beside another reads it again when it takes the house.
         take();
         settler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "lights-settle");
@@ -464,51 +328,19 @@ public class Lights implements Handover {
         }
     }
 
-    /** Remembers that {@code target} (a bulb, or a room's bulbs) was just told {@code change}. */
-    private void wanted(House house, String target, Change change, long now) {
-        Room room = house.room(target);
-        for (String n : room != null ? room.lights() : List.of(target)) {
-            wants.compute(n, (k, before) -> Want.after(before, change, now));
-            answered.remove(n);
-        }
+    /** The bulbs {@code target} (a bulb, or a room) reaches. */
+    private static java.util.function.Function<String, List<String>> bulbsOf(House house) {
+        return target -> {
+            Room room = house.room(target);
+            return room != null ? room.lights() : List.of(target);
+        };
     }
 
     /** Sends each bulb its last order again if, a few seconds on, it still shows something else. Returns their names. */
     List<String> settle(long now) {
-        List<String> again = new ArrayList<>();
-        if (wants.isEmpty()) {
-            return again;
-        }
-        House house = gateway.house();
-        for (Map.Entry<String, Want> e : wants.entrySet()) {
-            Want w = e.getValue();
-            long age = now - w.at();
-            if (age > SETTLE_UNTIL) {
-                wants.remove(e.getKey(), w);
-                continue;
-            }
-            if (house.link() != Link.CONNECTED || age < SETTLE_SWITCH_FROM || w.tries() >= SETTLE_TRIES
-                    || (w.tries() > 0 && now - w.tried() < SETTLE_GAP)) {
-                continue;
-            }
-            Light l = house.light(e.getKey());
-            if (l == null || Boolean.FALSE.equals(l.online()) || w.shownBy(l)) {
-                continue;
-            }
-            boolean switchedWrong = w.on() != null && l.on() != null && !w.on().equals(l.on());
-            // A bulb a message could not reach gets its newest order from the gateway once it answers.
-            if ((age < SETTLE_FROM && !switchedWrong) || gateway.busy(e.getKey())
-                    || !wants.replace(e.getKey(), w, w.triedAt(now))) {
-                continue;
-            }
-            gateway.send(e.getKey(), w.change());
-            again.add(e.getKey());
-        }
+        List<String> again = watcher.settle(now);
         if (!again.isEmpty()) {
-            if (history != null) {
-                history.again(again);
-            }
-            log.info("Sent {} again: still showing an older order", again);
+            log.info("Sent {} again: still showing something else", again);
             LightTimings t = timings;
             if (t != null) {
                 Map<String, Object> line = new LinkedHashMap<>();
@@ -547,7 +379,7 @@ public class Lights implements Handover {
             }
         }
         long now = clock.getAsLong();
-        return new View(house.link(), house.linkSince(), house.rooms(), asTold(house, now).lights(), showing, heldNow(house, now));
+        return new View(house.link(), house.linkSince(), house.rooms(), watcher.asTold(house, now).lights(), showing, heldNow(house, now));
     }
 
     /**
@@ -638,11 +470,7 @@ public class Lights implements Handover {
         if (history != null) {
             history.again(to.keySet(), fade);
         }
-        long now = clock.getAsLong();
-        out.forEach((t, c) -> {
-            gateway.send(t, c);
-            wanted(house, t, c, now);
-        });
+        state.change(out, bulbsOf(house), clock.getAsLong());
     }
 
     /** How the history says the rule put back a look picked by hand: that still counts as set by hand. */
@@ -716,7 +544,7 @@ public class Lights implements Handover {
     public boolean ready(String room, int brightness, int warmth) {
         House house = gateway.house();
         Room r = house.room(room);
-        if (house.link() != Link.CONNECTED || r == null) {
+        if (house.link() != Link.CONNECTED || r == null || fading(r, clock.getAsLong())) {
             return false;
         }
         Change fitted = fit(new Change(null, brightness, warmth, null, 0.0), house, room);
@@ -727,6 +555,16 @@ public class Lights implements Handover {
             history.again(r.lights());
         }
         return true;
+    }
+
+    /**
+     * Whether a bulb of {@code room} was sent an order a moment ago: one still fading off counts as on to itself, and a
+     * level sent to it then would stop the fade and leave it lit. The gateway knows that of its own orders; this also
+     * covers those of the copy before.
+     */
+    private boolean fading(Room room, long now) {
+        long fade = Math.round(FADE * 1000);
+        return room.lights().stream().map(state::of).anyMatch(w -> w != null && now - (w.at() - fade) < MqttGateway.READY_AFTER_MS);
     }
 
     /** Whether a line of the history reached {@code room}, whose bulbs are {@code bulbs}. */
@@ -807,10 +645,7 @@ public class Lights implements Handover {
             }
         }
         take(Math.max(1, out.size()), source);
-        out.forEach((t, c) -> {
-            gateway.send(t, c);
-            wanted(house, t, c, now);
-        });
+        state.change(out, bulbsOf(house), now);
         if (lights || page && look) {
             used(out.keySet(), house);
         }
@@ -872,10 +707,7 @@ public class Lights implements Handover {
             }
         }
         take(Math.max(1, out.size()), source);
-        out.forEach((t, c) -> {
-            gateway.send(t, c);
-            wanted(house, t, c, now);
-        });
+        state.change(out, bulbsOf(house), now);
         used(out.keySet(), house);
         keep(wait, house);
         if (!out.isEmpty()) {

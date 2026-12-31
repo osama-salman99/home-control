@@ -15,6 +15,7 @@ import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.eclipse.paho.client.mqttv3.IMqttToken;
 import org.eclipse.paho.client.mqttv3.MqttAsyncClient;
@@ -120,6 +121,21 @@ class MqttGatewayTest {
         assertThat(wrong.more()).containsExactly(2);
     }
 
+    /** The State on {@code gw} with the watcher that makes the bulbs match it, as the app wires them; kept in {@code file} if given. */
+    private static LightState watched(MqttGateway gw, java.nio.file.Path file) {
+        LightState state = new LightState();
+        state.keepIn(file);
+        state.take();
+        new LightWatcher(gw, state, System::currentTimeMillis);
+        return state;
+    }
+
+    /** Decides {@code change} for the bulb or room {@code name}, as a rule or the page does. */
+    private static void tell(MqttGateway gw, LightState state, String name, Change change) {
+        House house = gw.house();
+        state.change(Map.of(name, change), t -> house.room(t) != null ? house.room(t).lights() : List.of(t), System.currentTimeMillis());
+    }
+
     private static void arrive(MqttGateway gw, String topic, String body) {
         gw.messageArrived(topic, new org.eclipse.paho.client.mqttv3.MqttMessage(body.getBytes(StandardCharsets.UTF_8)));
     }
@@ -152,22 +168,26 @@ class MqttGatewayTest {
         Field f = MqttGateway.class.getDeclaredField("client");
         f.setAccessible(true);
         f.set(gw, client);
+        LightState state = watched(gw, null);
         try {
             hear(gw, "bridge/devices", Zigbee2MqttTest.DEVICES);
             hear(gw, "bridge/groups", Zigbee2MqttTest.GROUPS);
             hear(gw, "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
 
-            gw.send("Kitchen 1", new Change(null, null, null, "#ff0000", 0.5));
+            tell(gw, state, "Kitchen 1", new Change(null, null, null, "#ff0000", 0.5));
             assertThat(sent).hasSize(1);
             hear(gw, "bridge/logging", FAILED_SET);
             assertThat(gw.busy("Kitchen 1")).isTrue();
 
             // Taps while it cannot be reached: none of them is sent to it.
-            gw.send("Kitchen 1", new Change(null, null, null, "#0000ff", 0.5));
-            gw.send("Kitchen 1", new Change(null, 120, null, null, 0.5));
+            tell(gw, state, "Kitchen 1", new Change(null, null, null, "#0000ff", 0.5));
+            tell(gw, state, "Kitchen 1", new Change(null, 120, null, null, 0.5));
+            assertThat(state.of("Kitchen 1")).as("what it should be is kept for when it answers")
+                    .satisfies(w -> assertThat(w.owed()).isTrue()).satisfies(w -> assertThat(w.colour()).isEqualTo("#0000ff"))
+                    .satisfies(w -> assertThat(w.brightness()).isEqualTo(120));
             assertThat(sent).hasSize(1);
             // The room is switched off: that goes to the room at once.
-            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
+            tell(gw, state, "Kitchen", new Change(false, null, null, null, 0.5));
             assertThat(sent).hasSize(2).last().asString().startsWith("zigbee2mqtt/Kitchen/set").contains("OFF");
             // Zigbee2MQTT repeats the room's off as the bulb's state right away: that is not the bulb answering.
             hear(gw, "Kitchen 1", "{\"state\":\"OFF\"}");
@@ -196,8 +216,9 @@ class MqttGatewayTest {
     void aBulbThatMissedItsRoomsOrderGetsItWhenItAnswers() throws Exception {
         List<String> sent = new ArrayList<>();
         MqttGateway gw = wired(sent);
+        LightState state = watched(gw, null);
         try {
-            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
+            tell(gw, state, "Kitchen", new Change(false, null, null, null, 0.5));
             assertThat(sent).hasSize(1).last().asString().startsWith("zigbee2mqtt/Kitchen/set");
             // The check after the off cannot reach it.
             hear(gw, "bridge/logging", FAILED_GET);
@@ -216,9 +237,10 @@ class MqttGatewayTest {
     void aBulbSilentPastTheHoldGetsItsOrderAgainWhenHeardFrom() throws Exception {
         List<String> sent = new ArrayList<>();
         MqttGateway gw = wired(sent);
+        LightState state = watched(gw, null);
         gw.holdMs = 200;
         try {
-            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
+            tell(gw, state, "Kitchen", new Change(false, null, null, null, 0.5));
             hear(gw, "bridge/logging", FAILED_GET);
             Thread.sleep(600);
             assertThat(gw.busy("Kitchen 1")).isFalse();
@@ -234,21 +256,29 @@ class MqttGatewayTest {
         }
     }
 
-    /** A newer order replaces what the bulb is owed: an old off never follows a later on. */
+    /**
+     * A newer order replaces what the bulb is owed: an old off never follows a later on. Still not heard from when the
+     * newer one went out, the bulb is owed that one now, and gets it when it answers.
+     */
     @Test
     void aNewerOrderReplacesWhatTheBulbIsOwed() throws Exception {
         List<String> sent = new ArrayList<>();
         MqttGateway gw = wired(sent);
+        LightState state = watched(gw, null);
         gw.holdMs = 200;
         try {
-            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
+            tell(gw, state, "Kitchen", new Change(false, null, null, null, 0.5));
             hear(gw, "bridge/logging", FAILED_GET);
             Thread.sleep(600);
-            gw.send("Kitchen", new Change(true, 200, null, null, 0.5));
+            tell(gw, state, "Kitchen", new Change(true, 200, null, null, 0.5));
             int n = sent.size();
             Thread.sleep(MqttGateway.ECHO_MS + 100);
             hear(gw, "Kitchen 1", "{\"state\":\"ON\"}");
-            assertThat(sent).hasSize(n);
+            assertThat(sent.subList(n, sent.size())).singleElement().asString().startsWith("zigbee2mqtt/Kitchen 1/set")
+                    .contains("\"state\":\"ON\"").contains("200").doesNotContain("OFF");
+            // Only once.
+            hear(gw, "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
+            assertThat(sent).hasSize(n + 1);
         } finally {
             gw.stop();
         }
@@ -616,12 +646,32 @@ class MqttGatewayTest {
         gw.messageArrived("zigbee2mqtt/" + topic, new MqttMessage(payload.getBytes(StandardCharsets.UTF_8)));
     }
 
+    /** A copy of the app's gateway and State, the State wired to the gateway's watcher. */
+    private record Copy(MqttGateway gw, LightState state) {
+
+        void tell(String name, Change change) {
+            MqttGatewayTest.tell(gw, state, name, change);
+        }
+
+        /** Hands the house over, as a release does: the link first, then what keeps the State. */
+        void release() {
+            gw.release();
+            state.release();
+        }
+    }
+
     /** A copy of the app on the files in {@code dir}, that has just taken the house and heard which bulbs there are. */
+    private static Copy copy(java.nio.file.Path dir, List<String> sent) throws Exception {
+        MqttGateway gw = onFiles(dir, sent);
+        // The State is taken before the link, as the app does it; the bulbs were heard of since.
+        return new Copy(gw, watched(gw, dir.resolve("state.json")));
+    }
+
     private static MqttGateway onFiles(java.nio.file.Path dir, List<String> sent) throws Exception {
         Standby standby = mock(Standby.class);
         when(standby.active()).thenReturn(true);
         MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of(), 1, standby);
-        gw.setFiles(dir.resolve("orders.json").toString(), dir.resolve("map.json").toString());
+        gw.setMapFile(dir.resolve("map.json").toString());
         MqttAsyncClient client = mock(MqttAsyncClient.class);
         when(client.isConnected()).thenReturn(true);
         when(client.disconnect(anyLong())).thenReturn(mock(IMqttToken.class));
@@ -642,78 +692,134 @@ class MqttGatewayTest {
         return gw;
     }
 
-    /** Switched off while one bulb was silent: that bulb is switched off when it answers, by whichever copy hears it. */
+    /**
+     * Switched off while one bulb was silent: that bulb is switched off when it answers, by whichever copy hears it.
+     * What it should be is on the disk the moment it is decided, so a copy that crashes right then loses nothing either.
+     */
     @Test
     void anOrderABulbMissedReachesItAfterARestart(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         for (boolean crash : new boolean[] {false, true}) {
             List<String> sent = new ArrayList<>(), next = new ArrayList<>(), third = new ArrayList<>();
-            MqttGateway gw = onFiles(dir, sent);
-            hear(gw, "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
-            gw.send("Kitchen", new Change(false, null, null, null, 0.5));
-            hear(gw, "bridge/logging", FAILED_GET);
-            if (crash) {
-                Thread.sleep(MqttGateway.KEEP_AFTER_MS + 300);
-            } else {
-                gw.release();
+            Copy a = copy(dir, sent);
+            hear(a.gw(), "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
+            a.tell("Kitchen", new Change(false, null, null, null, 0.5));
+            hear(a.gw(), "bridge/logging", FAILED_GET);
+            if (!crash) {
+                a.release();
             }
-            gw.stop();
+            a.gw().stop();
 
-            MqttGateway b = onFiles(dir, next);
+            Copy b = copy(dir, next);
             assertThat(next).isEmpty();
-            hear(b, "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
+            hear(b.gw(), "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
             assertThat(next).as("crash %s", crash).singleElement().asString().startsWith("zigbee2mqtt/Kitchen 1/set").contains("OFF");
             b.release();
-            b.stop();
+            b.gw().stop();
 
             // It took it: the copy after that sends nothing.
-            MqttGateway c = onFiles(dir, third);
-            hear(c, "Kitchen 1", "{\"state\":\"OFF\"}");
+            Copy c = copy(dir, third);
+            hear(c.gw(), "Kitchen 1", "{\"state\":\"OFF\"}");
             assertThat(third).isEmpty();
-            c.stop();
+            c.gw().stop();
         }
+    }
+
+    /**
+     * The app stops between deciding and sending (a crash, the power): the copy that starts next reads what the room
+     * should be and sends it, once it has heard the bulbs still show something else.
+     */
+    @Test
+    void anOrderDecidedButNeverSentGoesOutFromTheNextCopy(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        LightState decided = new LightState();
+        decided.keepIn(dir.resolve("state.json"));
+        long now = System.currentTimeMillis();
+        // Decided, and on the disk; nothing listens that would send it.
+        decided.change(Map.of("Kitchen", new Change(false, null, null, null, 0.5)), t -> List.of("Kitchen 1", "Kitchen 2"), now);
+
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = onFiles(dir, sent);
+        LightState state = new LightState();
+        state.keepIn(dir.resolve("state.json"));
+        state.take();
+        LightWatcher watcher = new LightWatcher(gw, state, System::currentTimeMillis);
+        hear(gw, "bridge/state", "{\"state\":\"online\"}");
+        hear(gw, "Kitchen 1", "{\"state\":\"ON\",\"brightness\":200}");
+        hear(gw, "Kitchen 2", "{\"state\":\"OFF\"}");
+        assertThat(watcher.settle(now + 600)).as("too soon to tell").isEmpty();
+        assertThat(watcher.settle(now + 1600)).containsExactly("Kitchen 1");
+        assertThat(sent).singleElement().asString().startsWith("zigbee2mqtt/Kitchen 1/set").contains("OFF");
+        gw.stop();
     }
 
     /** Never a light that switches by itself: what is older than a minute goes only to a bulb silent ever since. */
     @Test
     void anOldOrderLeftByAStoppedAppGoesOnlyToABulbThatWasSilentAllAlong(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
             throws Exception {
-        java.nio.file.Path file = dir.resolve("orders.json");
-        String left = "{\"last\":{},\"left\":{\"Kitchen 1\":{\"change\":{\"on\":false},\"at\":%d}}}";
+        java.nio.file.Path file = dir.resolve("state.json");
+        String left = "{\"bulbs\":{\"Kitchen 1\":{\"on\":false,\"at\":%1$d,\"tried\":%1$d,\"tries\":0,\"owed\":true,\"left\":false}}}";
         long tenMinutes = System.currentTimeMillis() - 600_000, fiveHours = System.currentTimeMillis() - 5 * 3_600_000L;
         String on = "{\"state\":\"ON\",\"brightness\":200}";
 
         java.nio.file.Files.writeString(file, left.formatted(tenMinutes));
         List<String> sent = new ArrayList<>();
-        MqttGateway heard = onFiles(dir, sent);
-        hear(heard, "Kitchen 1", on);
+        Copy heard = copy(dir, sent);
+        hear(heard.gw(), "Kitchen 1", on);
         assertThat(sent).as("it answers: someone may have set it since").isEmpty();
-        heard.stop();
+        heard.gw().stop();
 
         java.nio.file.Files.writeString(file, left.formatted(tenMinutes));
-        MqttGateway newer = onFiles(dir, sent);
-        hear(newer, "Kitchen 1/availability", "{\"state\":\"offline\"}");
-        newer.send("Kitchen 1", new Change(null, 90, null, null, 0.5));
+        Copy newer = copy(dir, sent);
+        hear(newer.gw(), "Kitchen 1/availability", "{\"state\":\"offline\"}");
+        newer.tell("Kitchen 1", new Change(null, 90, null, null, 0.5));
         int n = sent.size();
-        hear(newer, "Kitchen 1/availability", "{\"state\":\"online\"}");
-        hear(newer, "Kitchen 1", on);
+        hear(newer.gw(), "Kitchen 1/availability", "{\"state\":\"online\"}");
+        hear(newer.gw(), "Kitchen 1", on);
         assertThat(sent).as("something newer was asked").hasSize(n).noneMatch(m -> m.contains("OFF"));
-        newer.stop();
+        newer.gw().stop();
 
         sent.clear();
         java.nio.file.Files.writeString(file, left.formatted(fiveHours));
-        MqttGateway late = onFiles(dir, sent);
-        hear(late, "Kitchen 1/availability", "{\"state\":\"offline\"}");
-        hear(late, "Kitchen 1", on);
+        Copy late = copy(dir, sent);
+        hear(late.gw(), "Kitchen 1/availability", "{\"state\":\"offline\"}");
+        hear(late.gw(), "Kitchen 1", on);
         assertThat(sent).as("hours ago").isEmpty();
-        late.stop();
+        late.gw().stop();
 
         java.nio.file.Files.writeString(file, left.formatted(tenMinutes));
-        MqttGateway silent = onFiles(dir, sent);
-        hear(silent, "Kitchen 1/availability", "{\"state\":\"offline\"}");
-        hear(silent, "Kitchen 1/availability", "{\"state\":\"online\"}");
-        hear(silent, "Kitchen 1", on);
+        Copy silent = copy(dir, sent);
+        hear(silent.gw(), "Kitchen 1/availability", "{\"state\":\"offline\"}");
+        hear(silent.gw(), "Kitchen 1/availability", "{\"state\":\"online\"}");
+        hear(silent.gw(), "Kitchen 1", on);
         assertThat(sent).singleElement().asString().startsWith("zigbee2mqtt/Kitchen 1/set").contains("OFF");
-        silent.stop();
+        silent.gw().stop();
+    }
+
+    /**
+     * The connection to the house drops while a bulb is owed its order. It used to be forgotten there; now it still
+     * goes when the bulb is heard from again, by the same rule as after a restart.
+     */
+    @Test
+    void anOrderOwedOutlastsADroppedConnection() throws Exception {
+        List<String> sent = new ArrayList<>();
+        MqttGateway gw = wired(sent);
+        LightState state = watched(gw, null);
+        try {
+            tell(gw, state, "Kitchen", new Change(false, null, null, null, 0.5));
+            hear(gw, "bridge/logging", FAILED_GET);
+            gw.connectionLost(new RuntimeException("the tunnel dropped"));
+            assertThat(state.of("Kitchen 1")).satisfies(w -> assertThat(w.owed() && w.left()).isTrue());
+            hear(gw, "bridge/devices", Zigbee2MqttTest.DEVICES);
+            hear(gw, "bridge/groups", Zigbee2MqttTest.GROUPS);
+            // What the hub kept of the bulb from before says nothing of now.
+            MqttMessage kept = new MqttMessage("{\"state\":\"OFF\"}".getBytes(StandardCharsets.UTF_8));
+            kept.setRetained(true);
+            gw.messageArrived("zigbee2mqtt/Kitchen 1", kept);
+            assertThat(sent).hasSize(1);
+            hear(gw, "Kitchen 1", "{\"state\":\"ON\"}");
+            assertThat(sent).hasSize(2).last().asString().startsWith("zigbee2mqtt/Kitchen 1/set").contains("OFF");
+        } finally {
+            gw.stop();
+        }
     }
 
     /** A theme's switch-on waits up to half a second for its colours: a release just then left the room dark. */

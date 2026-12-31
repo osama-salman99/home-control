@@ -366,20 +366,148 @@ class LightsTest {
     @Test
     void aBulbThatMissedAnOrderIsToldAgainByTheNextCopy(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
         SlowKitchen k = new SlowKitchen();
-        String file = dir.resolve("wants.json").toString();
+        String file = dir.resolve("state.json").toString();
         Lights old = new Lights(k, 30, 10);
-        old.setWantsFile(file);
+        old.setStateFile(file);
         long t = System.currentTimeMillis();
         old.scene(new Lights.SceneRequest("Kitchen", "room", "blossom"), PAGE);
         k.queue.removeIf(m -> m.getKey().equals("Kitchen 3"));
         k.landAll();
         old.release();
         Lights next = new Lights(k, 30, 10);
-        next.setWantsFile(file);
+        next.setStateFile(file);
         next.take();
         assertThat(old.settle(t + 4600)).isEmpty();
         assertThat(next.settle(t + 4600)).containsExactly("Kitchen 3");
         k.landAll();
         assertThat(next.settle(t + 8000)).isEmpty();
     }
+
+    /**
+     * The app stopped with no other copy beside it (a crash, a reboot): the one that starts next reads what the lights
+     * should be by itself, with nobody handing it the house, and goes on telling the bulb that missed its order.
+     */
+    @Test
+    void aCopyThatStartsAloneGoesOnFromTheState(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        SlowKitchen k = new SlowKitchen();
+        String file = dir.resolve("state.json").toString();
+        Lights old = new Lights(k, 30, 10);
+        old.setStateFile(file);
+        long t = System.currentTimeMillis();
+        old.scene(new Lights.SceneRequest("Kitchen", "room", "blossom"), PAGE);
+        k.queue.removeIf(m -> m.getKey().equals("Kitchen 3"));
+        k.landAll();
+        // Gone, without a word.
+        Lights next = new Lights(k, 30, 10);
+        next.setStateFile(file);
+        assertThat(next.settle(t + 4600)).containsExactly("Kitchen 3");
+        k.landAll();
+        assertThat(next.settle(t + 8000)).isEmpty();
+    }
+
+    /** A copy that starts while another has the house changes nothing in that copy's file, until it takes the house. */
+    @Test
+    void aCopyThatWaitsLeavesTheStateFileAlone(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Path file = dir.resolve("state.json");
+        Lights has = new Lights(new SlowKitchen(), 30, 10);
+        has.setStateFile(file.toString());
+        has.apply(off("Kitchen 1", "light"), PAGE);
+        String kept = java.nio.file.Files.readString(file);
+        assertThat(kept).contains("Kitchen 1");
+
+        work.osmosis.homecontrol.handover.Standby standby = org.mockito.Mockito.mock(work.osmosis.homecontrol.handover.Standby.class);
+        org.mockito.Mockito.when(standby.active()).thenReturn(false);
+        Lights waits = new Lights(new SlowKitchen(), 30, 10);
+        waits.setStandby(standby);
+        waits.setStateFile(file.toString());
+        waits.apply(off("Kitchen 2", "light"), PAGE);
+        assertThat(java.nio.file.Files.readString(file)).isEqualTo(kept);
+
+        // Its own once it takes the house: it goes on from the file, and writes it.
+        waits.take();
+        waits.apply(off("Kitchen 2", "light"), PAGE);
+        assertThat(java.nio.file.Files.readString(file)).contains("Kitchen 1").contains("Kitchen 2");
+    }
+
+    /**
+     * A copy that waits has not taken the State: it tells no bulb anything again, whichever way round it was given the
+     * file and told it waits. (With made-up lights, which are always there, a waiting copy sent its own bulbs the
+     * other copy's last orders.)
+     */
+    @Test
+    void aCopyThatWaitsSendsNothingFromTheState(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        SlowKitchen k = new SlowKitchen();
+        String file = dir.resolve("state.json").toString();
+        Lights has = new Lights(k, 30, 10);
+        has.setStateFile(file);
+        long t = System.currentTimeMillis();
+        has.scene(new Lights.SceneRequest("Kitchen", "room", "blossom"), PAGE);
+        k.queue.removeIf(m -> m.getKey().equals("Kitchen 3"));
+        k.landAll();
+        work.osmosis.homecontrol.handover.Standby standby = org.mockito.Mockito.mock(work.osmosis.homecontrol.handover.Standby.class);
+        org.mockito.Mockito.when(standby.active()).thenReturn(false);
+
+        Lights waits = new Lights(k, 30, 10);
+        waits.setStateFile(file);
+        waits.setStandby(standby);
+        assertThat(waits.settle(t + 4600)).isEmpty();
+        Lights other = new Lights(k, 30, 10);
+        other.setStandby(standby);
+        other.setStateFile(file);
+        assertThat(other.settle(t + 4600)).isEmpty();
+
+        // Until it takes the house.
+        other.take();
+        assertThat(other.settle(t + 4600)).containsExactly("Kitchen 3");
+    }
+
+    /**
+     * Switched off and, a moment later, its dimmer dragged: the level lights the bulb again, as the page means it to.
+     * The off from before used to count still, so the bulb was told off again a second later.
+     */
+    @Test
+    void aLevelRightAfterAnOffIsNotUndone() {
+        SlowKitchen k = new SlowKitchen();
+        Lights lights = new Lights(k, 30, 10);
+        long t = System.currentTimeMillis();
+        lights.apply(off("Kitchen 1", "light"), PAGE);
+        k.landAll();
+        lights.apply(new Lights.Request("Kitchen 1", "light", null, 120, null, null, null), PAGE);
+        // The bulb comes on with the level, as bulbs do.
+        k.queue.clear();
+        k.queue.add(Map.entry("Kitchen 1", new Change(true, 120, null, null, 0.5)));
+        k.landAll();
+        assertThat(lights.settle(t + 1700)).isEmpty();
+        assertThat(lights.settle(t + 5000)).isEmpty();
+        assertThat(k.queue).isEmpty();
+    }
+
+    /** Two changes decided at the same moment, from two threads: the bulbs are sent them in the order they were decided. */
+    @Test
+    void ordersGoOutInTheOrderTheyWereDecided() throws Exception {
+        List<String> order = java.util.Collections.synchronizedList(new ArrayList<>());
+        LightState state = new LightState();
+        state.listen(step -> {
+            String name = step.orders().keySet().iterator().next();
+            order.add("decided " + name + " " + state.of(name).brightness());
+            try {
+                Thread.sleep(30);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            order.add("sent " + name + " " + step.orders().get(name).brightness());
+        });
+        Thread a = new Thread(() -> state.change(Map.of("Desk", new Change(null, 10, null, null, 0.5)), List::of, 1000));
+        Thread b = new Thread(() -> state.change(Map.of("Desk", new Change(null, 20, null, null, 0.5)), List::of, 1000));
+        a.start();
+        b.start();
+        a.join();
+        b.join();
+        assertThat(order).hasSize(4);
+        // Whichever came first was sent before the other was decided, and the last one sent is what the State holds.
+        assertThat(order.get(0)).startsWith("decided");
+        assertThat(order.get(1)).isEqualTo(order.get(0).replace("decided", "sent"));
+        assertThat(order.get(3)).isEqualTo("sent Desk " + state.of("Desk").brightness());
+    }
+
 }
