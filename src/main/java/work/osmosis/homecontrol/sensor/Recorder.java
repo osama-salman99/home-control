@@ -164,17 +164,27 @@ public class Recorder implements Handover {
     /** Deletes the hours older than the days kept, and any day folder left empty. */
     @Scheduled(fixedRate = 3_600_000, initialDelay = 3_600_000)
     synchronized void prune() {
-        if (dir == null || !standby.active() || !Files.isDirectory(dir)) {
+        if (dir == null || !standby.active()) {
             return;
         }
-        long cutoff = clock.get().toEpochMilli() - keep.toMillis();
+        clearOld(dir, clock.get().toEpochMilli() - keep.toMillis(), file);
+    }
+
+    /**
+     * Deletes the hours recorded in {@code dir} that ended before {@code cutoff}, and any day folder left empty;
+     * never {@code open}, the file being written.
+     */
+    static void clearOld(Path dir, long cutoff, Path open) {
+        if (!Files.isDirectory(dir)) {
+            return;
+        }
         try (DirectoryStream<Path> days = Files.newDirectoryStream(dir, Files::isDirectory)) {
             for (Path day : days) {
                 try (Stream<Path> files = Files.list(day)) {
                     for (Path f : files.toList()) {
                         Long start = startOf(f);
                         // A file holds at most the hour it starts in.
-                        if (start != null && start / HOUR * HOUR + HOUR <= cutoff && !f.equals(file)) {
+                        if (start != null && start / HOUR * HOUR + HOUR <= cutoff && !f.equals(open)) {
                             Files.deleteIfExists(f);
                         }
                     }

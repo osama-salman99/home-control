@@ -34,6 +34,9 @@ public class OtherFeed implements Handover {
     private final Map<Integer, Recorder> recorders = new TreeMap<>();
     private final Map<Integer, History> histories = new TreeMap<>();
     private final Path dir;
+    /** Where this app recorded the feed it goes by now, while it went by the other one; null when there is one feed. */
+    private final Path before;
+    private final Standby standby;
 
     @Autowired
     public OtherFeed(SensorGateway gateway, @Value("${home.sensor.record-dir:}") String recordDir, Standby standby) {
@@ -42,12 +45,14 @@ public class OtherFeed implements Handover {
 
     OtherFeed(SensorGateway gateway, Path recordDir, Standby standby) {
         this.gateway = gateway;
+        this.standby = standby;
         this.dir = recordDir == null || !gateway.twoFeeds() ? null : folder(recordDir, gateway.drives().other());
+        this.before = dir == null ? null : folder(recordDir, gateway.drives());
         if (dir == null) {
             return;
         }
         for (int n : numbers()) {
-            Path own = n == gateway.number() ? dir : dir.resolveSibling(dir.getFileName() + "-" + n);
+            Path own = of(dir, n);
             histories.put(n, new History(own, KEEP, Instant::now));
             recorders.put(n, new Recorder(() -> gateway.beside(n), own, KEEP, Instant::now, standby));
         }
@@ -61,6 +66,11 @@ public class OtherFeed implements Handover {
     public static Path folder(Path recordDir, Feed feed) {
         Path side = Path.of("side-" + feed.word()).resolve(recordDir.getFileName());
         return recordDir.getParent() == null ? side : recordDir.getParent().resolve(side);
+    }
+
+    /** One sensor's folder: the followed sensor's is {@code first}, the others' sit beside it with their number. */
+    private Path of(Path first, int number) {
+        return number == gateway.number() ? first : first.resolveSibling(first.getFileName() + "-" + number);
     }
 
     /** Whether there is a second feed at all: not with the pretend sensor. */
@@ -105,6 +115,14 @@ public class OtherFeed implements Handover {
     @Scheduled(fixedRate = 3_600_000, initialDelay = 3_600_000)
     void prune() {
         recorders.values().forEach(Recorder::prune);
+        // What was recorded while the feeds were the other way round: nothing writes there now, so nothing else
+        // would ever clear it out.
+        if (before != null && standby.active()) {
+            long cutoff = Instant.now().toEpochMilli() - KEEP.toMillis();
+            for (int n : numbers()) {
+                Recorder.clearOld(of(before, n), cutoff, null);
+            }
+        }
     }
 
     @PreDestroy

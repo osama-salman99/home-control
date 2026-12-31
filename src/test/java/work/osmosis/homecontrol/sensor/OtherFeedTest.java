@@ -101,6 +101,31 @@ class OtherFeedTest {
         other.stop();
     }
 
+    /**
+     * After the feeds change places, the folder the app recorded beside it until then is written by nothing: its old
+     * hours are cleared out all the same, and the hours still within the month stay.
+     */
+    @Test
+    void theFolderOfTheFeedThatWasBesideItBeforeIsClearedOutToo(@TempDir Path dir) throws Exception {
+        long hour = 3_600_000, now = System.currentTimeMillis();
+        long old = (now - OtherFeed.KEEP.toMillis()) / hour * hour - 2 * hour, recent = now / hour * hour - 2 * hour;
+        List<Path> gone = new ArrayList<>(), kept = new ArrayList<>();
+        for (String sensor : List.of("sensor", "sensor-2")) {
+            Path day = java.nio.file.Files.createDirectories(dir.resolve("data/side-values").resolve(sensor).resolve("2026-01-01"));
+            gone.add(java.nio.file.Files.writeString(day.resolve(old + ".rec.gz"), "x"));
+            Path today = java.nio.file.Files.createDirectories(dir.resolve("data/side-values").resolve(sensor).resolve("2026-12-31"));
+            kept.add(java.nio.file.Files.writeString(today.resolve(recent + ".rec.gz"), "x"));
+        }
+        // The app goes by the values now, so it records the readings beside it: nothing writes side-values any more.
+        OtherFeed other = new OtherFeed(new Home(), dir.resolve("data/sensor").toString(), Standby.alone());
+        assertThat(other.feed()).isEqualTo(Feed.READINGS);
+        other.prune();
+        assertThat(gone).noneMatch(java.nio.file.Files::exists);
+        assertThat(kept).allMatch(java.nio.file.Files::exists);
+        assertThat(dir.resolve("data/side-values/sensor/2026-01-01")).as("the emptied day folder goes too").doesNotExist();
+        other.stop();
+    }
+
     @Test
     void theFolderSitsBesideTheRecordFolder() {
         assertThat(OtherFeed.folder(Path.of("data/sensor"), Feed.READINGS)).isEqualTo(Path.of("data/side-readings/sensor"));
