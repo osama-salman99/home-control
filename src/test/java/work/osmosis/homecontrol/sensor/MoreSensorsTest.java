@@ -60,6 +60,15 @@ class MoreSensorsTest {
                 dir.resolve("rooms.json").toString(), dir.resolve("sensor").toString(), 365, 7, Standby.alone());
     }
 
+    /**
+     * The moment to look back at for what was just heard. The recorder gives each message a moment of its own, a
+     * millisecond after the one before, so a handful heard within one millisecond are filed a few ahead of the clock.
+     */
+    private static long justHeard() throws InterruptedException {
+        Thread.sleep(20);
+        return Instant.now().toEpochMilli();
+    }
+
     private static void rooms(Path dir, String json) throws IOException {
         Files.writeString(dir.resolve("rooms.json"), json);
     }
@@ -118,7 +127,7 @@ class MoreSensorsTest {
     }
 
     @Test
-    void eachSensorCanBeLookedBackAt(@TempDir Path dir) {
+    void eachSensorCanBeLookedBackAt(@TempDir Path dir) throws Exception {
         Home home = new Home();
         MoreSensors sensors = sensors(home, dir);
         home.hear("status", "online");
@@ -128,7 +137,7 @@ class MoreSensorsTest {
         sensors.flush();
         assertThat(sensors.outline(2).minutes()).endsWith("1");
         assertThat(sensors.outline(3).minutes()).matches("\\.+");
-        List<MoreSensors.Moment> now = sensors.moments(2, Instant.now().toEpochMilli(), 0);
+        List<MoreSensors.Moment> now = sensors.moments(2, justHeard(), 0);
         assertThat(now).hasSize(1);
         assertThat(now.getFirst().seen().people()).containsExactly(new MoreSensors.Spot(1, 0.788, 1.62, 0, null));
         assertThat(sensors.moments(2, Instant.now().minus(Duration.ofHours(2)).toEpochMilli(), 0).getFirst().seen()).isNull();
@@ -137,7 +146,7 @@ class MoreSensorsTest {
     }
 
     @Test
-    void theHomeShowsWhatEverySensorSeesAtOnce(@TempDir Path dir) {
+    void theHomeShowsWhatEverySensorSeesAtOnce(@TempDir Path dir) throws Exception {
         Home home = new Home();
         MoreSensors sensors = sensors(home, dir);
         home.hear("status", "online");
@@ -150,7 +159,7 @@ class MoreSensorsTest {
         assertThat(sensors.live().get(2).seen()).isNull();
         // The followed sensor and the third heard nothing: the home's strip shows what the second one saw.
         assertThat(sensors.homeOutline().minutes()).endsWith("1");
-        MoreSensors.HomeMoment now = sensors.homeMoments(Instant.now().toEpochMilli(), 0).getFirst();
+        MoreSensors.HomeMoment now = sensors.homeMoments(justHeard(), 0).getFirst();
         assertThat(now.sensors()).extracting(MoreSensors.Live::number).containsExactly(1, 2, 3);
         assertThat(now.sensors().get(1).seen().people()).hasSize(1);
         assertThat(now.sensors().get(0).seen()).isNull();
