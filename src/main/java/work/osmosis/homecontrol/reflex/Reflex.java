@@ -420,7 +420,7 @@ public class Reflex implements Handover {
                 boolean same = dim != null && dim.changed() == changed;
                 dim = new Dim(start, now, lights.levels(name), changed, same ? dim.look() : lights.look(name), same ? dim.byHand() : lights.setByHand(name));
                 save();
-                log.info("{} dims to off by {}: someone is lying in it", name, end);
+                log.info("{} dims to off by {}", name, end);
             }
             dimNext = now.plusSeconds(DIM_STEP);
             if (!now.isBefore(end)) {
@@ -470,7 +470,7 @@ public class Reflex implements Handover {
                     lights.restore(name, was.look(), was.byHand() ? LightLog.Source.sensorRuleBack(why) : LightLog.Source.sensorRule(why));
                 }
                 forget();
-                log.info("{} no longer dims: {}", name, why);
+                log.info("{} no longer dims", name);
             } catch (RuntimeException e) {
                 undimWhy = why;
                 save();
@@ -699,7 +699,7 @@ public class Reflex implements Handover {
                 // Just after a start the bulbs have not said yet whether they are on: wait for them, so a lit room
                 // keeps what it shows rather than taking the level for now over it.
                 if (looks == 0) {
-                    log.info("{} on: {}; waiting to hear how its lights are first", name, why);
+                    log.info("{} on; waiting to hear how its lights are first", name);
                 }
                 retry = timer.schedule(() -> heardBack(why, looks + 1), HEAR_EVERY, TimeUnit.SECONDS);
                 owes(true);
@@ -715,7 +715,7 @@ public class Reflex implements Handover {
                 // kept until the room empties, so the rule's level does not sweep it away.
                 lastAction = Reflex.this.lastAction = new Action("on", clock.instant());
                 save();
-                log.info("{} on: {}, set by hand, left as it is", name, why);
+                log.info("{} on: set by hand, left as it is", name);
                 return true;
             }
             if (on && allOn()) {
@@ -724,7 +724,7 @@ public class Reflex implements Handover {
                 // jump for a change by hand and stop following.
                 lastAction = Reflex.this.lastAction = new Action("on", clock.instant());
                 save();
-                log.info("{} on: {}, already lit, left as it is", name, why);
+                log.info("{} on: already lit, left as it is", name);
                 return true;
             }
             if (!on && heard()) {
@@ -753,7 +753,7 @@ public class Reflex implements Handover {
                 dim = null;
                 lastAction = Reflex.this.lastAction = new Action(on ? "on" : "off", clock.instant());
                 save();
-                log.info("{} {}: {}{}", name, on ? "on" : "off", why, back ? ", " + Lights.BACK : asked ? ", " + Lights.PICKED : "");
+                log.info("{} {}{}", name, on ? "on" : "off", back ? ", " + Lights.BACK : asked ? ", " + Lights.PICKED : "");
                 return true;
             } catch (RuntimeException e) {
                 log.warn("Could not switch the {} {}: {}", name.toLowerCase(), on ? "on" : "off", e.getMessage());
@@ -962,12 +962,12 @@ public class Reflex implements Handover {
                     continue;
                 }
                 if (z.dimmed()) {
-                    log.info("{} left as it is for {}: it is dimming to off", z.name, at.why());
+                    log.info("{} left as it is: it is dimming to off", z.name);
                     continue;
                 }
                 if (lights.setByHand(z.name)) {
                     // A scene or a level picked by hand since the rule lit it: bedtime does not dim it away.
-                    log.info("{} left as it is for {}: set by hand", z.name, at.why());
+                    log.info("{} left as it is: set by hand", z.name);
                     continue;
                 }
                 String why = "the level for now changed, " + at.why();
