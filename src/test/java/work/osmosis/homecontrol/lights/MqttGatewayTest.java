@@ -23,6 +23,7 @@ import org.eclipse.paho.client.mqttv3.MqttException;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.junit.jupiter.api.Test;
 import work.osmosis.homecontrol.handover.Standby;
+import work.osmosis.homecontrol.sensor.Reading;
 
 class MqttGatewayTest {
 
@@ -93,6 +94,100 @@ class MqttGatewayTest {
 
         gw.connectionLost(new java.io.IOException("gone"));
         assertThat(gw.more(2).online()).isFalse();
+    }
+
+    /**
+     * Every sensor is heard by both feeds at once. What the app reads and whoever listens for the lights get the one
+     * that drives; the other is there to be read beside it and tells only its own listeners.
+     */
+    @Test
+    void theFeedThatDrivesIsTheOneTheAppReadsAndTheOtherIsKeptBesideIt() throws Exception {
+        Standby standby = mock(Standby.class);
+        when(standby.active()).thenReturn(true);
+        String whole = "{\"ms\":5000,\"p\":3,\"t\":[[-788,1620,-150,360],null,null]}";
+        for (String drives : List.of("values", "readings")) {
+            MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of("sensor-2"), 1, drives, standby);
+            List<String> first = new ArrayList<>();
+            List<Integer> further = new ArrayList<>(), beside = new ArrayList<>();
+            gw.watch(() -> first.add("heard"));
+            gw.watchMore(further::add);
+            gw.watchBeside(beside::add);
+            assertThat(gw.twoFeeds()).isTrue();
+            assertThat(gw.drives().word()).isEqualTo(drives);
+            for (String sensor : List.of("sensor/", "sensor-2/")) {
+                arrive(gw, sensor + "status", "online");
+            }
+            first.clear();
+            further.clear();
+            beside.clear();
+
+            // A whole reading from each sensor: only the readings feed takes it.
+            arrive(gw, "sensor/sensor/ld2450_frame/state", whole);
+            arrive(gw, "sensor-2/sensor/ld2450_frame/state", whole);
+            boolean readings = drives.equals("readings");
+            assertThat(first).as(drives).hasSize(readings ? 1 : 0);
+            assertThat(further).as(drives).hasSize(readings ? 1 : 0);
+            assertThat(beside).as(drives).isEqualTo(readings ? List.of() : List.of(1, 2));
+            assertThat(gw.sensor().tracker().targets()).as(drives).hasSize(readings ? 1 : 0);
+            assertThat(gw.more(2).tracker().targets()).as(drives).hasSize(readings ? 1 : 0);
+            assertThat(gw.beside(1).tracker().targets()).as(drives).hasSize(readings ? 0 : 1);
+            assertThat(gw.beside(2).tracker().targets()).as(drives).hasSize(readings ? 0 : 1);
+
+            // The same reading value by value: only the values feed takes it.
+            first.clear();
+            further.clear();
+            beside.clear();
+            arrive(gw, "sensor/sensor/ld2450_target-1_x/state", "-1500");
+            arrive(gw, "sensor/sensor/ld2450_target-1_y/state", "2500");
+            arrive(gw, "sensor-2/sensor/ld2450_target-1_x/state", "-1500");
+            arrive(gw, "sensor-2/sensor/ld2450_target-1_y/state", "2500");
+            assertThat(first).as(drives).hasSize(readings ? 0 : 2);
+            assertThat(further).as(drives).isEqualTo(readings ? List.of() : List.of(2, 2));
+            assertThat(beside).as(drives).isEqualTo(readings ? List.of(1, 1, 2, 2) : List.of());
+            Reading values = readings ? gw.beside(1) : gw.sensor(), others = readings ? gw.sensor() : gw.beside(1);
+            assertThat(values.tracker().targets()).extracting(Reading.Target::x).containsExactly(1.5);
+            assertThat(others.tracker().targets()).extracting(Reading.Target::x).containsExactly(0.788);
+            assertThat(gw.beside(7)).as("no such sensor").isNull();
+
+            gw.connectionLost(new java.io.IOException("gone"));
+            assertThat(gw.sensor().online()).isFalse();
+            assertThat(gw.beside(1).online()).isFalse();
+            assertThat(gw.beside(2).online()).isFalse();
+        }
+    }
+
+    /** The hub's client drops its link when a message's handling throws: nothing about the other feed may cost the lights that. */
+    @Test
+    void aFaultInWhateverFollowsTheOtherFeedStaysThere() throws Exception {
+        Standby standby = mock(Standby.class);
+        when(standby.active()).thenReturn(true);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of("sensor-2"), 1, "values", standby);
+        List<String> first = new ArrayList<>();
+        List<Integer> beside = new ArrayList<>();
+        gw.watchBeside(n -> {
+            throw new IllegalStateException("broken");
+        });
+        gw.watchBeside(beside::add);
+        gw.watch(() -> first.add("heard"));
+        arrive(gw, "sensor/sensor/ld2450_frame/state", "{\"ms\":5000,\"p\":3,\"t\":[[-788,1620,-150,360],null,null]}");
+        arrive(gw, "sensor/sensor/ld2450_target-1_x/state", "-1500");
+        assertThat(beside).as("the next listener is still told").containsExactly(1);
+        assertThat(first).as("and the feed the app goes by carries on").hasSize(1);
+    }
+
+    /** Nothing set: the app goes by the values one by one, the feed proven longest. */
+    @Test
+    void withNothingSetTheValuesDrive() throws Exception {
+        String yml = new String(getClass().getResourceAsStream("/application.yml").readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(yml).contains("drives: ${HOME_SENSOR_DRIVES:values}");
+        var param = java.util.Arrays.stream(MqttGateway.class.getConstructors())
+                .flatMap(c -> java.util.Arrays.stream(c.getParameters()))
+                .map(q -> q.getAnnotation(org.springframework.beans.factory.annotation.Value.class))
+                .filter(v -> v != null && v.value().contains("home.sensor.drives")).findFirst().orElseThrow();
+        assertThat(param.value()).isEqualTo("${home.sensor.drives:values}");
+        assertThat(work.osmosis.homecontrol.sensor.Feed.named("")).isEqualTo(work.osmosis.homecontrol.sensor.Feed.VALUES);
+        assertThat(work.osmosis.homecontrol.sensor.Feed.named("anything else")).isEqualTo(work.osmosis.homecontrol.sensor.Feed.VALUES);
+        assertThat(work.osmosis.homecontrol.sensor.Feed.named(" Readings ")).isEqualTo(work.osmosis.homecontrol.sensor.Feed.READINGS);
     }
 
     /**

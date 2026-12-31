@@ -24,6 +24,9 @@ import tools.jackson.databind.ObjectMapper;
  * saw them at one reading's x and the one before's y, over a metre off at worst; the gates came each in its own
  * second. While a radar's whole readings come, its values one by one are passed over.
  *
+ * <p>That is the {@link Feed#READINGS} feed. One made for {@link Feed#VALUES} takes the values one by one and nothing
+ * else, as if the sensor sent no whole readings: the same sensor heard both ways gives the two feeds.
+ *
  * <p>Only the readings named here are kept. The sensor also publishes its address, its radars' Bluetooth
  * addresses and its firmware; those are ignored, so they never reach the page.
  */
@@ -38,6 +41,7 @@ public final class LivingSensor {
     private static final double FAR = 12;
     /** A radar's whole reading, as the sensor's firmware names them: the tracker's and the range radar's. */
     private static final String TRACKER_WHOLE = "ld2450_frame", RANGE_WHOLE = "ld2412_frame";
+    private static final String TRACKER_TOPIC = "sensor/" + TRACKER_WHOLE + "/state", RANGE_TOPIC = "sensor/" + RANGE_WHOLE + "/state";
     /** A whole reading is a short line; anything longer is not one. */
     private static final int WHOLE_MAX = 400;
     /**
@@ -59,6 +63,7 @@ public final class LivingSensor {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final Supplier<Instant> clock;
+    private final Feed feed;
     private boolean heard;
     private boolean online;
     private Instant heardAt;
@@ -84,10 +89,19 @@ public final class LivingSensor {
     private Instant measuredAt;
 
     public LivingSensor() {
-        this(Instant::now);
+        this(Feed.READINGS);
+    }
+
+    public LivingSensor(Feed feed) {
+        this(feed, Instant::now);
     }
 
     LivingSensor(Supplier<Instant> clock) {
+        this(Feed.READINGS, clock);
+    }
+
+    LivingSensor(Feed feed, Supplier<Instant> clock) {
+        this.feed = feed;
         this.clock = clock;
     }
 
@@ -103,6 +117,10 @@ public final class LivingSensor {
      */
     public synchronized boolean accept(String topic, byte[] payload, boolean kept) {
         if (payload.length > WHOLE_MAX) {
+            return false;
+        }
+        if (feed == Feed.VALUES && (topic.equals(TRACKER_TOPIC) || topic.equals(RANGE_TOPIC))) {
+            // No part of this feed: not even a sign that the sensor was heard.
             return false;
         }
         String value = new String(payload, StandardCharsets.UTF_8).trim();

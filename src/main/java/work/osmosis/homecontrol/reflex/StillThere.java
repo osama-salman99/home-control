@@ -50,6 +50,8 @@ public class StillThere implements Handover, SmartInitializingSingleton {
     private final Standby standby;
     private final LongSupplier clock;
     private final ObjectMapper json = new ObjectMapper();
+    /** Which of the two feeds this is for, as the log says it; empty for the one the app goes by. */
+    private final String of;
     private PastRooms ahead;
 
     @Autowired
@@ -79,6 +81,12 @@ public class StillThere implements Handover, SmartInitializingSingleton {
     }
 
     StillThere(Presence presence, PastRooms.Records records, Path answers, Standby standby, LongSupplier clock) {
+        this(presence, records, answers, standby, clock, "");
+    }
+
+    /** For a feed the app does not go by ({@link SideBySide}), named {@code of} in the log; whoever made it starts it. */
+    StillThere(Presence presence, PastRooms.Records records, Path answers, Standby standby, LongSupplier clock, String of) {
+        this.of = of.isEmpty() ? "" : " (" + of + ")";
         this.presence = presence;
         this.records = records;
         this.answers = answers;
@@ -144,14 +152,14 @@ public class StillThere implements Handover, SmartInitializingSingleton {
             Presence.Snapshot then = past.presence.now();
             if (took - past.heard() > UNSEEN) {
                 presence.restingFrom(past.presence);
-                log.info("Nothing was recorded for a while: where people are starts from what the sensors say now");
+                log.info("Nothing was recorded for a while: where people are starts from what the sensors say now{}", of);
                 return;
             }
             past.through(clock.getAsLong());
             presence.goOnFrom(past.presence, then);
-            log.info("Going on from the recordings, gone through in {} ms", clock.getAsLong() - began);
+            log.info("Going on from the recordings, gone through in {} ms{}", clock.getAsLong() - began, of);
         } catch (RuntimeException e) {
-            log.warn("Could not tell from the recordings who was where", e);
+            log.warn("Could not tell from the recordings who was where{}", of, e);
         } finally {
             presence.goesOn();
         }

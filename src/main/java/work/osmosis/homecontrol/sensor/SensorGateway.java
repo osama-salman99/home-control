@@ -38,4 +38,26 @@ public interface SensorGateway {
     /** Called after another sensor's reading changes, with its number. */
     default void watchMore(IntConsumer onReading) {
     }
+
+    /** The feed {@link #sensor()} and {@link #more(int)} are taken by: the one the app goes by. */
+    default Feed drives() {
+        return Feed.READINGS;
+    }
+
+    /** Whether every sensor is also heard by the other feed ({@link #beside}); the pretend one is not. */
+    default boolean twoFeeds() {
+        return false;
+    }
+
+    /**
+     * Any sensor, the first one too, as last heard by the feed the app does not go by; null if it has never said
+     * anything, or with one feed only. Nothing that switches a light may read this.
+     */
+    default Reading beside(int number) {
+        return null;
+    }
+
+    /** Called after a sensor's reading by that other feed changes, with its number. Kept apart from every other listener. */
+    default void watchBeside(IntConsumer onReading) {
+    }
 }

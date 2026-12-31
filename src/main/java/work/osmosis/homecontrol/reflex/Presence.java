@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -272,6 +273,7 @@ public class Presence {
     private final People merged;
     private final Clock clock;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<FloorPlan.Room>> answers = new CopyOnWriteArrayList<>();
     private Instant startedAt;
     /** Whether it is still being worked out where everyone was before a restart: readings are left alone until then. */
     private boolean waiting;
@@ -1463,7 +1465,7 @@ public class Presence {
             answered = null;
             now = snapshot(clock.instant());
             if (said != null) {
-                told(said);
+                answer(said);
             }
         }
         listeners.forEach(Runnable::run);
@@ -1491,7 +1493,21 @@ public class Presence {
      * A person says where they are: in one of the three areas, or none of them (another room, or out). Each room
      * is taken to be as they say; the sensors carry on from there.
      */
-    public synchronized Snapshot told(FloorPlan.Room room) {
+    public Snapshot told(FloorPlan.Room room) {
+        Snapshot made;
+        synchronized (this) {
+            made = answer(room);
+        }
+        answers.forEach(l -> l.accept(room));
+        return made;
+    }
+
+    /** Called after a person says where they are ({@link #told}), with what they said, and with nothing held. */
+    void listenTold(Consumer<FloorPlan.Room> onAnswer) {
+        answers.add(onAnswer);
+    }
+
+    private Snapshot answer(FloorPlan.Room room) {
         Instant at = clock.instant();
         if (waiting) {
             answered = room;

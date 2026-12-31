@@ -142,6 +142,8 @@ login with the sign-in service (osmosis-auth). There is no database: the app kee
   measured, so how fast someone walks is not made up by the Wi-Fi. How much longer a reading took than the quickest
   of the last minute is kept with the recordings, so a replay goes through the same moments.
   Send one at least every second; five seconds without one and the values one by one count again.
+
+  A sensor that sends both is heard both ways at once, as two feeds: see "Two feeds side by side" below.
 - **Optional, a speaker bridge** that publishes `speaker/state` (`{"available", "name", "on", "battery", "error"}`)
   and takes `{"power": "on"|"off"}` on `speaker/set`.
 - **Optional, a laundry bridge** that publishes `laundry/<washer|dryer>/state` and takes commands on
@@ -185,6 +187,7 @@ the same way (upper case, dots and dashes as underscores).
 | `HOME_SENSOR_TOPIC` | `sensor/` | The radar sensor's ESPHome topic prefix. |
 | `HOME_MORE_SENSOR_TOPICS` | *(empty)* | Further radar sensors' prefixes, comma-separated: sensors 2, 3 and so on. Each switches the lights of the room it hangs in, once it has a place on the plan. Each sensor's room is set in `data/sensor-rooms.json`, read once at start-up: `{"1": "LIVING_ROOM", "2": "BEDROOM", "3": "KITCHEN"}`. |
 | `HOME_LIVING_ROOM_SENSOR` | `1` | The number of the sensor that hangs in the living room. The air warning goes by it, and its recordings are kept in `data/sensor`, whichever number it has. |
+| `HOME_SENSOR_DRIVES` | `values` | Which feed the app goes by: `values` (each radar value in a message of its own, timed by when it came) or `readings` (each radar frame whole, timed by the sensor's clock). The other one runs beside it and switches nothing. |
 | `HOME_PRICE_PER_KWH` | `0.30` | What a kWh costs, for the energy card. |
 | `HOME_SHARED_WITH` | *(empty)* | One other site (its origin) that may read the sensors and the lights with the visitor's login, such as a floor-plan app. Empty: none. |
 | `HOME_ALERTS_NTFY_URL` | *(empty)* | An ntfy topic's full address, used when the phone has no push sign-up. Empty: no ntfy. Anyone who knows a topic's name can read it, so pick a long random one. |
@@ -267,6 +270,32 @@ changes. A copy that waits for the house goes through the recordings before it s
 minutes without the app, anyone may have come or gone, and the first readings are the starting point. `RestartTest`
 starts the app anew at many moments of an evening and expects the very same switches: a new rule that remembers
 something needs its place there.
+
+## Two feeds side by side
+
+A sensor that sends its radars' readings whole still sends every value by itself, so the app hears each sensor two
+ways, from the same radar frames:
+
+| Feed | What is taken | Timed by | A decision after |
+|---|---|---|---|
+| `values` | each value in a message of its own | when it arrived | every value |
+| `readings` | each radar frame in one message | the sensor's own clock | every frame |
+
+The app goes by one of them (`HOME_SENSOR_DRIVES`, `values` unless set): its people, its rooms, the page and the
+lights. The other is worked out beside it by the same rules (`SideBySide`: a second `Presence` with people of its
+own) and has no way to the lights. Both are kept, so they can be scored against each other before the app is
+switched over:
+
+- `data/sensor*`: the recordings of the feed the app goes by, as always.
+- `data/side-<feed>/sensor*`: the other feed's recordings, the same layout, kept 30 days.
+- `data/side-by-side.jsonl`: a line each time what either feed says changes, such as
+  `{"at": 1798723456789, "drives": "values", "values": "nSn", "readings": "nSs", "people": {"values": 1, "readings": 1}}`:
+  living room, kitchen and bedroom as each feed has them (`S` someone seen, `s` someone held without being seen,
+  `n` nobody, `u` not known). A feed still being worked out after a restart is `null`; `"began": true` marks a
+  restart or a handover.
+
+From bulb to bulb there is one path only (the state and its watcher): two would send the same bulbs different
+orders. After a restart the other feed goes on from its own recordings, like the first.
 
 ## Licence
 

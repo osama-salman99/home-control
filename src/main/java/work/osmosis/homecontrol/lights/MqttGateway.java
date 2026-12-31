@@ -42,6 +42,7 @@ import work.osmosis.homecontrol.backup.BackupGateway;
 import work.osmosis.homecontrol.backup.BackupWifi;
 import work.osmosis.homecontrol.handover.Handover;
 import work.osmosis.homecontrol.handover.Standby;
+import work.osmosis.homecontrol.sensor.Feed;
 import work.osmosis.homecontrol.sensor.LivingSensor;
 import work.osmosis.homecontrol.sensor.Reading;
 import work.osmosis.homecontrol.sensor.SensorGateway;
@@ -257,15 +258,22 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     void setTimings(LightTimings timings) {
         this.timings = timings;
     }
-    private final LivingSensor sensor = new LivingSensor();
+    /** The feed the app goes by: what {@link #sensor()} and {@link #more(int)} give, and so what the lights follow. */
+    private final Feed drives;
+    private final LivingSensor sensor;
+    /** The same sensor by the other feed: heard and kept, read only through {@link #beside}. */
+    private final LivingSensor sensorBeside;
     private final List<Runnable> sensorListeners = new CopyOnWriteArrayList<>();
+    private final List<IntConsumer> besideListeners = new CopyOnWriteArrayList<>();
+    /** When a listener to the other feed last failed, so the log says it once a minute at most. */
+    private volatile long besideFailed;
     /** The number of the sensor above, the one the living room goes by. */
     private final int sensorNumber;
     /** The other sensors by number, each with its topic prefix. */
     private final Map<Integer, Further> further = new LinkedHashMap<>();
     private final List<IntConsumer> furtherListeners = new CopyOnWriteArrayList<>();
 
-    private record Further(String prefix, LivingSensor sensor) {
+    private record Further(String prefix, LivingSensor sensor, LivingSensor beside) {
     }
 
     private final Map<String, Machine> laundry = new ConcurrentHashMap<>();
@@ -286,6 +294,12 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     /** Said once per outage, not every fifteen seconds. */
     private volatile boolean toldUnreachable;
 
+    /** Going by the whole readings, as a sensor that sends them is taken in when nothing says otherwise. */
+    public MqttGateway(String url, String username, String password, String base, String sensorTopic, List<String> moreSensorTopics,
+                       int livingRoomSensor, Standby standby) {
+        this(url, username, password, base, sensorTopic, moreSensorTopics, livingRoomSensor, Feed.READINGS.word(), standby);
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public MqttGateway(@Value("${home.mqtt.url:}") String url,
                        @Value("${home.mqtt.username:}") String username,
@@ -293,8 +307,12 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                        @Value("${home.mqtt.base-topic:zigbee2mqtt}") String base,
                        @Value("${home.mqtt.sensor-topic:sensor/}") String sensorTopic,
                        @Value("${home.mqtt.more-sensor-topics:}") List<String> moreSensorTopics,
-                       @Value("${home.mqtt.living-room-sensor:1}") int livingRoomSensor, Standby standby) {
+                       @Value("${home.mqtt.living-room-sensor:1}") int livingRoomSensor,
+                       @Value("${home.sensor.drives:values}") String drives, Standby standby) {
         this.url = url.trim();
+        this.drives = Feed.named(drives);
+        this.sensor = new LivingSensor(this.drives);
+        this.sensorBeside = new LivingSensor(this.drives.other());
         List<String> sensors = new ArrayList<>(List.of(prefix(sensorTopic)));
         moreSensorTopics.stream().filter(t -> !t.isBlank()).map(MqttGateway::prefix).forEach(sensors::add);
         boolean known = livingRoomSensor >= 1 && livingRoomSensor <= sensors.size();
@@ -305,7 +323,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         this.SENSOR = sensors.get(sensorNumber - 1);
         for (int n = 1; n <= sensors.size(); n++) {
             if (n != sensorNumber) {
-                further.put(n, new Further(sensors.get(n - 1), new LivingSensor()));
+                further.put(n, new Further(sensors.get(n - 1), new LivingSensor(this.drives), new LivingSensor(this.drives.other())));
             }
         }
         this.standby = standby;
@@ -333,6 +351,12 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         further.forEach((number, f) -> {
             f.sensor().offline();
             furtherListeners.forEach(l -> l.accept(number));
+        });
+        sensorBeside.offline();
+        tellBeside(sensorNumber);
+        further.forEach((number, f) -> {
+            f.beside().offline();
+            tellBeside(number);
         });
     }
 
@@ -527,17 +551,27 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
 
     @Override
     public void messageArrived(String topic, MqttMessage message) {
+        // Each message goes to both feeds: first the one the app goes by, with everything that follows from it,
+        // then the other.
         if (topic.startsWith(SENSOR)) {
-            if (sensor.accept(topic.substring(SENSOR.length()), message.getPayload(), message.isRetained())) {
+            String said = topic.substring(SENSOR.length());
+            if (sensor.accept(said, message.getPayload(), message.isRetained())) {
                 sensorListeners.forEach(Runnable::run);
+            }
+            if (sensorBeside.accept(said, message.getPayload(), message.isRetained())) {
+                tellBeside(sensorNumber);
             }
             return;
         }
         for (Map.Entry<Integer, Further> e : further.entrySet()) {
             String prefix = e.getValue().prefix();
             if (topic.startsWith(prefix)) {
-                if (e.getValue().sensor().accept(topic.substring(prefix.length()), message.getPayload(), message.isRetained())) {
+                String said = topic.substring(prefix.length());
+                if (e.getValue().sensor().accept(said, message.getPayload(), message.isRetained())) {
                     furtherListeners.forEach(l -> l.accept(e.getKey()));
+                }
+                if (e.getValue().beside().accept(said, message.getPayload(), message.isRetained())) {
+                    tellBeside(e.getKey());
                 }
                 return;
             }
@@ -1293,6 +1327,49 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
     @Override
     public void watchMore(IntConsumer onReading) {
         furtherListeners.add(onReading);
+    }
+
+    @Override
+    public Feed drives() {
+        return drives;
+    }
+
+    /** With no hub set up there is no sensor to hear, by either feed. */
+    @Override
+    public boolean twoFeeds() {
+        return !url.isEmpty();
+    }
+
+    @Override
+    public Reading beside(int number) {
+        if (number == sensorNumber) {
+            return sensorBeside.reading();
+        }
+        Further f = further.get(number);
+        return f == null ? null : f.beside().reading();
+    }
+
+    @Override
+    public void watchBeside(IntConsumer onReading) {
+        besideListeners.add(onReading);
+    }
+
+    /**
+     * Whatever goes wrong with the feed the app does not go by stays there: an error thrown from here would cost the
+     * link to the hub, and with it the lights.
+     */
+    private void tellBeside(int number) {
+        for (IntConsumer l : besideListeners) {
+            try {
+                l.accept(number);
+            } catch (RuntimeException | Error e) {
+                long now = System.currentTimeMillis();
+                if (now - besideFailed > 60_000) {
+                    besideFailed = now;
+                    log.warn("The feed beside the one the app goes by could not be followed", e);
+                }
+            }
+        }
     }
 
     private void publish(String topic, String json) {

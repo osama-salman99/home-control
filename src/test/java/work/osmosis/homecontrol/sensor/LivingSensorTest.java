@@ -283,6 +283,53 @@ class LivingSensorTest {
         assertThat(s.reading().late()).isNull();
     }
 
+    /**
+     * The same sensor heard both ways: the values feed takes each value as it comes and no whole reading, the readings
+     * feed the whole readings and none of the values, from the very same messages.
+     */
+    @Test
+    void theSameMessagesGiveTwoFeeds() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-31T09:00:00Z"));
+        LivingSensor values = new LivingSensor(Feed.VALUES, now::get), readings = new LivingSensor(Feed.READINGS, now::get);
+        for (LivingSensor s : new LivingSensor[] {values, readings}) {
+            say(s, "status", "online");
+        }
+        String whole = "{\"ms\":5000,\"p\":3,\"t\":[[-788,1620,-150,360],null,null]}";
+        assertThat(say(readings, "sensor/ld2450_frame/state", whole)).isTrue();
+        assertThat(say(values, "sensor/ld2450_frame/state", whole)).as("no part of the values feed").isFalse();
+        assertThat(values.reading().tracker().targets()).isEmpty();
+        assertThat(values.reading().tracker().presence()).isFalse();
+
+        // The same radar frame value by value, a moment later, while whole readings keep coming.
+        now.set(now.get().plusMillis(12));
+        for (LivingSensor s : new LivingSensor[] {values, readings}) {
+            say(s, "sensor/ld2450_target-1_x/state", "-1500");
+            say(s, "sensor/ld2450_target-1_y/state", "2500");
+            say(s, "binary_sensor/ld2450_presence/state", "ON");
+            say(s, "sensor/ld2412_g02_still_energy/state", "87");
+        }
+        assertThat(values.reading().tracker().targets()).containsExactly(new Reading.Target(1, 1.5, 2.5, 0, null));
+        assertThat(values.reading().tracker().presence()).isTrue();
+        assertThat(values.reading().measuredAt()).as("timed by when it came").isEqualTo(now.get());
+        assertThat(values.reading().late()).isNull();
+        assertThat(readings.reading().tracker().targets()).containsExactly(new Reading.Target(1, 0.788, 1.62, -0.15, 0.36));
+        assertThat(readings.reading().measuredAt()).as("timed by the whole reading").isEqualTo(now.get().minusMillis(12));
+
+        // However long whole readings have been coming, the values feed never starts passing its values over.
+        say(values, "sensor/ld2412_frame/state", "{\"ms\":5050,\"p\":1,\"d\":[0,169],\"e\":[40,100],\"m\":" + GATES_M + ",\"s\":" + GATES_S + "}");
+        assertThat(say(values, "sensor/ld2412_g02_still_energy/state", "3")).isTrue();
+        assertThat(values.reading().range().stillGates().get(2)).isEqualTo(3);
+        assertThat(values.reading().range().presence()).isFalse();
+    }
+
+    /** A whole reading must not even count as the sensor being heard by the values feed: nothing of it is taken. */
+    @Test
+    void aWholeReadingAloneLeavesTheValuesFeedUnheard() {
+        LivingSensor values = new LivingSensor(Feed.VALUES, () -> Instant.EPOCH);
+        say(values, "sensor/ld2450_frame/state", "{\"ms\":5000,\"p\":3,\"t\":[[-788,1620,-150,360],null,null]}");
+        assertThat(values.reading()).isNull();
+    }
+
     /** All of a whole reading or none of it: a line cut short or misshapen must not leave half a reading behind. */
     @Test
     void aLineThatIsNoWholeReadingChangesNothing() {
