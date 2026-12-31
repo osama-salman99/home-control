@@ -27,7 +27,8 @@ class SelfCheckTest {
     @TempDir
     Path dir;
 
-    final Placements placements = new Placements(new ObjectMapper(), "");
+    /** Made once the sensors hang ({@link #hang}): it takes the living room's place from the home as it is then. */
+    final Placements placements;
     final Map<Integer, Placement> hangs = new HashMap<>(WALKED);
     final Random random = new Random(11);
     /** 04:00 in the example home's time, three days after the walk. */
@@ -41,6 +42,7 @@ class SelfCheckTest {
 
     SelfCheckTest() {
         hang();
+        placements = new Placements(new ObjectMapper(), "");
         placements.walked(now.minus(Duration.ofDays(3)).toEpochMilli(), WALKED.get(1), 8, 0.2, Map.of(2, WALKED.get(2), 3, WALKED.get(3)));
     }
 
