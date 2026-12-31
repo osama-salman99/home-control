@@ -52,10 +52,13 @@ public class ApiController {
     private final Access access;
     private final Laundry laundry;
     private final SceneUse used;
+    private final GuestNames names;
 
     public ApiController(Lights lights, Energy energy, Speakers speakers, Reflex reflex, Feedback feedback, AirAlert air,
                          LeftOnAlert leftOn, LightLog history, Daylight daylight, Labels labels,
-                         Occupancy occupancy, WhereAsk whereAsk, Access access, Laundry laundry, SceneUse used) {
+                         Occupancy occupancy, WhereAsk whereAsk, Access access, Laundry laundry, SceneUse used,
+                         GuestNames names) {
+        this.names = names;
         this.used = used;
         this.laundry = laundry;
         this.access = access;
@@ -238,12 +241,14 @@ public class ApiController {
 
     /**
      * Every change to the lights from {@code from} to {@code to} (ms since 1970; the last day and now when left out),
-     * newest first, each with what made it.
+     * newest first, each with what made it. A guest's change is kept under their account id; here it carries the
+     * name that account has today, or that it is a former guest's, and never the id.
      */
     @GetMapping("/api/lights/history")
     public List<LightLog.Event> lightHistory(@RequestParam(required = false) Long from, @RequestParam(required = false) Long to) {
         long now = System.currentTimeMillis();
-        return history.between(from == null ? now - 86_400_000L : from, to == null ? now : to);
+        return history.between(from == null ? now - 86_400_000L : from, to == null ? now : to).stream()
+                .map(e -> e.by() == null ? e : e.shownAs(names.name(e.by()))).toList();
     }
 
     @ExceptionHandler(Lights.Refused.class)

@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -19,7 +20,9 @@ import java.util.stream.Collectors;
  * Stands in for the login service's loopback {@code /api/me}, which the app asks about every cookie. It checks the
  * cookie's signature the way the login service does (the owner's own kind on the name "owner", the newer kind on
  * anyone else) and refuses a forged one; it answers the owner's cookie as the owner, and a guest's with the
- * privileges the owner has set here. Anyone not given anything gets a 401.
+ * privileges the owner has set here. Anyone not given anything gets a 401. Every guest has an account id
+ * ({@link #idOf}), and {@code /internal/rights?id=} says whose an id is today, the way the login service does: an id
+ * nobody holds anything under gets the same answer as one that never existed.
  */
 public final class FakeLogin implements AutoCloseable {
 
@@ -40,6 +43,7 @@ public final class FakeLogin implements AutoCloseable {
             throw new IllegalStateException(e);
         }
         server.createContext("/api/me", this::answer);
+        server.createContext("/internal/rights", this::rights);
         server.start();
     }
 
@@ -57,6 +61,30 @@ public final class FakeLogin implements AutoCloseable {
 
     void give(String user, String... privileges) {
         held.put(user, Set.of(privileges));
+    }
+
+    /** The account id of the guest called {@code user}: the same every time, shaped like the login service's. */
+    static String idOf(String user) {
+        return UUID.nameUUIDFromBytes(user.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    /** How often an id has been asked about. */
+    final java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+
+    private void rights(HttpExchange ex) throws IOException {
+        asked.incrementAndGet();
+        String query = ex.getRequestURI().getQuery();
+        String id = query != null && query.startsWith("id=") ? query.substring(3) : "";
+        String user = held.keySet().stream().filter(u -> idOf(u).equals(id)).findFirst().orElse(null);
+        String body = user == null
+                ? "{\"id\":\"" + id + "\",\"user\":null,\"owner\":false,\"privileges\":[],\"since\":0}"
+                : "{\"id\":\"" + id + "\",\"user\":\"" + user + "\",\"owner\":false,\"privileges\":["
+                        + held.get(user).stream().map(p -> "\"" + p + "\"").collect(Collectors.joining(",")) + "],\"since\":0}";
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().set("Content-Type", "application/json");
+        ex.sendResponseHeaders(200, bytes.length);
+        ex.getResponseBody().write(bytes);
+        ex.close();
     }
 
     void remove(String user) {
@@ -86,7 +114,7 @@ public final class FakeLogin implements AutoCloseable {
         if (OWNER.equals(user)) {
             body = "{\"user\":\"owner\",\"owner\":true,\"role\":\"osmosis\",\"privileges\":[\"*\"]}";
         } else if (user != null && held.containsKey(user)) {
-            body = "{\"user\":\"" + user + "\",\"owner\":false,\"role\":\"guest\",\"privileges\":["
+            body = "{\"id\":\"" + idOf(user) + "\",\"user\":\"" + user + "\",\"owner\":false,\"role\":\"guest\",\"privileges\":["
                     + held.get(user).stream().map(p -> "\"" + p + "\"").collect(Collectors.joining(",")) + "]}";
         } else {
             status = 401;

@@ -22,7 +22,14 @@ public interface Access {
     /** The person making the request now, kept so a stream that stays open can ask about them again later. */
     Holder holder();
 
-    /** The name of the guest making the request now; null for the owner, and for nobody signed in. */
+    /** What {@link #guest()} answers for a guest whose sign-in came without an account id. */
+    String NO_ID = "unknown";
+
+    /**
+     * The account id of the guest making the request now; null for the owner, and for nobody signed in. The id and
+     * not the sign-in name: whatever is kept for a person is kept under this, since a name is free again once its
+     * account is removed.
+     */
     String guest();
 
     /** One person, asked about again while their stream is open. */

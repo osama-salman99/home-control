@@ -45,9 +45,10 @@ public class LightLog implements Handover {
 
     /**
      * What made a change: {@code kind} is page, sensor, daylight, outside or light; {@code detail} says more;
-     * {@code user} is the guest who made it on the page, and null for the owner and the rules.
+     * {@code account} is the account id of the guest who made it on the page, and null for the owner and the rules.
+     * The id, never the sign-in name: a name is free again once its account is removed.
      */
-    public record Source(String kind, String detail, String user) {
+    public record Source(String kind, String detail, String account) {
         public Source(String kind, String detail) {
             this(kind, detail, null);
         }
@@ -57,7 +58,7 @@ public class LightLog implements Handover {
             return new Source("page", device);
         }
 
-        /** From the Home Control page, on this device, by this guest (null: the owner). */
+        /** From the Home Control page, on this device, by the guest with this account id (null: the owner). */
         public static Source page(String device, String guest) {
             return new Source("page", device, guest);
         }
@@ -96,22 +97,30 @@ public class LightLog implements Handover {
 
     /**
      * One line of the history. {@code target} and {@code kind} are what was asked for (a room, a bulb or all);
-     * {@code lights} the bulbs a change seen at the lights was on; {@code user} the guest who made it, left out for
-     * the owner. Fields that did not change are left out.
+     * {@code lights} the bulbs a change seen at the lights was on; {@code by} the account id of the guest who made
+     * it, left out for the owner. {@code user} is a guest's sign-in name: lines written before ids were kept hold it,
+     * no new line does, and a line on its way to the page carries the name of today there in place of the id
+     * ({@link #shownAs}). Fields that did not change are left out.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Event(long at, String source, String detail, String target, String kind, Boolean on,
-            Integer brightness, Integer warmth, String colour, String scene, List<String> lights, String user) {
+            Integer brightness, Integer warmth, String colour, String scene, List<String> lights, String user, String by) {
 
         /** A line nobody signed in made, or the owner did. */
         public Event(long at, String source, String detail, String target, String kind, Boolean on,
                      Integer brightness, Integer warmth, String colour, String scene, List<String> lights) {
-            this(at, source, detail, target, kind, on, brightness, warmth, colour, scene, lights, null);
+            this(at, source, detail, target, kind, on, brightness, warmth, colour, scene, lights, null, null);
+        }
+
+        /** This line for the page: the guest by {@code name}, their account id left out. */
+        public Event shownAs(String name) {
+            return new Event(at, source, detail, target, kind, on, brightness, warmth, colour, scene, lights, name, null);
         }
 
         boolean sameAsk(Event o) {
             return o != null && scene == null && o.scene == null && Objects.equals(source, o.source)
-                    && Objects.equals(detail, o.detail) && Objects.equals(user, o.user) && Objects.equals(target, o.target)
+                    && Objects.equals(detail, o.detail) && Objects.equals(user, o.user) && Objects.equals(by, o.by)
+                    && Objects.equals(target, o.target)
                     && Objects.equals(kind, o.kind) && Objects.equals(on, o.on) && lights == null && o.lights == null;
         }
     }
@@ -170,12 +179,12 @@ public class LightLog implements Handover {
         Event e = new Event(now.toEpochMilli(), source.kind(), source.detail(), target, kind,
                 change == null ? null : change.on(), change == null ? null : change.brightness(),
                 change == null ? null : change.warmth(), change == null ? null : change.colour(), scene, null,
-                source.user());
+                null, source.account());
         if (e.sameAsk(pending) && e.at() - pending.at() < MERGE.toMillis()) {
             pending = new Event(e.at(), e.source(), e.detail(), e.target(), e.kind(), e.on(),
                     e.brightness() != null ? e.brightness() : pending.brightness(),
                     e.warmth() != null || e.colour() != null ? e.warmth() : pending.warmth(),
-                    e.warmth() != null || e.colour() != null ? e.colour() : pending.colour(), null, null, e.user());
+                    e.warmth() != null || e.colour() != null ? e.colour() : pending.colour(), null, null, e.user(), e.by());
             keepNow();
             return;
         }

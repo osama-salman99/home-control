@@ -36,12 +36,13 @@ class PrivilegeAccessTest {
     }
 
     @Test
-    void aGuestMaySwitchTheLightsAndIsNamed() {
+    void aGuestMaySwitchTheLightsAndIsNeverKnownByTheirSignInName() {
         signIn("alice", "home-control:lights");
         assertThat(access.has(Access.LIGHTS)).isTrue();
         assertThat(access.has(Access.VIEW)).isFalse();
         assertThat(access.has(Access.EDIT)).isFalse();
-        assertThat(access.guest()).isEqualTo("alice");
+        // This sign-in carries no account id (the real ones do: GuestAccessTest). The name is no stand-in for it.
+        assertThat(access.guest()).isEqualTo(Access.NO_ID);
     }
 
     @Test

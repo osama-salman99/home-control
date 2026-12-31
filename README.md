@@ -111,6 +111,8 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   [pi/backup-lights](pi/backup-lights/README.md).
 - **Guests.** The owner may do everything; a guest with the `home-control:lights` privilege sees the lights and
   scenes only. Every other call needs `home-control:view` (to see) or `home-control:edit` (to change settings).
+  A guest's change is kept in the lights history under their account id, never their sign-in name (a name is free
+  again once its account is removed); the page asks the login service whose the id is today.
 
 ## How it works
 

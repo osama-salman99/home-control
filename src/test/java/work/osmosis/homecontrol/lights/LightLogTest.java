@@ -75,6 +75,9 @@ class LightLogTest {
         log.hear();
     }
 
+    /** A guest's account id. */
+    static final String ALICE = "3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8091a2";
+
     List<LightLog.Event> all() {
         return log.between(0, Long.MAX_VALUE);
     }
@@ -192,30 +195,48 @@ class LightLogTest {
     }
 
     @Test
-    void aGuestsChangeIsKeptWithTheirNameAndTheOwnersLineIsAsBefore() throws Exception {
-        lights.apply(new Lights.Request("Kitchen", "room", true, 40, null, null, null), LightLog.Source.page("iPhone", "alice"));
+    void aGuestsChangeIsKeptUnderTheirAccountIdAndTheOwnersLineIsAsBefore() throws Exception {
+        lights.apply(new Lights.Request("Kitchen", "room", true, 40, null, null, null), LightLog.Source.page("iPhone", ALICE));
         log.hear();
         later(Duration.ofSeconds(5));
         lights.apply(new Lights.Request("Kitchen", "room", true, 40, null, null, null), LightLog.Source.page("iPhone"));
         log.hear();
         later(Duration.ofSeconds(5));
 
-        assertThat(all()).extracting(LightLog.Event::user).containsExactly(null, "alice");
+        assertThat(all()).extracting(LightLog.Event::by).containsExactly(null, ALICE);
+        assertThat(all()).extracting(LightLog.Event::user).containsOnlyNulls();
         List<String> lines = Files.readAllLines(dir.resolve("history.jsonl"));
         assertThat(lines).hasSize(2);
-        assertThat(lines.get(0)).contains("\"user\":\"alice\"");
+        assertThat(lines.get(0)).contains("\"by\":\"" + ALICE + "\"").doesNotContain("user");
         assertThat(lines.get(1)).doesNotContain("user")
                 .isEqualTo("{\"at\":" + now.minusSeconds(5).toEpochMilli()
                         + ",\"source\":\"page\",\"detail\":\"iPhone\",\"target\":\"Kitchen\",\"kind\":\"room\",\"on\":true,\"brightness\":40}");
     }
 
     @Test
+    void aGuestsAccountIdIsStillThereAfterARestartAndALineFromBeforeIdsIsReadAsItWas() throws Exception {
+        String old = "{\"at\":" + now.minusSeconds(60).toEpochMilli()
+                + ",\"source\":\"page\",\"detail\":\"iPhone\",\"target\":\"Kitchen\",\"kind\":\"room\",\"on\":false,\"user\":\"alice\"}";
+        Files.writeString(dir.resolve("history.jsonl"), old + "\n");
+        lights.apply(new Lights.Request("Kitchen", "room", true, 40, null, null, null), LightLog.Source.page("iPhone", ALICE));
+        log.hear();
+        later(Duration.ofSeconds(5));
+
+        log = restarted();
+        assertThat(all()).extracting(LightLog.Event::by, LightLog.Event::user)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(ALICE, null), org.assertj.core.groups.Tuple.tuple(null, "alice"));
+        assertThat(Files.readAllLines(dir.resolve("history.jsonl")).get(0)).as("the old line, untouched").isEqualTo(old);
+        assertThat(all().get(0).shownAs("alice")).extracting(LightLog.Event::user, LightLog.Event::by)
+                .containsExactly("alice", null);
+    }
+
+    @Test
     void aGuestsAskIsNeverMergedIntoTheOwners() {
         lights.apply(new Lights.Request("Kitchen", "room", null, 30, null, null, null), LightLog.Source.page("iPhone"));
-        lights.apply(new Lights.Request("Kitchen", "room", null, 60, null, null, null), LightLog.Source.page("iPhone", "alice"));
+        lights.apply(new Lights.Request("Kitchen", "room", null, 60, null, null, null), LightLog.Source.page("iPhone", ALICE));
         later(Duration.ofSeconds(5));
-        assertThat(all()).extracting(LightLog.Event::user, LightLog.Event::brightness)
-                .containsExactly(org.assertj.core.groups.Tuple.tuple("alice", 60), org.assertj.core.groups.Tuple.tuple(null, 30));
+        assertThat(all()).extracting(LightLog.Event::by, LightLog.Event::brightness)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(ALICE, 60), org.assertj.core.groups.Tuple.tuple(null, 30));
     }
 
     /**

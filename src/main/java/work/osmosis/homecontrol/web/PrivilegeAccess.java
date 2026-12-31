@@ -1,6 +1,7 @@
 package work.osmosis.homecontrol.web;
 
 import eu.osmosis.auth.core.AccessRecheck;
+import eu.osmosis.auth.core.OsmosisAuthentication;
 import eu.osmosis.auth.core.Privileges;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -38,6 +39,9 @@ class PrivilegeAccess implements Access {
             return null;
         }
         // Only the owner holds everything.
-        return Privileges.has(who, Privileges.ALL) ? null : who.getName();
+        if (Privileges.has(who, Privileges.ALL)) {
+            return null;
+        }
+        return who instanceof OsmosisAuthentication signedIn ? signedIn.id().orElse(NO_ID) : NO_ID;
     }
 }

@@ -334,7 +334,7 @@ class GuestAccessTest {
     }
 
     @Test
-    void aGuestsChangeIsKeptWithTheirNameAndTheOwnersAsBefore() throws Exception {
+    void aGuestsChangeIsKeptUnderTheirAccountIdAndShownWithTheirNameOfToday() throws Exception {
         LOGIN.give("hana", "home-control:lights");
         mvc.perform(post("/api/set").cookie(FakeLogin.guest("hana")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"Kitchen\",\"kind\":\"room\",\"on\":true,\"brightness\":17}")).andExpect(status().isOk());
@@ -353,8 +353,11 @@ class GuestAccessTest {
             }
         }
         assertThat(guests).as("the guest's change in the history").isNotNull();
-        assertThat(guests.has("user")).as("the guest's line names them").isTrue();
-        assertThat(guests.path("user").stringValue()).isEqualTo("hana");
+        assertThat(guests.path("user").stringValue()).as("the guest's line, as the page gets it").isEqualTo("hana");
+        assertThat(guests.has("by")).as("the account id stays on the server").isFalse();
+        String kept = Files.readString(Path.of("build/guest-access-test-history.jsonl"));
+        assertThat(kept).as("what the history file holds").contains("\"by\":\"" + FakeLogin.idOf("hana") + "\"")
+                .doesNotContain("hana");
         assertThat(owners).as("the owner's change in the history").isNotNull();
         assertThat(owners.has("user")).as("the owner's line names nobody").isFalse();
     }

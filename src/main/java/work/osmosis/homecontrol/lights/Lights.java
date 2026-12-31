@@ -809,7 +809,7 @@ public class Lights implements Handover {
 
     /** Takes {@code n} changes from the allowance of whoever made them: a guest's own, or the shared one. */
     private void take(int n, LightLog.Source source) {
-        String guest = source == null ? null : source.user();
+        String guest = source == null ? null : source.account();
         if (guest == null) {
             shared.take(n);
             return;
