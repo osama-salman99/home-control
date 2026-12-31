@@ -14,7 +14,7 @@ import work.osmosis.homecontrol.handover.Standby;
 
 /**
  * In a room that follows the sensors, only they (and the page's own switch) turn its lights on or off. A scene, a
- * colour or a warmth picked there on the page changes the lit bulbs; a dark bulb keeps it for when it comes on.
+ * colour, a warmth or a level picked there on the page changes the lit bulbs; a dark bulb keeps it for when it comes on.
  */
 class HeldTest {
 
@@ -146,12 +146,53 @@ class HeldTest {
     }
 
     @Test
-    void thePagesDimmerLightsItAtItsOwnLevelInTheColoursKept() {
+    void thePagesDimmerIsKeptAsWellAndTheSwitchLightsItAtThatLevelInTheColoursKept() {
         lights.scene(new Lights.SceneRequest("Kitchen", "room", "tokyo"), PAGE);
-        lights.apply(new Lights.Request("Kitchen", "room", null, 50, null, null, null), PAGE);
+        assertThat(lights.apply(new Lights.Request("Kitchen", "room", null, 50, null, null, null), PAGE)).isEmpty();
+        assertThat(house.sent).as("a level lights no room the sensors switch").isEmpty();
+        assertThat(lights.view().held().get("Kitchen 1")).extracting(Held.Look::brightness, Held.Look::scene).containsExactly(50, "tokyo");
+
+        lights.apply(on("Kitchen"), PAGE);
         assertThat(house.sent).containsExactly("Kitchen 1", "Kitchen 2");
         assertThat(house.changes).extracting(Change::brightness).containsOnly(50);
         assertThat(house.changes).extracting(Change::colour).containsExactly(TOKYO.colourFor(0, 2), TOKYO.colourFor(1, 2));
+    }
+
+    /**
+     * The whole home's dimmer, dragged from bed, lit the empty kitchen and living room, and nothing switched them off
+     * again: the rule only acts when someone comes in or leaves.
+     */
+    @Test
+    void theWholeHomesDimmerLightsNoRoomTheSensorsSwitch() {
+        house.on.put("Hall 1", true);
+        lights.apply(new Lights.Request("all", "all", null, 3, null, null, null), PAGE);
+        assertThat(house.sent).as("the kitchen is dark and empty: it stays dark").containsExactly("Hall");
+        assertThat(lights.view().held().keySet()).containsExactlyInAnyOrder("Kitchen 1", "Kitchen 2");
+        assertThat(lights.view().held().get("Kitchen 1")).isEqualTo(new Held.Look(3, null, null, null, lights.view().held().get("Kitchen 1").at()));
+
+        // The rule, as someone walks in: at the level that was picked, in the warmth for the time of day.
+        lights.apply(new Lights.Request("Kitchen", "room", true, 254, 300, null, null), RULE);
+        assertThat(house.sent).containsExactly("Hall", "Kitchen");
+        assertThat(house.changes.get(1)).isEqualTo(new Change(true, 3, 300, null, Lights.FADE));
+        assertThat(lights.view().held()).as("used once").isEmpty();
+    }
+
+    @Test
+    void aLevelGoesToTheLitBulbsAndTheDarkOnesKeepIt() {
+        house.on.put("Kitchen 1", true);
+        lights.apply(new Lights.Request("Kitchen", "room", null, 50, null, null, null), PAGE);
+        assertThat(house.sent).containsExactly("Kitchen 1");
+        assertThat(house.changes.get(0).on()).as("a level, not a switch").isNull();
+        assertThat(lights.view().held().keySet()).containsExactly("Kitchen 2");
+    }
+
+    @Test
+    void theRulesOwnLevelIsNotHeldBack() {
+        // The rule dimming a room it lit (bedtime, the bedroom's 30 minutes) is no pick on the page.
+        house.on.put("Kitchen 1", true);
+        lights.apply(new Lights.Request("Kitchen", "room", null, 50, null, null, null), RULE);
+        assertThat(house.sent).containsExactly("Kitchen");
+        assertThat(lights.view().held()).isEmpty();
     }
 
     @Test

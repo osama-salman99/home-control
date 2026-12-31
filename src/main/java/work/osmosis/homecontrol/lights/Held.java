@@ -23,8 +23,8 @@ import work.osmosis.homecontrol.handover.Standby;
 
 /**
  * What each dark bulb is to show when it next comes on. In a room that follows the sensors only they switch the
- * lights: a scene, a colour or a warmth picked there on the page changes the bulbs that are lit, and a dark bulb
- * keeps it here instead of lighting up for nobody. Whatever switches the bulb on next (the rule as someone walks in,
+ * lights: a scene, a colour, a warmth or a level picked there on the page changes the bulbs that are lit, and a dark
+ * bulb keeps it here instead of lighting up for nobody. Whatever switches the bulb on next (the rule as someone walks in,
  * the page's own switch) lights it in that look. Kept for {@link #KEEP}: a pick made in the afternoon does not light
  * the bedroom bright at night.
  */

@@ -39,9 +39,10 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
     light changed from bed gets 30 minutes again. Getting up before the end brings the light back as it was; someone else
     walking in only stops it where it is. The room's tile says how long is left. Sitting still on the bed counts as lying,
     since the sensors cannot tell the two apart.
-  - **Only the sensors switch a room on Auto** (and the page's own power button). A scene, a colour or a warmth picked
-    for such a room changes the bulbs that are lit; a dark bulb keeps it for up to four hours and comes on in it the next
-    time anything switches it on. The room says so beside "Off" ("Tokyo next"), and the scene stays ringed.
+  - **Only the sensors switch a room on Auto** (and the page's own power button). A scene, a colour, a warmth or a
+    brightness picked for such a room, or for the whole home, changes the bulbs that are lit; a dark bulb keeps it for up
+    to four hours and comes on in it the next time anything switches it on. The room says so beside "Off" ("Tokyo next",
+    "40% next"), and the scene stays ringed.
 - **Time of day.** A room the sensor switches on comes on at the level for the part of the day: full by day, less
   in the evening, just enough to find your way at night. Day follows the sun when the home's location is known,
   otherwise the clock.

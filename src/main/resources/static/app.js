@@ -201,9 +201,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   var asked = [];
   // The scene just tapped in each room, shown as picked until the bulbs say which one they are showing.
   var picked = {};
-  // In a room that follows the sensors only they switch the lights: a scene, a colour or a warmth picked there changes
-  // the lit bulbs, and a dark bulb keeps it for when it comes on. What was just picked for each dark bulb, shown at
-  // once until the app says what it keeps (house.held).
+  // In a room that follows the sensors only they switch the lights: a scene, a colour, a warmth or a level picked there
+  // changes the lit bulbs, and a dark bulb keeps it for when it comes on. What was just picked for each dark bulb, shown
+  // at once until the app says what it keeps (house.held).
   var keptAsked = {};
   var HOLD_MS = 1500;
   var SEND_EVERY_MS = 150;
@@ -384,6 +384,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function keptChip(t) {
     var ls = t.members.map(lightNamed).filter(Boolean).map(effective).filter(function (l) { return l.kept && !l.on && l.online !== false; });
     if (!ls.length) { return ''; }
+    // Only a level kept (the dimmer): it comes on in the light for the time of day, at that level.
+    if (ls.every(function (l) { return l.kept.warmth == null && l.kept.colour == null && !l.kept.scene; })) {
+      var levels = ls.map(function (l) { return l.kept.brightness; }).filter(function (b) { return b != null; });
+      return levels.length && levels.every(function (b) { return b === levels[0]; }) ? tag(pct(levels[0]) + ' next') : '';
+    }
     var id = keptScene(t), names = [];
     ls.forEach(function (l) { var n = colourName(l); if (names.indexOf(n) < 0) { names.push(n); } });
     var text = id && scene(id) ? scene(id).name : names.length === 1 ? names[0] : names.length === 2 ? names[0] + ' and ' + names[1].toLowerCase() : 'Mixed colours';
@@ -885,15 +890,19 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function change(target, change, hold) {
     var entry = { names: target.members, change: change, until: hold ? Infinity : Date.now() + HOLD_MS };
     asked = asked.filter(function (a) { return a.until >= Date.now(); });
-    if ((change.warmth != null || change.colour != null) && change.on !== false) {
-      // The dark bulbs of a room that follows the sensors keep the look; nothing lights.
+    var looks = (change.warmth != null || change.colour != null) && change.on !== false;
+    // The dimmer alone: a level and nothing else.
+    var dims = !looks && change.on == null && change.brightness != null;
+    if (looks || dims) {
+      // The dark bulbs of a room that follows the sensors keep the look or the level; nothing lights.
       var wait = target.members.filter(keeps);
       if (wait.length) {
         var keepUntil = Date.now() + HOLD_MS * 2;
         wait.forEach(function (n) {
           var was = keptBy(n);
-          keptAsked[n] = { until: keepUntil, look: { brightness: change.brightness != null ? change.brightness : was ? was.brightness : null,
-            warmth: change.warmth != null ? change.warmth : null, colour: change.colour || null, scene: null } };
+          keptAsked[n] = { until: keepUntil, look: dims ? Object.assign({}, was || {}, { brightness: change.brightness })
+            : { brightness: change.brightness != null ? change.brightness : was ? was.brightness : null,
+              warmth: change.warmth != null ? change.warmth : null, colour: change.colour || null, scene: null } };
         });
         entry.names = target.members.filter(function (n) { return wait.indexOf(n) < 0; });
         setTimeout(render, HOLD_MS * 2 + 50);

@@ -38,8 +38,8 @@ import work.osmosis.homecontrol.handover.Standby;
  * {@link LightWatcher} makes the bulbs match it.
  *
  * <p>In a room that follows the sensors, only they and the page's own switch turn a light on or off. A scene, a
- * colour or a warmth picked there on the page changes the bulbs that are lit; a dark bulb keeps it ({@link Held})
- * and comes on in it the next time anything switches it on.
+ * colour, a warmth or a level (the dimmer) picked there on the page changes the bulbs that are lit; a dark bulb keeps
+ * it ({@link Held}) and comes on in it the next time anything switches it on.
  */
 @Service
 public class Lights implements Handover {
@@ -582,8 +582,8 @@ public class Lights implements Handover {
 
     /**
      * Checks the request and sends it, kept in the history as made by {@code source}; returns the names it went to.
-     * A warmth or a colour picked on the page for a room the sensors switch goes to its lit bulbs only: the dark ones
-     * keep it. A bulb switched on while it keeps a look comes on in that look.
+     * A warmth, a colour or a level picked on the page for a room the sensors switch goes to its lit bulbs only: the dark
+     * ones keep it. A bulb switched on while it keeps a look comes on in that look.
      */
     public List<String> apply(Request r, LightLog.Source source) {
         House house = connected();
@@ -592,9 +592,11 @@ public class Lights implements Handover {
         long now = clock.getAsLong();
         boolean page = source != null && "page".equals(source.kind());
         boolean look = (change.warmth() != null || change.colour() != null) && !Boolean.FALSE.equals(change.on());
-        // The page's dimmer lights a dark bulb as well: that is how the bulbs take a level. A rule's new level for a
-        // lit room switches nothing on here.
-        boolean lights = Boolean.TRUE.equals(change.on()) || page && change.on() == null && change.brightness() != null;
+        // The page's dimmer: a level and nothing else. It lights a dark bulb as well, which is how the bulbs take a level,
+        // except in a room the sensors switch: there the whole home's dimmer lit every empty room. A rule's new level
+        // for a lit room switches nothing on here.
+        boolean dims = page && change.on() == null && change.brightness() != null;
+        boolean lights = Boolean.TRUE.equals(change.on()) || dims;
         Map<String, Held.Look> kept = lights || look ? heldNow(house, now) : Map.of();
         Map<String, Change> out = new LinkedHashMap<>();
         Map<String, Held.Look> wait = new LinkedHashMap<>();
@@ -605,9 +607,9 @@ public class Lights implements Handover {
         for (String t : targets) {
             Room room = house.room(t);
             List<String> bulbs = Scenes.present(house, room != null ? room.lights() : List.of(t));
-            List<String> dark = look && looksOnly(source, house, t) ? bulbs.stream().filter(n -> !lit(house, n, now)).toList() : List.of();
+            List<String> dark = (look || dims) && looksOnly(source, house, t) ? bulbs.stream().filter(n -> !lit(house, n, now)).toList() : List.of();
             if (!dark.isEmpty()) {
-                // Only the sensors switch this room: its lit bulbs change, its dark ones keep the look for later.
+                // Only the sensors switch this room: its lit bulbs change, its dark ones keep the look or level for later.
                 for (String n : bulbs) {
                     if (dark.contains(n)) {
                         wait.put(n, new Held.Look(change.brightness(), fit(change, house, n).warmth(), change.colour(), null, now));
