@@ -231,6 +231,34 @@ class LivingSensorTest {
         assertThat(s.reading().tracker().presence()).isFalse();
     }
 
+    /** A number no int, long or double can hold is skipped like any other line that is not a reading: nothing is thrown. */
+    @Test
+    void aNumberTooLargeToHoldIsSkipped() {
+        LivingSensor s = new LivingSensor(() -> Instant.EPOCH);
+        say(s, "status", "online");
+        String huge = "9".repeat(330);
+        // The flags must fit: without them the reading says nothing, so none of it is taken.
+        assertThat(say(s, "sensor/ld2450_frame/state", "{\"ms\":1000,\"p\":99999999999,\"t\":[[-788,1620,-150,360],null,null]}")).isFalse();
+        assertThat(s.reading().tracker().targets()).isEmpty();
+        assertThat(say(s, "sensor/ld2412_frame/state",
+                "{\"ms\":1000,\"p\":99999999999,\"d\":[0,169],\"e\":[40,100],\"m\":" + GATES_M + ",\"s\":" + GATES_S + "}")).isFalse();
+        assertThat(s.reading().range().stillDistance()).isNull();
+
+        // A clock that cannot be read: the reading is taken, and simply tells no time.
+        assertThat(say(s, "sensor/ld2450_frame/state", "{\"ms\":99999999999999999999,\"p\":3,\"t\":[[-788,1620,-150,360],null,null]}")).isTrue();
+        assertThat(s.reading().tracker().targets()).containsExactly(new Reading.Target(1, 0.788, 1.62, -0.15, 0.36));
+        assertThat(s.reading().late()).isNull();
+
+        // A position that far away is no position, as with any other beyond the radar's reach.
+        assertThat(say(s, "sensor/ld2450_frame/state", "{\"ms\":1200,\"p\":3,\"t\":[[" + huge + ",1620,-150,360],null,null]}")).isTrue();
+        assertThat(s.reading().tracker().targets()).isEmpty();
+        // The range radar's reading may be 400 bytes at most, so no number in it can outgrow a double; its clock can still be unreadable.
+        assertThat(say(s, "sensor/ld2412_frame/state",
+                "{\"ms\":99999999999999999999,\"p\":1,\"d\":[0,99999999999999999999],\"e\":[40,100],\"m\":" + GATES_M + ",\"s\":" + GATES_S + "}")).isTrue();
+        assertThat(s.reading().range().stillDistance()).as("further than the radar reaches").isNull();
+        assertThat(s.reading().range().stillEnergy()).isEqualTo(100);
+    }
+
     @Test
     void theRangeRadarsWholeReadingIsTakenInOneStep() {
         LivingSensor s = new LivingSensor(() -> Instant.EPOCH);

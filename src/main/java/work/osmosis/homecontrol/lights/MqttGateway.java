@@ -549,8 +549,33 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
         unreachable(cause);
     }
 
+    /**
+     * Nothing a device sends, and no fault in what follows from it, may be thrown out of here: the hub's client
+     * answers an error by closing the connection, and a message the hub stores would close it again on every
+     * reconnect, with no light control meanwhile. The message is skipped and the fault logged (its topic and kind,
+     * never what it said), at most once a minute.
+     */
     @Override
     public void messageArrived(String topic, MqttMessage message) {
+        try {
+            arrived(topic, message);
+        } catch (RuntimeException e) {
+            skipped++;
+            long now = System.currentTimeMillis();
+            if (now - skippedSaidAt >= 60_000) {
+                StackTraceElement[] at = e.getStackTrace();
+                log.warn("Skipped a message on {} that could not be handled: {} at {} ({} skipped since the last such line)",
+                        topic, e.getClass().getSimpleName(), at.length > 0 ? at[0] : "?", skipped);
+                skippedSaidAt = now;
+                skipped = 0;
+            }
+        }
+    }
+
+    private int skipped;
+    private long skippedSaidAt;
+
+    private void arrived(String topic, MqttMessage message) {
         // Each message goes to both feeds: first the one the app goes by, with everything that follows from it,
         // then the other.
         if (topic.startsWith(SENSOR)) {

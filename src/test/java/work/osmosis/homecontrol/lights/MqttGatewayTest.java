@@ -979,4 +979,32 @@ class MqttGatewayTest {
         assertThat(later.house().light("Kitchen 1").signal()).isNull();
         later.stop();
     }
+
+    /**
+     * Whatever a device sends, the line to the hub stays up: an error thrown out of here makes the hub's client close
+     * the connection, and a message the hub stores would close it again on every reconnect.
+     */
+    @Test
+    void aMessageThatCannotBeReadNeverThrows() {
+        Standby standby = mock(Standby.class);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/", List.of("sensor-2"), 1, standby);
+        String huge = "9".repeat(330);
+        for (String sensor : List.of("sensor/", "sensor-2/")) {
+            arrive(gw, sensor + "sensor/ld2450_frame/state", "{\"ms\":1000,\"p\":99999999999,\"t\":[null,null,null]}");
+            arrive(gw, sensor + "sensor/ld2450_frame/state", "{\"ms\":99999999999999999999,\"p\":0,\"t\":[null,null,null]}");
+            arrive(gw, sensor + "sensor/ld2450_frame/state", "{\"ms\":1000,\"p\":0,\"t\":[[" + huge + ",1,1,1],null,null]}");
+        }
+        // The same from a bulb, a machine, the speaker and the backup network.
+        arrive(gw, "zigbee2mqtt/Kitchen 1", "{\"state\":\"ON\",\"brightness\":99999999999,\"color_temp\":" + huge
+                + ",\"color\":{\"x\":" + huge + ",\"y\":" + huge + "}}");
+        arrive(gw, "laundry/washer/state", "{\"available\":true,\"state\":\"running\",\"minutesLeft\":99999999999}");
+        arrive(gw, MqttGateway.SPEAKER_STATE, "{\"available\":true,\"volume\":" + huge + "}");
+        arrive(gw, MqttGateway.BACKUP_STATE, "{\"on\":true,\"until\":" + huge + ",\"joined\":99999999999999999999}");
+        // And one that throws for a reason nobody thought of yet: a listener that fails.
+        gw.watch(() -> {
+            throw new IllegalStateException("a listener failed");
+        });
+        arrive(gw, "sensor/binary_sensor/ld2450_presence/state", "ON");
+        gw.stop();
+    }
 }

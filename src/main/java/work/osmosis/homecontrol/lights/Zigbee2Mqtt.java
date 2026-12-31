@@ -1,5 +1,6 @@
 package work.osmosis.homecontrol.lights;
 
+import work.osmosis.homecontrol.Numbers;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -258,13 +259,13 @@ public final class Zigbee2Mqtt {
             if (s != null) {
                 String st = s.path("state").asString("");
                 on = st.equalsIgnoreCase("ON") ? Boolean.TRUE : st.equalsIgnoreCase("OFF") ? Boolean.FALSE : null;
-                brightness = s.path("brightness").isNumber() ? s.path("brightness").asInt() : null;
-                warmth = s.path("color_temp").isNumber() ? s.path("color_temp").asInt() : null;
+                brightness = Numbers.intOf(s.path("brightness"));
+                warmth = Numbers.intOf(s.path("color_temp"));
                 mode = s.path("color_mode").isString() ? s.path("color_mode").asString() : null;
                 JsonNode c = s.path("color");
-                if (c.path("x").isNumber() && c.path("y").isNumber()) {
-                    x = c.path("x").asDouble();
-                    y = c.path("y").asDouble();
+                if (Numbers.doubleOf(c.path("x")) != null && Numbers.doubleOf(c.path("y")) != null) {
+                    x = Numbers.doubleOf(c.path("x"));
+                    y = Numbers.doubleOf(c.path("y"));
                 }
                 if (!"color_temp".equals(mode) && x != null) {
                     shade = Colours.fromBulb(x, y, Colours.gamut(b.vendor()));
@@ -349,8 +350,8 @@ public final class Zigbee2Mqtt {
                 || change.warmth() != null && !dark.stream().allMatch(n -> holdsWarmth(n, change.warmth()));
         // Only when the change gives the level: a plain switch-on brings back the level the bulb had.
         boolean level = change.brightness() != null && dark.stream().anyMatch(n -> {
-            JsonNode b = states.get(n).path("brightness");
-            return !b.isNumber() || b.asInt() > LOWEST && !near(b.asInt(), change.brightness());
+            Integer b = Numbers.intOf(states.get(n).path("brightness"));
+            return b == null || b > LOWEST && !near(b, change.brightness());
         });
         if (!shade && !level) {
             return Map.of();
@@ -393,8 +394,8 @@ public final class Zigbee2Mqtt {
         }
         List<String> out = new ArrayList<>();
         if (names.stream().anyMatch(n -> {
-            JsonNode b = states.get(n).path("brightness");
-            return !b.isNumber() || !near(b.asInt(), brightness);
+            Integer b = Numbers.intOf(states.get(n).path("brightness"));
+            return b == null || !near(b, brightness);
         })) {
             out.add("{\"state\":null,\"brightness\":" + brightness + ",\"transition\":0}");
         }
@@ -435,14 +436,14 @@ public final class Zigbee2Mqtt {
      */
     private boolean holdsWarmth(String bulb, int warmth) {
         JsonNode s = states.get(bulb);
-        if (s == null || !s.path("color_temp").isNumber()) {
+        if (s == null || Numbers.intOf(s.path("color_temp")) == null) {
             return false;
         }
         String mode = s.path("color_mode").asString("");
         if (!mode.isEmpty() && !mode.equals("color_temp")) {
             return false;
         }
-        int held = s.path("color_temp").asInt();
+        int held = Numbers.intOf(s.path("color_temp"));
         Bulb b = bulbs.get(bulb);
         return held == warmth || b != null && (warmth > b.warmthMax() && held >= b.warmthMax() - LIMIT_OFF_BY
                 || warmth < b.warmthMin() && held <= b.warmthMin() + LIMIT_OFF_BY);

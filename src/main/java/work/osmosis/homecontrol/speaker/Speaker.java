@@ -1,5 +1,6 @@
 package work.osmosis.homecontrol.speaker;
 
+import work.osmosis.homecontrol.Numbers;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -29,7 +30,8 @@ public record Speaker(boolean available, String name, boolean on, Integer batter
     }
 
     private static Integer percent(JsonNode n) {
-        return n.isNumber() ? Math.max(0, Math.min(100, n.asInt())) : null;
+        Integer v = Numbers.intOf(n);
+        return v == null ? null : (Integer) Math.max(0, Math.min(100, v));
     }
 
     /** The same speaker, while the Pi can't be heard. */

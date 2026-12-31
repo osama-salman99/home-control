@@ -1,5 +1,6 @@
 package work.osmosis.homecontrol.sensor;
 
+import work.osmosis.homecontrol.Numbers;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -232,7 +233,7 @@ public final class LivingSensor {
      */
     private boolean tracker(String value) {
         JsonNode f = parsed(value);
-        if (f == null || !f.path("p").isIntegralNumber() || !f.path("t").isArray() || f.path("t").size() != TARGETS) {
+        if (f == null || !f.path("p").isIntegralNumber() || Numbers.intOf(f.path("p")) == null || !f.path("t").isArray() || f.path("t").size() != TARGETS) {
             return false;
         }
         Double[][] next = new Double[TARGETS][4];
@@ -260,7 +261,7 @@ public final class LivingSensor {
                 changed |= put(targets[i], k, next[i][k]);
             }
         }
-        int p = f.path("p").asInt();
+        int p = Numbers.intOf(f.path("p"));
         changed |= trackerPresence != ((p & SOMEONE) != 0) || trackerMoving != ((p & MOVING) != 0) || trackerStill != ((p & STILL) != 0);
         trackerPresence = (p & SOMEONE) != 0;
         trackerMoving = (p & MOVING) != 0;
@@ -281,7 +282,7 @@ public final class LivingSensor {
      */
     private boolean range(String value) {
         JsonNode f = parsed(value);
-        if (f == null || !f.path("p").isIntegralNumber() || !numbers(f.path("d"), 2) || !numbers(f.path("e"), 2)
+        if (f == null || !f.path("p").isIntegralNumber() || Numbers.intOf(f.path("p")) == null || !numbers(f.path("d"), 2) || !numbers(f.path("e"), 2)
                 || !numbers(f.path("m"), GATES) || !numbers(f.path("s"), GATES)) {
             return false;
         }
@@ -296,7 +297,7 @@ public final class LivingSensor {
             changed |= put(move, i, percent(number(f.path("m").get(i))));
             changed |= put(still, i, percent(number(f.path("s").get(i))));
         }
-        int p = f.path("p").asInt();
+        int p = Numbers.intOf(f.path("p"));
         changed |= rangePresence != ((p & SOMEONE) != 0) || rangeMoving != ((p & MOVING) != 0) || rangeStill != ((p & STILL) != 0);
         rangePresence = (p & SOMEONE) != 0;
         rangeMoving = (p & MOVING) != 0;
@@ -330,7 +331,7 @@ public final class LivingSensor {
     }
 
     private static Double number(JsonNode n) {
-        return n.isNumber() && Double.isFinite(n.asDouble()) ? n.asDouble() : null;
+        return Numbers.doubleOf(n);
     }
 
     /**
@@ -339,10 +340,11 @@ public final class LivingSensor {
      * when the reading tells no time.
      */
     private Long over(JsonNode ms, long now) {
-        if (!ms.isIntegralNumber() || ms.asLong() < 0) {
+        Long sent = ms.isIntegralNumber() ? Numbers.longOf(ms) : null;
+        if (sent == null || sent < 0) {
             return null;
         }
-        long gap = now - ms.asLong(), quickest = Math.min(gapNow, gapBefore);
+        long gap = now - sent, quickest = Math.min(gapNow, gapBefore);
         if (quickest == Long.MAX_VALUE || Math.abs(gap - quickest) > CLOCK_JUMP_MS) {
             gapNow = gap;
             gapBefore = Long.MAX_VALUE;

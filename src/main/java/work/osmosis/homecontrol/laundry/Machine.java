@@ -1,5 +1,6 @@
 package work.osmosis.homecontrol.laundry;
 
+import work.osmosis.homecontrol.Numbers;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -102,7 +103,7 @@ public record Machine(String id, boolean available, String state, String phase, 
             if (state == null || !STATES.contains(state)) {
                 state = "ready";
             }
-            Integer left = n.path("minutesLeft").isNumber() ? Math.max(0, Math.min(24 * 60, n.path("minutesLeft").asInt())) : null;
+            Integer left = whole(n, "minutesLeft", 24 * 60);
             Long finishAt = left != null && (state.equals("running") || state.equals("paused")) ? now + left * 60_000L : null;
             return new Machine(id, true, state, text(n, "phase"), text(n, "program"), left,
                     n.path("remoteStart").asBoolean(false), text(n, "error"), finishAt, detail(id, n), null, null, null,
@@ -218,7 +219,8 @@ public record Machine(String id, boolean available, String state, String phase, 
     }
 
     private static Integer whole(JsonNode n, String field, int most) {
-        return n.path(field).isNumber() ? Math.max(0, Math.min(most, n.path(field).asInt())) : null;
+        Integer v = Numbers.intOf(n.path(field));
+        return v == null ? null : (Integer) Math.max(0, Math.min(most, v));
     }
 
     private static String text(JsonNode n, String field) {

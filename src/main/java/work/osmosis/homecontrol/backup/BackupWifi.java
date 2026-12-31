@@ -1,5 +1,6 @@
 package work.osmosis.homecontrol.backup;
 
+import work.osmosis.homecontrol.Numbers;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
@@ -40,7 +41,8 @@ public class BackupWifi {
         }
 
         private static Long seconds(JsonNode n) {
-            return n.isIntegralNumber() && n.longValue() > 0 ? n.longValue() : null;
+            Long v = n.isIntegralNumber() ? Numbers.longOf(n) : null;
+            return v != null && v > 0 ? v : null;
         }
     }
 
