@@ -46,7 +46,7 @@ final class Creep {
 
     private final Map<Integer, Held> slots = new HashMap<>();
 
-    /** The reading with every target that crept away put back; {@code t} is when it was heard (ms). */
+    /** The reading with every target that crept away put back; {@code t} is when its tracker measured it (ms). */
     synchronized Reading of(Reading r, long t) {
         if (r.tracker() == null || r.range() == null || r.range().stillGates() == null || r.range().gate() <= 0) {
             slots.clear();
@@ -88,7 +88,7 @@ final class Creep {
             }
         }
         return changed ? new Reading(r.online(), r.heardAt(), new Reading.Tracker(r.tracker().presence(), r.tracker().moving(),
-                r.tracker().still(), List.copyOf(out)), r.range(), r.air(), r.late()) : r;
+                r.tracker().still(), List.copyOf(out)), r.range(), r.air(), r.late(), r.measuredAt()) : r;
     }
 
     /** Whether the range radar feels someone about this far off, moving, or still past the gates that always feel something. */

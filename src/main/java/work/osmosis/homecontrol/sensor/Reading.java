@@ -1,5 +1,7 @@
 package work.osmosis.homecontrol.sensor;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.time.Instant;
 import java.util.List;
 
@@ -15,12 +17,27 @@ import java.util.List;
  * @param heardAt when anything last came from it
  * @param late    milliseconds the tracker's last whole reading took longer to get here than the quickest of the last
  *                minute, by the sensor's own clock: 0 when it was on time, null when the sensor sends no whole readings
+ * @param measuredAt when the tracker measured the people it holds, on our clock: its last whole reading's moment by
+ *                the sensor's own clock, so a reading held up on the way still counts for the moment it was taken,
+ *                and readings that get here in a bunch are as far apart as they were measured. Never after
+ *                {@code heardAt}; the same as it from a sensor with no clock of its own
  */
-public record Reading(boolean online, Instant heardAt, Tracker tracker, Range range, Air air, Double late) {
+public record Reading(boolean online, Instant heardAt, Tracker tracker, Range range, Air air, Double late,
+                      @JsonIgnore Instant measuredAt) {
+
+    public Reading {
+        measuredAt = measuredAt == null || heardAt != null && measuredAt.isAfter(heardAt) ? heardAt : measuredAt;
+    }
 
     /** From a sensor that sends its values one by one, with no time of its own. */
     public Reading(boolean online, Instant heardAt, Tracker tracker, Range range, Air air) {
-        this(online, heardAt, tracker, range, air, null);
+        this(online, heardAt, tracker, range, air, null, heardAt);
+    }
+
+    /** As a recording keeps it: measured that much ({@code late}) before it was heard. */
+    public Reading(boolean online, Instant heardAt, Tracker tracker, Range range, Air air, Double late) {
+        this(online, heardAt, tracker, range, air, late,
+                heardAt == null || late == null ? heardAt : heardAt.minusMillis(Math.round(late)));
     }
 
     /** One person the tracker follows: which of its three slots, where, how fast, how sure (the cell size). */

@@ -29,6 +29,8 @@ import java.util.zip.GZIPInputStream;
  * <p>Files that start with more than {@link #LATE} values (since the tracker's readings come whole, 2026-12-31) also
  * tell one message from the next: everything a message changed has one moment, and the next message a later one
  * ({@link Recording#whole()}). In the files before, two messages heard in the same millisecond look like one.
+ * {@link #LATE} is how much later than usual the tracker's reading was heard, so playing back, it counts for the
+ * moment it was measured ({@link Reading#measuredAt}), as it did live.
  */
 public final class SensorLog {
 
@@ -105,7 +107,7 @@ public final class SensorLog {
                         decimal(v[MOVING_DISTANCE]), decimal(v[STILL_DISTANCE]), whole(v[MOVE_ENERGY]), whole(v[STILL_ENERGY]),
                         Float.isNaN(v[GATE]) ? 0.75 : round(v[GATE]), move, still),
                 new Reading.Air(decimal(v[CO2]), decimal(v[TEMPERATURE]), decimal(v[HUMIDITY]), decimal(v[LIGHT])),
-                // A file from before whole readings has no such value.
+                // A file from before whole readings has no such value: its readings count for when they were heard.
                 v.length > LATE ? decimal(v[LATE]) : null);
     }
 

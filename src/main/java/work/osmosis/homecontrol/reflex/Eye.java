@@ -16,6 +16,10 @@ import work.osmosis.homecontrol.sensor.Reading;
  * What one sensor has said lately, as {@link Presence} reads it: whom its tracker holds, where on the home's floor and
  * whether they move, and when its range radar last felt someone still. It keeps one for each sensor and tells it
  * every reading.
+ *
+ * <p>Where someone is changes when the tracker measured it ({@link Reading#measuredAt}), not when that got here: a
+ * reading held up on the way is as old as it is, and readings that come in a bunch are as far apart as they were
+ * taken, so how fast someone walks is told from the way they really went in that time.
  */
 final class Eye {
 
@@ -49,7 +53,7 @@ final class Eye {
         double[] spot;
         /** Where on the floor it first saw whom it holds. */
         double[] from;
-        /** When the position last changed, and whether it has since the slot was taken. */
+        /** When the position last changed, as the tracker measured it, and whether it has since the slot was taken. */
         Instant movedAt;
         boolean moved;
         /**
@@ -59,7 +63,7 @@ final class Eye {
         double[] lively;
         /** Since when a jump of one half of the position waits for the other; null while none does. */
         private Instant half;
-        /** The spots of the last {@link #STEP_WITHIN} ms: when, x and z. */
+        /** The spots of the last {@link #STEP_WITHIN} ms: when they were measured, x and z. */
         private final List<double[]> path = new ArrayList<>();
 
         Slot(int n) {
@@ -97,7 +101,8 @@ final class Eye {
             return new double[] {(last[1] - then[1]) / s, (last[2] - then[2]) / s};
         }
 
-        private void take(Reading.Target t, Placement place, Instant now) {
+        /** {@code seen} is when the tracker measured this, {@code now} when it is looked at. */
+        private void take(Reading.Target t, Placement place, Instant seen, Instant now) {
             if (t == null) {
                 held = false;
                 half = null;
@@ -122,7 +127,7 @@ final class Eye {
             boolean same = held && Math.hypot(t.x() - x, t.y() - y) < OTHER;
             if (news) {
                 moved = same;
-                movedAt = now;
+                movedAt = seen;
             }
             held = true;
             x = t.x();
@@ -140,8 +145,8 @@ final class Eye {
                 path.clear();
             }
             if (news) {
-                path.removeIf(p -> now.toEpochMilli() - p[0] > STEP_WITHIN);
-                path.add(new double[] {now.toEpochMilli(), spot[0], spot[1]});
+                path.removeIf(p -> seen.toEpochMilli() - p[0] > STEP_WITHIN);
+                path.add(new double[] {seen.toEpochMilli(), spot[0], spot[1]});
             }
         }
     }
@@ -169,6 +174,8 @@ final class Eye {
     private final Set<FloorPlan.Room> views = EnumSet.noneOf(FloorPlan.Room.class);
     private Placement place;
     private final Creep creep = new Creep();
+    /** When its tracker measured the last reading taken. */
+    private Instant seen;
 
     Eye(int number) {
         this.number = number;
@@ -179,14 +186,15 @@ final class Eye {
 
     /** Takes a reading; {@code room} is the room it hangs in, whose floor its still echoes are read from. */
     void take(Reading said, Placement place, FloorPlan.Room room, Instant now) {
-        Reading r = creep.of(said, now.toEpochMilli());
+        Instant seen = measured(said, now);
+        Reading r = creep.of(said, seen.toEpochMilli());
         online = r.online();
         usable = online && place != null;
         this.place = place;
         List<Reading.Target> targets = r.tracker().targets();
         someone = r.tracker().presence() || r.range().presence();
         for (Slot s : slots) {
-            s.take(usable ? find(targets, s.n) : null, place, now);
+            s.take(usable ? find(targets, s.n) : null, place, seen, now);
         }
         if (!usable) {
             return;
@@ -211,6 +219,13 @@ final class Eye {
         if (strong(gates, last, Presence.STILL_ENERGY) >= Presence.STILL_GATES) {
             stillAt = now;
         }
+    }
+
+    /** When the tracker measured this reading: never after now, and never before the one it measured before. */
+    private Instant measured(Reading said, Instant now) {
+        Instant at = said.measuredAt() == null || said.measuredAt().isAfter(now) ? now : said.measuredAt();
+        seen = seen != null && at.isBefore(seen) && !seen.isAfter(now) ? seen : at;
+        return seen;
     }
 
     /** Whether any part of a room's floor is within its reach, through a wall or not. */

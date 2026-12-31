@@ -167,6 +167,26 @@ class RecorderTest {
         assertThat(SensorLog.unflatten(replay(rec), ONE_PM).late()).isZero();
     }
 
+    /**
+     * A reading that was held up on the way plays back as old as it was: the file keeps when it was heard and by how
+     * much it was late, to the hundredth of a second, so after a restart the people are followed through the same
+     * moments as before it.
+     */
+    @Test
+    void aHeldUpReadingPlaysBackAsOldAsItWas(@TempDir Path dir) throws Exception {
+        Recorder r = recorder(dir);
+        hear(r, 0, "status", "online");
+        hear(r, 50, "sensor/ld2450_frame/state", "{\"ms\":5000,\"p\":1,\"t\":[[-788,1620,-150,360],null,null]}");
+        hear(r, 100, "sensor/ld2450_frame/state", "{\"ms\":5100,\"p\":1,\"t\":[[-800,1640,-150,360],null,null]}");
+        hear(r, 400, "sensor/ld2450_frame/state", "{\"ms\":5200,\"p\":1,\"t\":[[-810,1660,-150,360],null,null]}");
+        assertThat(sensor.reading().measuredAt()).isEqualTo(ONE_PM.plusMillis(250));
+        r.stop();
+
+        Reading back = SensorLog.unflatten(replay(SensorLog.read(files(dir).get(0))), ONE_PM.plusMillis(550));
+        assertThat(back.late()).isEqualTo(300.0);
+        assertThat(back.measuredAt()).isEqualTo(ONE_PM.plusMillis(250));
+    }
+
     /** The hours recorded before whole readings hold one value fewer: they play back as they always did. */
     @Test
     void aFileFromBeforeWholeReadingsStillPlaysBack(@TempDir Path dir) throws Exception {
@@ -184,5 +204,7 @@ class RecorderTest {
         Reading r = SensorLog.unflatten(replay(rec), ONE_PM);
         assertThat(r.air().co2()).isEqualTo(612.0);
         assertThat(r.late()).isNull();
+        // With no clock of the sensor's to go by, a reading counts for when it was heard.
+        assertThat(r.measuredAt()).isEqualTo(ONE_PM);
     }
 }

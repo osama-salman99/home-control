@@ -40,7 +40,9 @@ import work.osmosis.homecontrol.sensor.Reading;
  * </ul>
  *
  * A ghost still counts when it is all there is, so a lone person is never lost to these rules. A sensor that is not
- * answering, or that has no place yet, adds nobody. The only clock is the time of the readings.
+ * answering, or that has no place yet, adds nobody. The only clock is the time of the readings: now is when the last one
+ * was heard, and a target moved when its tracker measured it ({@link Reading#measuredAt}), so one sensor's readings held up
+ * on the way are as old as they are beside another's that came at once.
  */
 @Service
 public class People {
@@ -173,14 +175,15 @@ public class People {
             return new double[] {a * ux * ux + s * uz * uz, (a - s) * ux * uz, a * uz * uz + s * ux * ux};
         }
 
-        void to(long t, double tx, double ty, double[] floor) {
+        /** Where it is as of {@code t}, measured at {@code seen}. */
+        void to(long t, long seen, double tx, double ty, double[] floor) {
             if (trail.isEmpty() || tx != this.tx || ty != this.ty) {
                 this.tx = tx;
                 this.ty = ty;
                 x = floor[0];
                 z = floor[1];
-                changed = t;
-                trail.addLast(new At(t, x, z));
+                changed = seen;
+                trail.addLast(new At(seen, x, z));
             }
             // One from before the window stays, so the way walked in it can always be told.
             while (trail.size() > 2) {
@@ -339,6 +342,8 @@ public class People {
     /** What keeps each sensor's targets from creeping away from whoever they are. */
     private final Map<Integer, Creep> creeps = new ConcurrentHashMap<>();
     private long time = Long.MIN_VALUE;
+    /** When each sensor's tracker measured what was last taken in (ms). */
+    private Map<Integer, Long> measured = Map.of();
     /** What the last look took in and gave, so asking again before anything new was heard changes nothing. */
     private List<Target> heard;
     private Map<Integer, Placement> hung;
@@ -386,6 +391,7 @@ public class People {
         bodies.addAll(other.bodies);
         creeps.clear();
         creeps.putAll(other.creeps);
+        measured = other.measured;
         other.resting.after(resting);
         resting = other.resting;
         time = other.time;
@@ -397,6 +403,7 @@ public class People {
         List<Target> targets = new ArrayList<>();
         Map<Integer, Placement> on = new HashMap<>();
         Map<Integer, Reading.Range> ranges = new HashMap<>();
+        Map<Integer, Long> seen = new HashMap<>();
         long t = Long.MIN_VALUE;
         for (int n : numbers.get()) {
             Reading r = readings.apply(n);
@@ -411,7 +418,11 @@ public class People {
             if (r.range() != null) {
                 ranges.put(n, r.range());
             }
-            Reading put = r.heardAt() == null ? r : creeps.computeIfAbsent(n, s -> new Creep()).of(r, r.heardAt().toEpochMilli());
+            Reading put = r;
+            if (r.measuredAt() != null) {
+                seen.put(n, r.measuredAt().toEpochMilli());
+                put = creeps.computeIfAbsent(n, s -> new Creep()).of(r, r.measuredAt().toEpochMilli());
+            }
             put.tracker().targets().forEach(g -> targets.add(new Target(n, g.n(), g.x(), g.y(), p)));
         }
         synchronized (this) {
@@ -442,8 +453,13 @@ public class People {
             time = t;
             heard = targets;
             hung = on;
+            // Never after now, and never before what the same tracker measured before.
+            Map<Integer, Long> before = measured;
+            long until = t;
+            seen.replaceAll((n, at) -> Math.min(until, Math.max(at, before.getOrDefault(n, Long.MIN_VALUE))));
+            measured = seen;
             resting.hear(ranges, t);
-            follow(targets, t);
+            follow(targets, seen, t);
             reach(on);
             part(t);
             join(t);
@@ -460,23 +476,24 @@ public class People {
     }
 
     /** Which target is which since the last reading: the same slot, unless it jumped or its sensor hangs elsewhere now. */
-    private void follow(List<Target> targets, long t) {
+    private void follow(List<Target> targets, Map<Integer, Long> seen, long t) {
         Map<Integer, Track> now = new HashMap<>();
         for (Target g : targets) {
             int key = g.sensor() * 10 + g.slot();
             double[] f = g.place().floor(g.x(), g.y());
+            long at = seen.getOrDefault(g.sensor(), t);
             Track k = tracks.get(key);
             if (k == null || !k.place.equals(g.place()) || Math.hypot(f[0] - k.x, f[1] - k.z) > JUMP) {
-                k = new Track(g.sensor(), g.slot(), g.place(), t);
+                k = new Track(g.sensor(), g.slot(), g.place(), at);
             }
-            k.to(t, g.x(), g.y(), f);
+            k.to(t, at, g.x(), g.y(), f);
             now.put(key, k);
         }
         tracks.values().removeIf(k -> now.get(k.sensor * 10 + k.slot) != k);
         for (Body b : bodies) {
             for (Track k : b.tracks) {
                 if (tracks.get(k.sensor * 10 + k.slot) != k) {
-                    b.gone.put(k.sensor, new double[] {k.x, k.z, t});
+                    b.gone.put(k.sensor, new double[] {k.x, k.z, seen.getOrDefault(k.sensor, t)});
                 }
             }
             b.tracks.removeIf(k -> tracks.get(k.sensor * 10 + k.slot) != k);

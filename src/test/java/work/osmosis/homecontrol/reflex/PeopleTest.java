@@ -856,6 +856,43 @@ class PeopleTest {
         });
     }
 
+    /** A sensor sees people at these floor spots, in a reading its tracker measured at {@code at} that only got here now. */
+    void measured(int sensor, long at, double... spots) {
+        sees(sensor, spots);
+        Reading r = says.get(sensor);
+        says.put(sensor, new Reading(r.online(), r.heardAt(), r.tracker(), r.range(), r.air(), (double) (now - at), Instant.ofEpochMilli(at)));
+    }
+
+    /**
+     * Readings held up on the way get here in a bunch, milliseconds apart. They were measured a tenth of a second apart,
+     * and how fast someone goes is told from that: going by when they got here, the 0.7 m of the bunch looked walked
+     * in the 0.3 s after it, over three metres a second.
+     */
+    @Test
+    void readingsHeldUpOnTheWayTellTheSpeedTheyWereMeasuredAt() {
+        pass(1, () -> sees(2, 7.5 + sway(), 2.5));
+        long start = now;
+        double z = 2.5;
+        // Walking at a metre a second. Eight readings are held up and all get here 0.8 s on, within 14 ms.
+        for (int i = 1; i <= 8; i++) {
+            z += 0.1;
+            now = start + 800 + 2 * (i - 1);
+            measured(2, start + 100 * i, 7.5, z);
+            people.look();
+        }
+        // Then they come as they are measured again.
+        for (int i = 9; i <= 11; i++) {
+            z += 0.1;
+            now = start + 100 * i;
+            measured(2, now, 7.5, z);
+            people.look();
+        }
+        assertThat(people.now()).singleElement().satisfies(p -> {
+            assertThat(p.vx()).isCloseTo(0, org.assertj.core.data.Offset.offset(0.1));
+            assertThat(p.vz()).isCloseTo(1, org.assertj.core.data.Offset.offset(0.1));
+        });
+    }
+
     @Test
     void whereSomeoneWasSeenLastBeatsTheChairTheyLeft() {
         for (int n = 1; n <= 3; n++) {

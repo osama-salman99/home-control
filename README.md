@@ -136,7 +136,10 @@ login with the sign-in service (osmosis-auth). There is no database: the app kee
     "m": [14 gates], "s": [14 gates]}`, distances in cm, energies 0-100.
 
   `p` adds up 1 (someone), 2 (moving), 4 (still). `ms` is the sensor's own clock (`millis()`): from it the app knows
-  how much longer a reading took to arrive than the quickest of the last minute, and keeps that with the recordings.
+  when the tracker measured each reading, whatever it took to arrive. Where someone is changes at that moment: a
+  reading held up on the way is as old as it is, and readings that arrive in a bunch stay as far apart as they were
+  measured, so how fast someone walks is not made up by the Wi-Fi. How much longer a reading took than the quickest
+  of the last minute is kept with the recordings, so a replay goes through the same moments.
   Send one at least every second; five seconds without one and the values one by one count again.
 - **Optional, a speaker bridge** that publishes `speaker/state` (`{"available", "name", "on", "battery", "error"}`)
   and takes `{"power": "on"|"off"}` on `speaker/set`.

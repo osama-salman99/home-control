@@ -248,7 +248,8 @@ class LivingSensorTest {
         assertThat(r.stillEnergy()).isEqualTo(100);
         assertThat(r.moveGates()).containsExactly(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 100);
         assertThat(r.stillGates()).containsExactly(20, 19, 87, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, null);
-        assertThat(s.reading().late()).isZero();
+        // How late is said of the tracker's readings, and it has sent none.
+        assertThat(s.reading().late()).isNull();
     }
 
     /** The firmware goes on sending each value by itself as well: those would put half an older reading back. */
@@ -329,9 +330,9 @@ class LivingSensorTest {
         assertThat(s.reading().late()).isEqualTo(300);
         say(s, "sensor/ld2450_frame/state", "{\"ms\":" + (ms + 100) + ",\"p\":1,\"t\":[[110,1620,0,360],null,null]}");
         assertThat(s.reading().late()).isEqualTo(200);
-        // The range radar's readings are held against the same clock.
+        // The range radar's readings are held against the same clock, but how late is said of the tracker's.
         say(s, "sensor/ld2412_frame/state", "{\"ms\":" + (ms + 200) + ",\"p\":1,\"d\":[0,169],\"e\":[40,100],\"m\":" + GATES_M + ",\"s\":" + GATES_S + "}");
-        assertThat(s.reading().late()).isEqualTo(100);
+        assertThat(s.reading().late()).isEqualTo(200);
         say(s, "sensor/ld2450_frame/state", "{\"ms\":" + (ms + 300) + ",\"p\":1,\"t\":[[120,1620,0,360],null,null]}");
         assertThat(s.reading().late()).isZero();
 
@@ -342,6 +343,60 @@ class LivingSensorTest {
         now.set(now.get().plusMillis(250));
         say(s, "sensor/ld2450_frame/state", "{\"ms\":9100,\"p\":1,\"t\":[[140,1620,0,360],null,null]}");
         assertThat(s.reading().late()).isEqualTo(150);
+    }
+
+    /**
+     * A reading counts for the moment the tracker measured it. Wi-Fi brings them a few milliseconds early or late,
+     * and now and then holds some up and hands them over in a bunch: they were still measured a tenth of a second
+     * apart, and that is how far apart they stay.
+     */
+    @Test
+    void aReadingCountsForTheMomentItWasMeasured() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-31T09:00:00Z"));
+        LivingSensor s = new LivingSensor(now::get);
+        say(s, "status", "online");
+        long ms = 77_000;
+        say(s, "sensor/ld2450_frame/state", "{\"ms\":" + ms + ",\"p\":1,\"t\":[[0,1620,0,360],null,null]}");
+        Instant first = s.reading().measuredAt();
+        assertThat(first).isEqualTo(now.get());
+        for (int i = 1; i < 20; i++) {
+            ms += 100;
+            now.set(now.get().plusMillis(100 + (i % 2 == 1 ? 7 : -7)));
+            say(s, "sensor/ld2450_frame/state", "{\"ms\":" + ms + ",\"p\":1,\"t\":[[" + i + ",1620,0,360],null,null]}");
+            assertThat(s.reading().measuredAt()).as("reading %d", i).isEqualTo(first.plusMillis(100L * i));
+            assertThat(s.reading().measuredAt()).isBeforeOrEqualTo(s.reading().heardAt());
+        }
+        // Three held up for 300 ms, then here within 4 ms.
+        now.set(now.get().plusMillis(400));
+        for (int i = 20; i < 23; i++) {
+            ms += 100;
+            now.set(now.get().plusMillis(2));
+            say(s, "sensor/ld2450_frame/state", "{\"ms\":" + ms + ",\"p\":1,\"t\":[[" + i + ",1620,0,360],null,null]}");
+            assertThat(s.reading().measuredAt()).as("reading %d", i).isEqualTo(first.plusMillis(100L * i));
+        }
+        // Something else the sensor says (its range radar, its air) is heard now, and the people are as old as they were.
+        now.set(now.get().plusMillis(50));
+        say(s, "sensor/ld2412_frame/state", "{\"ms\":" + (ms + 60) + ",\"p\":1,\"d\":[0,169],\"e\":[40,100],\"m\":" + GATES_M + ",\"s\":" + GATES_S + "}");
+        say(s, "sensor/co2/state", "612");
+        assertThat(s.reading().heardAt()).isEqualTo(now.get());
+        assertThat(s.reading().measuredAt()).isEqualTo(first.plusMillis(2200));
+    }
+
+    /** A sensor that sends its values one by one tells no time of its own: each counts for when it was heard. */
+    @Test
+    void withNoClockOfItsOwnAReadingCountsForWhenItWasHeard() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-31T09:00:00Z"));
+        LivingSensor s = new LivingSensor(now::get);
+        say(s, "status", "online");
+        say(s, "sensor/ld2450_target-1_x/state", "-788");
+        now.set(now.get().plusMillis(15));
+        say(s, "sensor/ld2450_target-1_y/state", "1620");
+        assertThat(s.reading().measuredAt()).isEqualTo(now.get());
+        // And one that stops sending whole readings (stock firmware put back) goes by when it is heard again.
+        say(s, "sensor/ld2450_frame/state", "{\"ms\":5000,\"p\":1,\"t\":[[100,1620,0,360],null,null]}");
+        now.set(now.get().plusMillis(LivingSensor.WHOLE_MS + 1));
+        say(s, "sensor/ld2450_target-1_x/state", "-900");
+        assertThat(s.reading().measuredAt()).isEqualTo(now.get());
     }
 
     /** The sensor's clock runs a little slow or fast against ours: over an hour that must not look like being late. */

@@ -80,6 +80,8 @@ public final class LivingSensor {
      */
     private long gapNow = Long.MAX_VALUE, gapBefore = Long.MAX_VALUE, gapSince;
     private Double late;
+    /** When the tracker measured its last whole reading, on our clock; null while it sends none. */
+    private Instant measuredAt;
 
     public LivingSensor() {
         this(Instant::now);
@@ -246,7 +248,11 @@ public final class LivingSensor {
         trackerMoving = (p & MOVING) != 0;
         trackerStill = (p & STILL) != 0;
         trackerWholeAt = clock.get();
-        late = late(f.path("ms"), trackerWholeAt.toEpochMilli());
+        Long over = over(f.path("ms"), trackerWholeAt.toEpochMilli());
+        late = late(over);
+        Instant measured = over == null ? trackerWholeAt : trackerWholeAt.minusMillis(over);
+        // Never before the reading before it: the sensor's clock is held against ours anew every so often.
+        measuredAt = measuredAt != null && measured.isBefore(measuredAt) && !measuredAt.isAfter(trackerWholeAt) ? measuredAt : measured;
         return changed;
     }
 
@@ -278,7 +284,8 @@ public final class LivingSensor {
         rangeMoving = (p & MOVING) != 0;
         rangeStill = (p & STILL) != 0;
         rangeWholeAt = clock.get();
-        late = late(f.path("ms"), rangeWholeAt.toEpochMilli());
+        // Both radars go by the one clock of the sensor, so this one's readings help hold it against ours too.
+        over(f.path("ms"), rangeWholeAt.toEpochMilli());
         return changed;
     }
 
@@ -309,10 +316,11 @@ public final class LivingSensor {
     }
 
     /**
-     * How much longer this reading took to get here than the quickest lately, from the sensor's own clock ({@code ms}
-     * since it started). Its clock is not ours, so only the difference between readings counts.
+     * How many milliseconds longer this reading took to get here than the quickest lately, from the sensor's own clock
+     * ({@code ms} since it started). Its clock is not ours, so only the difference between readings counts. Null
+     * when the reading tells no time.
      */
-    private Double late(JsonNode ms, long now) {
+    private Long over(JsonNode ms, long now) {
         if (!ms.isIntegralNumber() || ms.asLong() < 0) {
             return null;
         }
@@ -328,9 +336,15 @@ public final class LivingSensor {
         } else {
             gapNow = Math.min(gapNow, gap);
         }
-        long over = gap - Math.min(gapNow, gapBefore);
-        // To the hundredth of a second: the recordings keep every change, and this would change with every reading.
-        return over < ON_TIME_MS ? 0.0 : (double) (over / 10 * 10);
+        return gap - Math.min(gapNow, gapBefore);
+    }
+
+    /**
+     * That as the recordings keep it, to the hundredth of a second and 0 when on time: they keep every change, and
+     * the exact value would change with every reading.
+     */
+    private static Double late(Long over) {
+        return over == null ? null : over < ON_TIME_MS ? 0.0 : (double) (over / 10 * 10);
     }
 
     private boolean flag(String name, boolean on) {
@@ -405,7 +419,7 @@ public final class LivingSensor {
                         live ? movingDistance : null, live ? stillDistance : null, live ? moveEnergy : null,
                         live ? stillEnergy : null, gate, gates(move, live), gates(still, live)),
                 new Reading.Air(co2, temperature, humidity, light),
-                live && (whole(trackerWholeAt) || whole(rangeWholeAt)) ? late : null);
+                live && whole(trackerWholeAt) ? late : null, live && whole(trackerWholeAt) ? measuredAt : heardAt);
     }
 
     private static List<Integer> gates(Integer[] g, boolean live) {
