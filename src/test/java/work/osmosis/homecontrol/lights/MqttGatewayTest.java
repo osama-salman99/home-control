@@ -95,6 +95,33 @@ class MqttGatewayTest {
         assertThat(gw.more(2).online()).isFalse();
     }
 
+    /**
+     * A radar's whole reading is one message, so whoever listens is told once and finds all of it: never the new x
+     * with the old y, as with the same values sent one by one.
+     */
+    @Test
+    void aSensorsWholeReadingTellsItsListenersOnce() throws Exception {
+        Standby standby = mock(Standby.class);
+        when(standby.active()).thenReturn(true);
+        MqttGateway gw = new MqttGateway("tcp://127.0.0.1:1", "hub", "", "zigbee2mqtt", "sensor/",
+                List.of("sensor-2/"), 1, standby);
+        arrive(gw, "sensor/status", "online");
+        arrive(gw, "sensor-2/status", "online");
+        List<List<work.osmosis.homecontrol.sensor.Reading.Target>> first = new ArrayList<>(), second = new ArrayList<>();
+        gw.watch(() -> first.add(gw.sensor().tracker().targets()));
+        gw.watchMore(n -> second.add(gw.more(n).tracker().targets()));
+
+        arrive(gw, "sensor/sensor/ld2450_frame/state", "{\"ms\":1000,\"p\":3,\"t\":[[-788,1620,-150,360],[500,900,0,360],null]}");
+        arrive(gw, "sensor-2/sensor/ld2450_frame/state", "{\"ms\":1000,\"p\":1,\"t\":[null,null,[300,2000,0,360]]}");
+        arrive(gw, "sensor/sensor/ld2450_frame/state", "{\"ms\":1100,\"p\":3,\"t\":[[-700,1700,-150,360],[500,900,0,360],null]}");
+
+        assertThat(first).hasSize(2);
+        assertThat(first.get(0)).extracting(t -> t.x() + " " + t.y()).containsExactly("0.788 1.62", "-0.5 0.9");
+        assertThat(first.get(1)).extracting(t -> t.x() + " " + t.y()).containsExactly("0.7 1.7", "-0.5 0.9");
+        assertThat(second).hasSize(1);
+        assertThat(second.get(0)).extracting(work.osmosis.homecontrol.sensor.Reading.Target::n).containsExactly(3);
+    }
+
     /** Another sensor can hang in the living room: the rule then hears that one, and the first is one of the others. */
     @Test
     void theLivingRoomsSensorCanBeAnyOfThem() {

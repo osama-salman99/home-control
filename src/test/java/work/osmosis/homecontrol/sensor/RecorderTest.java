@@ -138,4 +138,51 @@ class RecorderTest {
         r.stop();
         assertThat(files(dir)).isEmpty();
     }
+
+    /**
+     * What one message changed has one moment in the file and the next message's a later one, also when both were
+     * heard in the same millisecond: playing back, the rules look once per message, as they did live.
+     */
+    @Test
+    void whatOneMessageChangedIsToldFromTheNext(@TempDir Path dir) throws Exception {
+        Recorder r = recorder(dir);
+        hear(r, 0, "status", "online");
+        hear(r, 50, "sensor/ld2450_frame/state", "{\"ms\":5000,\"p\":1,\"t\":[[-788,1620,-150,360],null,null]}");
+        hear(r, 0, "sensor/ld2450_frame/state", "{\"ms\":5100,\"p\":1,\"t\":[[-800,1640,-150,360],null,null]}");
+        hear(r, 0, "sensor/co2/state", "612");
+        hear(r, 100, "sensor/ld2450_frame/state", "{\"ms\":5200,\"p\":1,\"t\":[[-810,1660,-150,360],null,null]}");
+        r.stop();
+
+        SensorLog.Recording rec = SensorLog.read(files(dir).get(0));
+        assertThat(rec.whole()).isTrue();
+        long t0 = ONE_PM.toEpochMilli();
+        java.util.Map<Long, List<Integer>> messages = new java.util.TreeMap<>();
+        rec.changes().forEach(c -> messages.computeIfAbsent(c.at() - t0, k -> new java.util.ArrayList<>()).add(c.field()));
+        assertThat(messages.keySet()).containsExactly(50L, 51L, 52L, 150L);
+        // The whole first reading: the flag, where the person is, how fast, how sure, and that it was on time.
+        assertThat(messages.get(50L)).containsExactlyInAnyOrder(SensorLog.TRACKER_PRESENCE, SensorLog.TARGETS, SensorLog.TARGETS + 1,
+                SensorLog.TARGETS + 2, SensorLog.TARGETS + 3, SensorLog.LATE);
+        assertThat(messages.get(51L)).containsExactlyInAnyOrder(SensorLog.TARGETS, SensorLog.TARGETS + 1);
+        assertThat(messages.get(52L)).containsExactly(SensorLog.CO2);
+        assertThat(SensorLog.unflatten(replay(rec), ONE_PM).late()).isZero();
+    }
+
+    /** The hours recorded before whole readings hold one value fewer: they play back as they always did. */
+    @Test
+    void aFileFromBeforeWholeReadingsStillPlaysBack(@TempDir Path dir) throws Exception {
+        say(sensor, "status", "online");
+        float[] old = java.util.Arrays.copyOf(SensorLog.flatten(sensor.reading()), SensorLog.LATE);
+        Path f = dir.resolve("1.rec");
+        try (SensorLog.Writer w = new SensorLog.Writer(Files.newOutputStream(f), 1000, old)) {
+            w.change(1100, SensorLog.CO2, 612);
+            // A value this file's header does not have: skipped, not mistaken for another.
+            w.change(1100, SensorLog.LATE, 30);
+        }
+        SensorLog.Recording rec = SensorLog.read(f);
+        assertThat(rec.whole()).isFalse();
+        assertThat(rec.changes()).extracting(SensorLog.Change::field).containsExactly(SensorLog.CO2);
+        Reading r = SensorLog.unflatten(replay(rec), ONE_PM);
+        assertThat(r.air().co2()).isEqualTo(612.0);
+        assertThat(r.late()).isNull();
+    }
 }

@@ -27,9 +27,18 @@ class HistoryTest {
         }
     }
 
+    /** Someone at a new spot, as the tracker's whole reading: x and y change in the same moment. */
     private void walkIn(Recorder r, long ms, String x, String y) {
-        hear(r, ms, "sensor/ld2450_target-1_x/state", x);
-        hear(r, 0, "sensor/ld2450_target-1_y/state", y);
+        sees(r, ms, x + "," + y);
+    }
+
+    /** The tracker's whole reading: everyone it holds, each as "x,y"; nobody with none. */
+    private void sees(Recorder r, long ms, String... people) {
+        StringBuilder all = new StringBuilder();
+        for (int i = 0; i < LivingSensor.TARGETS; i++) {
+            all.append(i > 0 ? "," : "").append(i < people.length ? "[" + people[i] + ",0,null]" : "null");
+        }
+        hear(r, ms, "sensor/ld2450_frame/state", "{\"p\":0,\"t\":[" + all + "]}");
     }
 
     private History history(Path dir) {
@@ -129,12 +138,10 @@ class HistoryTest {
         // Minute 1: someone the tracker can't place. Minute 2: one person for a moment, then gone.
         hear(r, 60_000, "binary_sensor/ld2412_presence/state", "ON");
         walkIn(r, 60_000, "-788", "1620");
-        hear(r, 10_000, "sensor/ld2450_target-1_x/state", "unknown");
+        sees(r, 10_000);
         hear(r, 0, "binary_sensor/ld2412_presence/state", "OFF");
         // Minutes 3-4 hold that, then two people in minute 5.
-        walkIn(r, 3 * 60_000, "-788", "1620");
-        hear(r, 0, "sensor/ld2450_target-2_x/state", "500");
-        hear(r, 0, "sensor/ld2450_target-2_y/state", "900");
+        sees(r, 3 * 60_000, "-788,1620", "500,900");
         r.flush();
 
         History.Outline o = history(dir).outline();

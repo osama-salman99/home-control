@@ -13,8 +13,15 @@ import java.util.List;
  *
  * @param online  false once the sensor's last will says it went away, or the message hub can't be heard
  * @param heardAt when anything last came from it
+ * @param late    milliseconds the tracker's last whole reading took longer to get here than the quickest of the last
+ *                minute, by the sensor's own clock: 0 when it was on time, null when the sensor sends no whole readings
  */
-public record Reading(boolean online, Instant heardAt, Tracker tracker, Range range, Air air) {
+public record Reading(boolean online, Instant heardAt, Tracker tracker, Range range, Air air, Double late) {
+
+    /** From a sensor that sends its values one by one, with no time of its own. */
+    public Reading(boolean online, Instant heardAt, Tracker tracker, Range range, Air air) {
+        this(online, heardAt, tracker, range, air, null);
+    }
 
     /** One person the tracker follows: which of its three slots, where, how fast, how sure (the cell size). */
     public record Target(int n, double x, double y, double speed, Double resolution) {

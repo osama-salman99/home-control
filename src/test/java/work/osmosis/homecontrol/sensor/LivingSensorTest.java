@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class LivingSensorTest {
@@ -205,5 +206,157 @@ class LivingSensorTest {
         assertThat(c.seconds()).isEqualTo(2);
         assertThat(c.x()).isCloseTo(0.3, org.assertj.core.data.Offset.offset(1e-9));
         assertThat(c.y()).isCloseTo(1.7, org.assertj.core.data.Offset.offset(1e-9));
+    }
+
+    private static final String GATES_M = "[0,1,2,3,4,5,6,7,8,9,10,11,12,140]", GATES_S = "[20,19,87,17,16,15,14,13,12,11,10,9,8,null]";
+
+    /** One message holds the tracker's whole reading: nobody ever sees a person at a new x and their old y. */
+    @Test
+    void theTrackersWholeReadingIsTakenInOneStep() {
+        LivingSensor s = new LivingSensor(() -> Instant.EPOCH);
+        say(s, "status", "online");
+        assertThat(say(s, "sensor/ld2450_frame/state", "{\"ms\":5000,\"p\":3,\"t\":[[-788,1620,-150,360],null,[300,2000,0,null]]}")).isTrue();
+        Reading r = s.reading();
+        assertThat(r.tracker().targets()).containsExactly(new Reading.Target(1, 0.788, 1.62, -0.15, 0.36),
+                new Reading.Target(3, -0.3, 2.0, 0, null));
+        assertThat(r.tracker().presence()).isTrue();
+        assertThat(r.tracker().moving()).isTrue();
+        assertThat(r.tracker().still()).isFalse();
+        assertThat(r.late()).isZero();
+
+        // The same again changes nothing; someone gone leaves the list in the same step as the flags.
+        assertThat(say(s, "sensor/ld2450_frame/state", "{\"ms\":5100,\"p\":3,\"t\":[[-788,1620,-150,360],null,[300,2000,0,null]]}")).isFalse();
+        assertThat(say(s, "sensor/ld2450_frame/state", "{\"ms\":5200,\"p\":0,\"t\":[null,null,null]}")).isTrue();
+        assertThat(s.reading().tracker().targets()).isEmpty();
+        assertThat(s.reading().tracker().presence()).isFalse();
+    }
+
+    @Test
+    void theRangeRadarsWholeReadingIsTakenInOneStep() {
+        LivingSensor s = new LivingSensor(() -> Instant.EPOCH);
+        say(s, "status", "online");
+        assertThat(say(s, "sensor/ld2412_frame/state",
+                "{\"ms\":5000,\"p\":5,\"d\":[0,169],\"e\":[40,100],\"m\":" + GATES_M + ",\"s\":" + GATES_S + "}")).isTrue();
+        Reading.Range r = s.reading().range();
+        assertThat(r.presence()).isTrue();
+        assertThat(r.moving()).isFalse();
+        assertThat(r.still()).isTrue();
+        // 0 cm is how it says it has nothing.
+        assertThat(r.movingDistance()).isNull();
+        assertThat(r.stillDistance()).isEqualTo(1.69);
+        assertThat(r.moveEnergy()).isEqualTo(40);
+        assertThat(r.stillEnergy()).isEqualTo(100);
+        assertThat(r.moveGates()).containsExactly(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 100);
+        assertThat(r.stillGates()).containsExactly(20, 19, 87, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, null);
+        assertThat(s.reading().late()).isZero();
+    }
+
+    /** The firmware goes on sending each value by itself as well: those would put half an older reading back. */
+    @Test
+    void whileWholeReadingsComeTheValuesOneByOneArePassedOver() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.EPOCH);
+        LivingSensor s = new LivingSensor(now::get);
+        say(s, "status", "online");
+        say(s, "sensor/ld2450_frame/state", "{\"ms\":5000,\"p\":3,\"t\":[[-788,1620,-150,360],null,null]}");
+        assertThat(say(s, "sensor/ld2450_target-1_x/state", "-2000")).isFalse();
+        assertThat(say(s, "binary_sensor/ld2450_presence/state", "OFF")).isFalse();
+        assertThat(s.reading().tracker().targets()).containsExactly(new Reading.Target(1, 0.788, 1.62, -0.15, 0.36));
+        assertThat(s.reading().tracker().presence()).isTrue();
+        // The range radar still sends its values one by one, and they still count.
+        assertThat(say(s, "sensor/ld2412_g02_still_energy/state", "87")).isTrue();
+        assertThat(say(s, "binary_sensor/ld2412_presence/state", "ON")).isTrue();
+
+        say(s, "sensor/ld2412_frame/state", "{\"ms\":5050,\"p\":1,\"d\":[0,169],\"e\":[40,100],\"m\":" + GATES_M + ",\"s\":" + GATES_S + "}");
+        assertThat(say(s, "sensor/ld2412_g02_still_energy/state", "3")).isFalse();
+        assertThat(say(s, "sensor/ld2412_still_distance/state", "400")).isFalse();
+        assertThat(say(s, "binary_sensor/ld2412_presence/state", "OFF")).isFalse();
+        assertThat(s.reading().range().stillGates().get(2)).isEqualTo(87);
+        // Neither holds the air back.
+        assertThat(say(s, "sensor/co2/state", "612")).isTrue();
+
+        // Stock firmware put back sends no whole readings: a few seconds on, the values one by one count again.
+        now.set(Instant.EPOCH.plusMillis(LivingSensor.WHOLE_MS));
+        assertThat(say(s, "sensor/ld2450_target-1_x/state", "-2000")).isTrue();
+        assertThat(say(s, "sensor/ld2412_g02_still_energy/state", "3")).isTrue();
+        assertThat(s.reading().tracker().targets()).extracting(Reading.Target::x).containsExactly(2.0);
+        assertThat(s.reading().late()).isNull();
+    }
+
+    /** All of a whole reading or none of it: a line cut short or misshapen must not leave half a reading behind. */
+    @Test
+    void aLineThatIsNoWholeReadingChangesNothing() {
+        LivingSensor s = new LivingSensor(() -> Instant.EPOCH);
+        say(s, "status", "online");
+        say(s, "sensor/ld2450_target-1_x/state", "-788");
+        say(s, "sensor/ld2450_target-1_y/state", "1620");
+        Reading before = s.reading();
+        for (String line : new String[] {"", "nan", "[]", "{\"ms\":1,\"p\":1,\"t\":[[1,2,3,4],null]}", "{\"ms\":1,\"p\":1,\"t\":[[100,2000,3],null,null]}",
+                "{\"ms\":1,\"p\":1,\"t\":[[100,2000,0,360],null,\"x\"]}", "{\"ms\":1,\"p\":\"1\",\"t\":[[100,2000,0,360],null,null]}",
+                "{\"ms\":1,\"p\":1,\"t\":[[100,2000,0,360],null,null]", "{\"ms\":1,\"p\":1,\"t\":[[100,2000,0,360],null,null],\"x\":\"" + "y".repeat(400) + "\"}"}) {
+            assertThat(say(s, "sensor/ld2450_frame/state", line)).as(line).isFalse();
+        }
+        for (String line : new String[] {"{\"ms\":1,\"p\":1,\"d\":[0,169],\"e\":[40,100],\"m\":[1,2,3],\"s\":" + GATES_S + "}",
+                "{\"ms\":1,\"p\":1,\"d\":[0],\"e\":[40,100],\"m\":" + GATES_M + ",\"s\":" + GATES_S + "}",
+                "{\"ms\":1,\"p\":1,\"d\":[0,169],\"m\":" + GATES_M + ",\"s\":" + GATES_S + "}"}) {
+            assertThat(say(s, "sensor/ld2412_frame/state", line)).as(line).isFalse();
+        }
+        assertThat(s.reading().tracker()).isEqualTo(before.tracker());
+        assertThat(s.reading().range()).isEqualTo(before.range());
+        // And the values one by one still count: no whole reading was taken.
+        assertThat(say(s, "sensor/ld2450_target-1_x/state", "-900")).isTrue();
+    }
+
+    /**
+     * Each whole reading carries the sensor's own clock, so one that was held up on the way says by how much: the
+     * sensor measured them 100 ms apart, whenever they got here.
+     */
+    @Test
+    void aReadingThatWasHeldUpSaysByHowMuch() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-31T09:00:00Z"));
+        LivingSensor s = new LivingSensor(now::get);
+        say(s, "status", "online");
+        long ms = 77_000;
+        for (int i = 0; i < 20; i++) {
+            say(s, "sensor/ld2450_frame/state", "{\"ms\":" + ms + ",\"p\":1,\"t\":[[" + i + ",1620,0,360],null,null]}");
+            assertThat(s.reading().late()).isZero();
+            ms += 100;
+            // Wi-Fi alone makes them a few milliseconds early or late: that is on time.
+            now.set(now.get().plusMillis(100 + (i % 2 == 0 ? 7 : -7)));
+        }
+        // Three held up together for 300 ms: the first is the oldest.
+        now.set(now.get().plusMillis(300));
+        say(s, "sensor/ld2450_frame/state", "{\"ms\":" + ms + ",\"p\":1,\"t\":[[100,1620,0,360],null,null]}");
+        assertThat(s.reading().late()).isEqualTo(300);
+        say(s, "sensor/ld2450_frame/state", "{\"ms\":" + (ms + 100) + ",\"p\":1,\"t\":[[110,1620,0,360],null,null]}");
+        assertThat(s.reading().late()).isEqualTo(200);
+        // The range radar's readings are held against the same clock.
+        say(s, "sensor/ld2412_frame/state", "{\"ms\":" + (ms + 200) + ",\"p\":1,\"d\":[0,169],\"e\":[40,100],\"m\":" + GATES_M + ",\"s\":" + GATES_S + "}");
+        assertThat(s.reading().late()).isEqualTo(100);
+        say(s, "sensor/ld2450_frame/state", "{\"ms\":" + (ms + 300) + ",\"p\":1,\"t\":[[120,1620,0,360],null,null]}");
+        assertThat(s.reading().late()).isZero();
+
+        // The sensor restarts and counts from nothing again: no reading is hours late for that.
+        now.set(now.get().plusSeconds(40));
+        say(s, "sensor/ld2450_frame/state", "{\"ms\":9000,\"p\":1,\"t\":[[130,1620,0,360],null,null]}");
+        assertThat(s.reading().late()).isZero();
+        now.set(now.get().plusMillis(250));
+        say(s, "sensor/ld2450_frame/state", "{\"ms\":9100,\"p\":1,\"t\":[[140,1620,0,360],null,null]}");
+        assertThat(s.reading().late()).isEqualTo(150);
+    }
+
+    /** The sensor's clock runs a little slow or fast against ours: over an hour that must not look like being late. */
+    @Test
+    void aSensorClockThatDriftsIsNotLate() {
+        AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-31T09:00:00Z"));
+        LivingSensor s = new LivingSensor(now::get);
+        say(s, "status", "online");
+        long ms = 1_000;
+        for (int i = 0; i < 36_000; i++) {
+            say(s, "sensor/ld2450_frame/state", "{\"ms\":" + ms + ",\"p\":1,\"t\":[[" + i % 500 + ",1620,0,360],null,null]}");
+            assertThat(s.reading().late()).as("reading %d", i).isZero();
+            ms += 100;
+            // 100 parts in a million slow, far worse than any crystal: 360 ms behind after the hour.
+            now.set(now.get().plusNanos(100_010_000));
+        }
     }
 }

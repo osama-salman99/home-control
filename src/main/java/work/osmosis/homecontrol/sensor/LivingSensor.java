@@ -9,10 +9,20 @@ import java.util.List;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * The radar sensor as heard on the hub: ESPHome publishes one value per topic
  * ({@code sensor/<name>/state}, {@code binary_sensor/<name>/state}), and this keeps the latest of each.
+ *
+ * <p>The two radars are the exception, from a sensor whose firmware sends them so: each reading of the tracker (all
+ * three people and its flags) comes as one message, {@code sensor/ld2450_frame/state}, each of the range radar (its
+ * flags, distances and every gate) as {@code sensor/ld2412_frame/state}, both with the sensor's own clock, and each
+ * is taken in one step. Sent one by one, a person's x and y arrive up to 20 ms apart, and whoever looked in between
+ * saw them at one reading's x and the one before's y, over a metre off at worst; the gates came each in its own
+ * second. While a radar's whole readings come, its values one by one are passed over.
  *
  * <p>Only the readings named here are kept. The sensor also publishes its address, its radars' Bluetooth
  * addresses and its firmware; those are ignored, so they never reach the page.
@@ -26,6 +36,27 @@ public final class LivingSensor {
     private static final Pattern GATE = Pattern.compile("ld2412_g(\\d\\d)_(move|still)_energy");
     /** Further than either radar reaches; anything beyond is a misreading. */
     private static final double FAR = 12;
+    /** A radar's whole reading, as the sensor's firmware names them: the tracker's and the range radar's. */
+    private static final String TRACKER_WHOLE = "ld2450_frame", RANGE_WHOLE = "ld2412_frame";
+    /** A whole reading is a short line; anything longer is not one. */
+    private static final int WHOLE_MAX = 400;
+    /**
+     * How long after a radar's whole reading its values one by one are passed over. The firmware sends one at least
+     * every second; past this it stopped (stock firmware put back), and the values one by one count again.
+     */
+    static final long WHOLE_MS = 5_000;
+    /** Flags in a whole reading: the radar sees someone, someone moving, someone still. */
+    private static final int SOMEONE = 1, MOVING = 2, STILL = 4;
+    /** Over how long the sensor's clock is held against ours: its crystal drifts a few milliseconds a minute. */
+    static final long CLOCK_WINDOW_MS = 30_000;
+    /** A reading that took less than this longer than the quickest was on time: Wi-Fi alone varies that much. */
+    static final long ON_TIME_MS = 20;
+    /**
+     * The sensor's clock this far off where it was: it restarted, or its count started over. Nothing comes this late:
+     * the connection to the hub is given up sooner.
+     */
+    static final long CLOCK_JUMP_MS = 10_000;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final Supplier<Instant> clock;
     private boolean heard;
@@ -41,6 +72,14 @@ public final class LivingSensor {
     private final Integer[] move = new Integer[GATES];
     private final Integer[] still = new Integer[GATES];
     private Double co2, temperature, humidity, light;
+    /** When the tracker's and the range radar's last whole reading came; null while the sensor sends none. */
+    private Instant trackerWholeAt, rangeWholeAt;
+    /**
+     * Our clock minus the sensor's own, in milliseconds, at its smallest in this stretch of {@link #CLOCK_WINDOW_MS}
+     * and in the one before: the quickest a reading got here. A reading with more than that was that much late.
+     */
+    private long gapNow = Long.MAX_VALUE, gapBefore = Long.MAX_VALUE, gapSince;
+    private Double late;
 
     public LivingSensor() {
         this(Instant::now);
@@ -61,6 +100,9 @@ public final class LivingSensor {
      * stores the "offline" notice too, and replays it first.
      */
     public synchronized boolean accept(String topic, byte[] payload, boolean kept) {
+        if (payload.length > WHOLE_MAX) {
+            return false;
+        }
         String value = new String(payload, StandardCharsets.UTF_8).trim();
         boolean wasHeard = heard, wasLive = heard && online;
         boolean changed = topic.equals("status") ? status(value) : reading(topic, value);
@@ -107,6 +149,16 @@ public final class LivingSensor {
         if (!kind.equals("sensor")) {
             return false;
         }
+        if (name.equals(TRACKER_WHOLE)) {
+            return tracker(value);
+        }
+        if (name.equals(RANGE_WHOLE)) {
+            return range(value);
+        }
+        if (whole(name.startsWith("ld2450_") ? trackerWholeAt : name.startsWith("ld2412_") ? rangeWholeAt : null)) {
+            // Part of a reading that comes whole.
+            return false;
+        }
         Double v = number(value);
         Matcher t = TARGET.matcher(name);
         if (t.matches()) {
@@ -148,7 +200,144 @@ public final class LivingSensor {
         };
     }
 
+    /** Whether a radar's readings come whole just now, given when its last one came. */
+    private boolean whole(Instant last) {
+        return last != null && clock.get().toEpochMilli() - last.toEpochMilli() < WHOLE_MS;
+    }
+
+    /**
+     * The tracker's whole reading: {@code {"ms": the sensor's clock, "p": flags, "t": [three people, each [x, y, speed,
+     * resolution] or null]}}, in the units of the values one by one (mm, mm/s). All of it is taken or none: a line
+     * that is not exactly this changes nothing.
+     */
+    private boolean tracker(String value) {
+        JsonNode f = parsed(value);
+        if (f == null || !f.path("p").isIntegralNumber() || !f.path("t").isArray() || f.path("t").size() != TARGETS) {
+            return false;
+        }
+        Double[][] next = new Double[TARGETS][4];
+        for (int i = 0; i < TARGETS; i++) {
+            JsonNode one = f.path("t").get(i);
+            if (one.isNull()) {
+                continue;
+            }
+            if (!numbers(one, 4)) {
+                return false;
+            }
+            for (int k = 0; k < 4; k++) {
+                Double v = number(one.get(k));
+                Double metres = v == null ? null : v / 1000;
+                // The tracker counts x the other way round from how it looks facing the way the sensor faces.
+                if (metres != null && k == 0) {
+                    metres = -metres;
+                }
+                next[i][k] = metres != null && Math.abs(metres) > FAR ? null : metres;
+            }
+        }
+        boolean changed = false;
+        for (int i = 0; i < TARGETS; i++) {
+            for (int k = 0; k < 4; k++) {
+                changed |= put(targets[i], k, next[i][k]);
+            }
+        }
+        int p = f.path("p").asInt();
+        changed |= trackerPresence != ((p & SOMEONE) != 0) || trackerMoving != ((p & MOVING) != 0) || trackerStill != ((p & STILL) != 0);
+        trackerPresence = (p & SOMEONE) != 0;
+        trackerMoving = (p & MOVING) != 0;
+        trackerStill = (p & STILL) != 0;
+        trackerWholeAt = clock.get();
+        late = late(f.path("ms"), trackerWholeAt.toEpochMilli());
+        return changed;
+    }
+
+    /**
+     * The range radar's whole reading: {@code {"ms": the sensor's clock, "p": flags, "d": [moving, still distance],
+     * "e": [moving, still energy], "m": [each gate's moving energy], "s": [each gate's still energy]}}, in the units
+     * of the values one by one (cm, percent), null for a value it has not got. All of it is taken or none.
+     */
+    private boolean range(String value) {
+        JsonNode f = parsed(value);
+        if (f == null || !f.path("p").isIntegralNumber() || !numbers(f.path("d"), 2) || !numbers(f.path("e"), 2)
+                || !numbers(f.path("m"), GATES) || !numbers(f.path("s"), GATES)) {
+            return false;
+        }
+        Double far = centimetres(number(f.path("d").get(0))), near = centimetres(number(f.path("d").get(1)));
+        Integer stirs = percent(number(f.path("e").get(0))), rests = percent(number(f.path("e").get(1)));
+        boolean changed = !same(movingDistance, far) || !same(stillDistance, near) || !same(moveEnergy, stirs) || !same(stillEnergy, rests);
+        movingDistance = far;
+        stillDistance = near;
+        moveEnergy = stirs;
+        stillEnergy = rests;
+        for (int i = 0; i < GATES; i++) {
+            changed |= put(move, i, percent(number(f.path("m").get(i))));
+            changed |= put(still, i, percent(number(f.path("s").get(i))));
+        }
+        int p = f.path("p").asInt();
+        changed |= rangePresence != ((p & SOMEONE) != 0) || rangeMoving != ((p & MOVING) != 0) || rangeStill != ((p & STILL) != 0);
+        rangePresence = (p & SOMEONE) != 0;
+        rangeMoving = (p & MOVING) != 0;
+        rangeStill = (p & STILL) != 0;
+        rangeWholeAt = clock.get();
+        late = late(f.path("ms"), rangeWholeAt.toEpochMilli());
+        return changed;
+    }
+
+    private static JsonNode parsed(String value) {
+        try {
+            JsonNode f = JSON.readTree(value);
+            return f != null && f.isObject() ? f : null;
+        } catch (JacksonException e) {
+            return null;
+        }
+    }
+
+    /** Whether this is a list of exactly so many numbers, any of them null. */
+    private static boolean numbers(JsonNode list, int count) {
+        if (!list.isArray() || list.size() != count) {
+            return false;
+        }
+        for (JsonNode n : list) {
+            if (!n.isNumber() && !n.isNull()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Double number(JsonNode n) {
+        return n.isNumber() && Double.isFinite(n.asDouble()) ? n.asDouble() : null;
+    }
+
+    /**
+     * How much longer this reading took to get here than the quickest lately, from the sensor's own clock ({@code ms}
+     * since it started). Its clock is not ours, so only the difference between readings counts.
+     */
+    private Double late(JsonNode ms, long now) {
+        if (!ms.isIntegralNumber() || ms.asLong() < 0) {
+            return null;
+        }
+        long gap = now - ms.asLong(), quickest = Math.min(gapNow, gapBefore);
+        if (quickest == Long.MAX_VALUE || Math.abs(gap - quickest) > CLOCK_JUMP_MS) {
+            gapNow = gap;
+            gapBefore = Long.MAX_VALUE;
+            gapSince = now;
+        } else if (now - gapSince >= CLOCK_WINDOW_MS) {
+            gapBefore = gapNow;
+            gapNow = gap;
+            gapSince = now;
+        } else {
+            gapNow = Math.min(gapNow, gap);
+        }
+        long over = gap - Math.min(gapNow, gapBefore);
+        // To the hundredth of a second: the recordings keep every change, and this would change with every reading.
+        return over < ON_TIME_MS ? 0.0 : (double) (over / 10 * 10);
+    }
+
     private boolean flag(String name, boolean on) {
+        if (whole(name.startsWith("ld2450_") ? trackerWholeAt : rangeWholeAt)) {
+            // Part of a reading that comes whole.
+            return false;
+        }
         boolean was;
         switch (name) {
             case "ld2450_presence" -> { was = trackerPresence; trackerPresence = on; }
@@ -215,7 +404,8 @@ public final class LivingSensor {
                 new Reading.Range(live && rangePresence, live && rangeMoving, live && rangeStill,
                         live ? movingDistance : null, live ? stillDistance : null, live ? moveEnergy : null,
                         live ? stillEnergy : null, gate, gates(move, live), gates(still, live)),
-                new Reading.Air(co2, temperature, humidity, light));
+                new Reading.Air(co2, temperature, humidity, light),
+                live && (whole(trackerWholeAt) || whole(rangeWholeAt)) ? late : null);
     }
 
     private static List<Integer> gates(Integer[] g, boolean live) {

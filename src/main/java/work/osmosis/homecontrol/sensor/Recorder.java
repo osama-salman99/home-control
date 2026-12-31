@@ -49,6 +49,8 @@ public class Recorder implements Handover {
     private Path file;
     private long hour = -1;
     private float[] last;
+    /** The moment of the last change written, so the next message's changes get a later one. */
+    private long written;
     private boolean failing;
     private Standby standby = Standby.alone();
 
@@ -94,10 +96,15 @@ public class Recorder implements Handover {
         try {
             if (writer == null || at / HOUR != hour) {
                 start(at, now);
+                written = at;
             } else {
+                // A moment of its own for what each message changed, so playing back tells one message from the
+                // next: two heard in the same millisecond are a millisecond apart in the file.
+                long when = Math.max(at, written + 1);
                 for (int i = 0; i < now.length; i++) {
                     if (SensorLog.differ(now[i], last[i])) {
-                        writer.change(at, i, now[i]);
+                        writer.change(when, i, now[i]);
+                        written = when;
                     }
                 }
             }

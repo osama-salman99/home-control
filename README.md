@@ -127,6 +127,17 @@ login with the sign-in service (osmosis-auth). There is no database: the app kee
   service that sets its signed cookie at `https://auth.<your domain>/`. The app refuses to start without the domain.
 - **Optional, an ESPHome radar sensor** publishing over MQTT under one prefix (`sensor/` by default): an LD2450
   tracker's targets, and if present an LD2412 range radar's gates, an SCD40's CO2 and an LTR390's light level.
+  ESPHome sends each value by itself, so a person's new x arrives before their new y. A sensor can send each radar's
+  reading whole instead, and the app then takes it in one step, looks once, and passes over the same values sent one
+  by one:
+  - `<prefix>sensor/ld2450_frame/state`: `{"ms": 123456, "p": 3, "t": [[x, y, speed, resolution], null, null]}`,
+    the three people the tracker holds in mm and mm/s as ESPHome reports them, `null` for a free slot.
+  - `<prefix>sensor/ld2412_frame/state`: `{"ms": 123456, "p": 5, "d": [moving, still], "e": [moving, still],
+    "m": [14 gates], "s": [14 gates]}`, distances in cm, energies 0-100.
+
+  `p` adds up 1 (someone), 2 (moving), 4 (still). `ms` is the sensor's own clock (`millis()`): from it the app knows
+  how much longer a reading took to arrive than the quickest of the last minute, and keeps that with the recordings.
+  Send one at least every second; five seconds without one and the values one by one count again.
 - **Optional, a speaker bridge** that publishes `speaker/state` (`{"available", "name", "on", "battery", "error"}`)
   and takes `{"power": "on"|"off"}` on `speaker/set`.
 - **Optional, a laundry bridge** that publishes `laundry/<washer|dryer>/state` and takes commands on

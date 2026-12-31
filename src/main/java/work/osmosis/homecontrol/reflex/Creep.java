@@ -88,7 +88,7 @@ final class Creep {
             }
         }
         return changed ? new Reading(r.online(), r.heardAt(), new Reading.Tracker(r.tracker().presence(), r.tracker().moving(),
-                r.tracker().still(), List.copyOf(out)), r.range(), r.air()) : r;
+                r.tracker().still(), List.copyOf(out)), r.range(), r.air(), r.late()) : r;
     }
 
     /** Whether the range radar feels someone about this far off, moving, or still past the gates that always feel something. */
