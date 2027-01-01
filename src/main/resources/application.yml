@@ -129,6 +129,8 @@ home:
     rooms-file: data/sensor-rooms.json
     # What each calibration walk heard, one small file a walk, to be fitted again later. Empty to keep nothing.
     walks-dir: data/walks
+    # The test walks: one file a walk, one line for each tap on its route, to score the app against. Empty to keep none.
+    test-walks-dir: data/test-walks
     # What the nightly look at how well the sensors agree found, and when the phone was last reminded to calibrate.
     self-check-file: data/self-check.json
     reminder-file: data/calibration-reminder.json

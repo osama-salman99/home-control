@@ -61,6 +61,13 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   held the same person and at how far apart they put them. A small drift in how they face, lean and read is corrected, a step
   a night and only when the correction also does better on moments it was not worked out from; at a big one the phone is
   told which sensor seems to have moved or turned, and offered a walk.
+- **The test walk** (Sensors, Setup) measures the app against where you really were. It leads you along a fixed
+  route, nine minutes long: into each room, to the counter, the couch and the bed, into the bathroom with its door
+  closed, and out of the front door and back. You tap once at each step, and the page shows nothing of what the
+  sensors or the lights make of it. Each tap is one line in `data/test-walks/walk-<start>.jsonl` with where you were
+  from that moment on, so the rooms, the people count and the lights of those minutes can be scored from the
+  recordings afterwards. A tap made with no connection is sent later with its own time, and the walk survives the app
+  or the server starting again. A test walk changes nothing: no sensor is corrected by it.
 - The floor plan shows who is where from every sensor at once: each sensor's sightings are put on the home's floor
   through its own place and followed from reading to reading, so one person held by several sensors counts once and a
   ghost target counts as nobody. Someone more counts after a second and a half, or half a second in another part of the

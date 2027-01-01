@@ -55,6 +55,7 @@ import tools.jackson.databind.ObjectMapper;
         "home.reflex.file=",
         "home.lights.history-file=build/guest-access-test-history.jsonl",
         "home.sensor.feedback-file=build/guest-access-test-feedback.jsonl",
+        "home.sensor.test-walks-dir=",
         // The most used scenes in memory only, so each run starts from none.
         "home.scenes.used-file=",
         "home.events.recheck-seconds=1"
@@ -106,13 +107,14 @@ class GuestAccessTest {
                 "GET /api/sensors/air", "GET /api/sensor/brightest", "GET /api/sensor/placement", "GET /api/sensors", "GET /api/sensors/{number}/air",
                 "GET /api/sensors/{number}/history", "GET /api/sensors/{number}/history/frames", "GET /api/sensors/history",
                 "GET /api/sensors/history/frames", "GET /api/sensors/footprints", "GET /api/sensors/live", "GET /api/sensors/walk",
-                "GET /api/backup-wifi")) {
+                "GET /api/test-walk", "GET /api/backup-wifi")) {
             NEEDS.put(view, "view");
         }
         for (String edit : List.of("POST /api/speaker", "POST /api/laundry/{id}", "POST /api/air/levels",
                 "POST /api/daylight/plan", "POST /api/left-on", "POST /api/where-ask", "POST /api/feedback",
                 "POST /api/sensor/spot", "POST /api/push/subscription", "POST /api/sensors/walk/start",
-                "POST /api/sensors/walk/here", "POST /api/sensors/walk/skip", "POST /api/sensors/walk/back", "POST /api/sensors/walk/stop", "GET /api/measure/turns", "POST /api/measure/turns",
+                "POST /api/sensors/walk/here", "POST /api/sensors/walk/skip", "POST /api/sensors/walk/back", "POST /api/sensors/walk/stop",
+                "POST /api/test-walk/tap", "POST /api/test-walk/back", "POST /api/test-walk/stop", "GET /api/measure/turns", "POST /api/measure/turns",
                 "GET /api/backup-wifi/password", "POST /api/backup-wifi/try")) {
             NEEDS.put(edit, "edit");
         }

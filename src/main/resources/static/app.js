@@ -878,7 +878,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (r.status >= 500) { throw new Error('That did not reach the lights. Try again in a moment.'); }
       if (!r.ok) {
         return r.json().catch(function () { return {}; }).then(function (e) {
-          throw new Error(e.error || e.message || 'That did not reach the lights (' + r.status + ').');
+          // What was refused and the answer's own words, for a caller that goes on from them (the test walk).
+          var refused = new Error(e.error || e.message || 'That did not reach the lights (' + r.status + ').');
+          refused.status = r.status;
+          refused.body = e;
+          throw refused;
         });
       }
       problem(null);
@@ -3572,6 +3576,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       pageHtml('setup', '<div class="sn-cards">' +
         '<section class="part"><h3>Calibration</h3><div class="place"><div class="top"><div class="row"></div>' +
           '<button class="recal" type="button">Calibrate</button></div><ol></ol><button class="more" type="button" hidden></button></div></section>' +
+        '<section class="part"><h3>Test walk</h3><div class="place twalk"><div class="top"><div class="row"></div>' +
+          '<button class="recal tw-open" type="button">Start</button></div></div></section>' +
         '<section class="part whereask lefton"><div class="follow"><div class="names"><span class="bname">Ask where I am</span><small>8 questions a day</small></div>' +
           '<button class="sw" type="button" role="switch" aria-checked="false" aria-label="Ask me where I am 8 times a day"></button></div></section>' +
         '<section class="part"><h3>How often the sensors get it right</h3><div class="learn">' + learnRows(null) + '</div></section></div>', 'sn-setup') +
@@ -3590,6 +3596,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     panel.querySelector('.sn-key').addEventListener('click', function () { showKey(false); });
     panel.querySelector('.more').addEventListener('click', function () { placeAll = !placeAll; paintPlace(); });
     panel.querySelector('.recal').addEventListener('click', function () { openWalk(true); });
+    panel.querySelector('.tw-open').addEventListener('click', function () { openWalk(false, true); });
     panel.querySelector('.whereask .sw').addEventListener('click', function () {
       if (whereAsk === null) { return; }
       var was = whereAsk, to = !was;
@@ -3610,6 +3617,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     paintAsk();
     paintPlace();
     loadPlacement();
+    loadTestWalk();
     showSensorTab(asking ? 0 : lastSensorTab(), true);
     loadSensors();
     if (!guest()) { resumeWalk(); }
@@ -4137,7 +4145,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // or, with the app already open, through a word from the service worker.
   // The monthly "Time to calibrate" notification opens the same sheet on the walk's section.
   var openFor = new URLSearchParams(location.search).get('ask');
-  var askOnOpen = openFor === 'where', calibrateOnOpen = openFor === 'calibrate';
+  var askOnOpen = openFor === 'where', calibrateOnOpen = openFor === 'calibrate', testWalkOnOpen = openFor === 'testwalk';
   if (openFor) { history.replaceState(null, '', location.pathname); }
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', function (e) {
@@ -4145,6 +4153,14 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (!e.data || e.data.open !== 'ask') { return; }
       if (sensorCard) { if (!sensorPanel()) { closeSheet(); openSensorSheet(true); } else if (!sheet.walking) { sheet.el.shell.show('now'); showSensorTab(0); } } else { askOnOpen = true; }
     });
+  }
+
+  // The test walk's first step, from a link: nothing is kept until its Start is tapped.
+  function openForTestWalk() {
+    testWalkOnOpen = false;
+    if (guest()) { return; }
+    if (!sensorPanel()) { closeSheet(); openSensorSheet(true); }
+    if (sensorPanel() && !sheet.walking) { openWalk(false, true); }
   }
 
   // The Sensors sheet on its All tab, with the card that starts the walk in view.
@@ -4316,7 +4332,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // The calibration walk takes over the sheet: no tabs, the plan with a dot to stand on, and its buttons. The server keeps
   // the walk, so the sheet opened again while one is on comes straight back to it.
-  function openWalk(start) {
+  function openWalk(start, test) {
     var panel = sensorPanel();
     if (!panel || !flat || sheet.walking) { return; }
     var mine = sheet, body = panel.querySelector('.panel-body');
@@ -4328,7 +4344,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     mine.turn = (mine.turn || 0) + 1;
     panel.removeAttribute('data-room');
     panel.querySelector('.sv-host').innerHTML = '';
-    panel.querySelector('h2').textContent = 'Calibration';
+    panel.querySelector('h2').textContent = test ? 'Test walk' : 'Calibration';
     setHtml(panel.querySelector('.head .sub'), '');
     // While it is there the style puts everything else of the sheet away (.walk-view).
     body.insertAdjacentHTML('beforeend', '<div class="walk-view from-right"></div>');
@@ -4341,10 +4357,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       setHtml(panel.querySelector('.head .sub'), ' ');
       showSensorTab(0, true);
       loadPlacement();
+      loadTestWalk();
+      // Back where the walk was started from, with when it was walked.
+      if (test && mine.el && mine.el.shell) { mine.el.shell.show('setup'); }
     };
-    import('/walk.js?v=' + version()).then(function (m) {
+    import((test ? '/testwalk.js?v=' : '/walk.js?v=') + version()).then(function (m) {
       if (sheet !== mine || !mine.walking) { return; }
-      var w = m.walk({
+      var w = test ? m.testWalk({ root: root, sub: panel.querySelector('.head .sub'), flat: flat, done: back, post: post }) : m.walk({
         root: root, sub: panel.querySelector('.head .sub'), flat: flat, start: start, done: back, changed: loadPlacement,
         sensors: function () { return sensorList.map(function (s) { return { number: s.number, room: s.room, name: sensorName(s) }; }); },
         places: sensorPlaces,
@@ -4366,9 +4385,32 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return out;
   }
 
+  // The test walk's card: when one was last walked, and how far it got if it was left half way.
+  var lastTestWalk = null;
+  function loadTestWalk() {
+    if (guest()) { return; }
+    fetch('/api/test-walk', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (v) { if (v) { lastTestWalk = v; paintTestWalk(); } })
+      .catch(function () { /* the card keeps what it showed */ });
+    paintTestWalk();
+  }
+  function paintTestWalk() {
+    var panel = sensorPanel(), row = panel && panel.querySelector('.twalk .row'), v = lastTestWalk;
+    if (!row) { return; }
+    var last = v && v.last, whole = last && last.taps >= last.of;
+    setHtml(row, !v ? state('One moment\u2026') : !last ? state('Not walked yet') + '<span class="count">' + CLOCK + '9 minutes</span>'
+      : state(whole ? 'Walked' : 'Stopped early') + '<span class="count">' + CLOCK + esc(upper(dayName(last.walk))) + '</span>' +
+        (whole ? '' : '<span class="count">' + last.taps + ' of ' + last.of + ' steps</span>'));
+  }
+
   // A walk left half way is still on: the sheet goes back to it.
   function resumeWalk() {
     var mine = sheet;
+    // The test walk's progress is the phone's own.
+    var kept = null;
+    try { kept = JSON.parse(localStorage.getItem('home-control-test-walk') || 'null'); } catch (e) { /* none */ }
+    if (kept && kept.walk && !kept.over && Date.now() - (kept.since || kept.walk) < 15 * 60000) { openWalk(false, true); return; }
     fetch('/api/sensors/walk', { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (v) { if (v && sheet === mine && (v.stage === 'GOING' || v.stage === 'HOLDING')) { openWalk(false); } })
@@ -5108,7 +5150,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (window.__svWarm) { return; }
     window.__svWarm = true;
     (window.requestIdleCallback || function (f) { return setTimeout(f, 1500); })(function () {
-      ['/sensor-view.js?v=' + version(), '/timeline.js?v=' + version(), '/walk.js?v=' + version(), '/vendor/three-0.170.0.module.min.js'].forEach(function (url) {
+      ['/sensor-view.js?v=' + version(), '/timeline.js?v=' + version(), '/walk.js?v=' + version(), '/testwalk.js?v=' + version(), '/vendor/three-0.170.0.module.min.js'].forEach(function (url) {
         fetch(url, { credentials: 'same-origin', priority: 'low' }).catch(function () { /* it loads when opened */ });
       });
     });
@@ -5184,6 +5226,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       paintAirCard();
       if (askOnOpen) { askOnOpen = false; if (!sensorPanel()) { closeSheet(); openSensorSheet(true); } }
       if (calibrateOnOpen) { openForCalibration(); }
+      if (testWalkOnOpen) { openForTestWalk(); }
     }
     if (tiles && laundry) {
       laundry.forEach(function (m) {
@@ -5319,6 +5362,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       paintAirCard();
       if (askOnOpen) { askOnOpen = false; if (!sensorPanel()) { closeSheet(); openSensorSheet(true); } }
       if (calibrateOnOpen) { openForCalibration(); }
+      if (testWalkOnOpen) { openForTestWalk(); }
     }
     paintLaundry();
     placePager();

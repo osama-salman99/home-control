@@ -1632,6 +1632,15 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .wk-bars i { height: 5px; border-radius: 3px; background: var(--tone, var(--soft)); }
 .wk-bars .was { opacity: .35; }
 @media (hover: hover) and (pointer: fine) { .walk-view button.wk-soft:hover, .wk-stop:hover { background: var(--fill-hi); } }
+/* The test walk: the same view with no dots to stand on, a word on what to do and one button for the thumb. Read at
+   arm's length while walking, so its words are large, on two lines at most. */
+.tw .wk-pips { gap: 3px; }
+.tw .wk-say { min-height: 56px; font-size: var(--fs-4); line-height: 1.25; text-align: center; text-wrap: balance; }
+.tw-end { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 0 4px; font-size: var(--fs-4); }
+.tw-end i { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, #34C77B 80%, var(--sheet)); transition: background var(--t-state) var(--ease); }
+.tw-end.busy i { background: var(--fill-hi); }
+.tw-end svg { width: 28px; height: 28px; fill: none; stroke: var(--sheet); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.tw-end b { font-weight: 700; }
 /* A card on a tablet or a computer has no height of its own to fill. */
 /* Wide: the plan on the left, what to do on the right. */
 @media (min-width: 1100px) and (min-height: 600px) {
