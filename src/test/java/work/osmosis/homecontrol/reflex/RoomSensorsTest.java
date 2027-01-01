@@ -1011,6 +1011,54 @@ class RoomSensorsTest {
         assertThat(bedroomLit()).isOne();
     }
 
+    /**
+     * The tracker that follows someone to the bedroom's door holds them just inside it for a second while they walk on, then
+     * jumps to where they are; the bedroom's own first shows them well inside. No one target was both outside and in, yet they
+     * came in by the door, and the room lights.
+     */
+    @Test
+    void someoneATrackerLosesInTheDoorAndTheRoomsOwnFindsWellInsideCameIn() {
+        bedroomFollows();
+        for (double[] s : new double[][] {{3.5, 2.8}, {3.9, 2.8}, {4.3, 2.8}, {4.7, 2.8}, {5.1, 2.8}, {5.5, 2.8}, {5.9, 2.8}, {6.2, 2.8}}) {
+            sees(LIVING, s);
+            clock.now = clock.now.plusMillis(300);
+        }
+        assertThat(bedroomLit()).as("one tracker that is not the room's own is no arrival yet").isZero();
+        clock.now = clock.now.plusMillis(1000);
+        sees(LIVING, new double[] {8.0, 4.1});
+        walks(SLEEPING, new double[] {8.0, 4.0}, new double[] {8.15, 4.15}, new double[] {8.3, 4.3}, new double[] {8.45, 4.45}, new double[] {8.6, 4.6});
+        assertThat(room("Bedroom").present()).isTrue();
+        assertThat(bedroomLit()).isOne();
+    }
+
+    /** Nobody was followed to the door: someone the room's own tracker first shows well inside did not walk in, as before. */
+    @Test
+    void someoneFirstSeenWellInsideWithNobodyFollowedToTheDoorDidNotWalkIn() {
+        bedroomFollows();
+        for (double[] s : new double[][] {{3.5, 2.8}, {3.9, 2.8}, {4.3, 2.8}, {4.7, 2.8}}) {
+            sees(LIVING, s);
+            clock.now = clock.now.plusMillis(300);
+        }
+        clock.now = clock.now.plusMillis(1000);
+        walks(SLEEPING, new double[] {8.0, 4.0}, new double[] {8.15, 4.15}, new double[] {8.3, 4.3}, new double[] {8.45, 4.45}, new double[] {8.6, 4.6});
+        assertThat(room("Bedroom").present()).isTrue();
+        assertThat(bedroomLit()).isZero();
+    }
+
+    /** Followed in at the door long ago, and gone from every tracker since: someone turning up inside is not them coming in again. */
+    @Test
+    void someoneFollowedInAtTheDoorLongAgoIsNotWhoeverTurnsUpInsideLater() {
+        bedroomFollows();
+        for (double[] s : new double[][] {{3.5, 2.8}, {3.9, 2.8}, {4.3, 2.8}, {4.7, 2.8}, {5.1, 2.8}, {5.5, 2.8}, {5.9, 2.8}, {6.2, 2.8}}) {
+            sees(LIVING, s);
+            clock.now = clock.now.plusMillis(300);
+        }
+        radars.get(LIVING).lost();
+        empty((int) (Presence.THROUGH_FOR / 1000) + 2);
+        walks(SLEEPING, new double[] {8.0, 4.0}, new double[] {8.15, 4.15}, new double[] {8.3, 4.3}, new double[] {8.45, 4.45}, new double[] {8.6, 4.6});
+        assertThat(bedroomLit()).isZero();
+    }
+
     /** Read through the wall away from its door, by a sensor that is not the bedroom's, nobody came in. */
     @Test
     void someoneAnotherSensorPutsThroughTheBedroomsWallLightsNothing() {
@@ -1067,7 +1115,7 @@ class RoomSensorsTest {
         radars.get(SLEEPING).lost(2);
         walks(SLEEPING, new double[] {5.7, 2.8}, new double[] {5.1, 2.8}, new double[] {4.5, 2.8});
         radars.get(SLEEPING).lost();
-        empty(5);
+        empty((int) (Presence.THROUGH_FOR / 1000) + 2);
         walksToBed(1);
         assertThat(bedroomLit()).as("left and came back").isEqualTo(2);
     }
@@ -1404,7 +1452,7 @@ class RoomSensorsTest {
         lightOut();
         assertThat(bedroomLit()).isEqualTo(1);
         walksOut();
-        empty(5);
+        empty((int) (Presence.THROUGH_FOR / 1000) + 2);
         walksToBed(1);
         assertThat(bedroomLit()).isEqualTo(2);
     }

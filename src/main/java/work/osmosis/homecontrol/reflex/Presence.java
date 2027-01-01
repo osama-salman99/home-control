@@ -75,7 +75,9 @@ import work.osmosis.homecontrol.sensor.Sensors;
  *
  * <p>The bedroom has one door, so nobody leaves or comes in but through it. Someone standing in it has not left, whatever
  * one sensor says, until all of them taken together have them past it ({@link Zone#atDoor}). Someone lost well inside is still there,
- * felt or not, until someone is seen walking elsewhere; and someone who turns up in the middle of it, or in bed, did not just come in.
+ * felt or not, until someone is seen walking elsewhere; and someone who turns up in the middle of it, or in bed, did not just come in,
+ * unless all the sensors taken together followed somebody in through the door a moment before ({@link #THROUGH_FOR}): the trackers lose
+ * a walker in the door, and the room's own first shows them well inside.
  * Someone who lay in it and is then up and walking about, or for a moment clearly beside the bed, has got up ({@link InRoom#rose}): only the
  * one who lay there, at any hour. Turning over, or sitting up in the middle of the bed, is neither.
  *
@@ -202,6 +204,13 @@ public class Presence {
     static final int HELD_FOR = 2;
     /** How near (m) the bedroom's door someone first seen in it must have been to have come in through it. */
     static final double DOOR_STEP = 1.2;
+    /**
+     * For how long (ms) after somebody was followed in through the bedroom's door whoever turns up inside is them. The tracker
+     * that followed them to the door holds them there for a second and then jumps to where they are, and the bedroom's own first
+     * shows them well inside: no one target was both outside and in, and the jump gives them a new number (measured: 0.7 s).
+     * Long enough to walk the length of the room.
+     */
+    static final long THROUGH_FOR = 3000;
     /**
      * How near (m) its door someone in the bedroom must last have been seen to have left it. A tracker losing someone who
      * lies down can slide them on through the wall for a second, at the speed they last had.
@@ -355,6 +364,8 @@ public class Presence {
         final Set<Integer> outside = new HashSet<>();
         /** The bedroom: who was last seen well outside it, and who has come from there in at its door, by who they are. */
         final Set<Integer> beyond = new HashSet<>(), through = new HashSet<>();
+        /** The bedroom: when one of those who came in at its door was last seen beside it. */
+        Instant throughAt;
         /** Since when each person followed has been right in front of the bathroom. */
         final Map<Integer, Instant> front = new HashMap<>();
         /** Where each person at the end the kitchen shares was when they last came or walked on, and since when. */
@@ -476,8 +487,14 @@ public class Presence {
             return null;
         }
 
-        /** Whether whoever just came into the bedroom was seen outside it or at its door, on their way in. */
+        /**
+         * Whether whoever just came into the bedroom was seen outside it or at its door, on their way in: by the tracker that
+         * has them now, or by all of them taken together a moment ago ({@link #THROUGH_FOR}).
+         */
         private boolean fromOutside(Eye own, Instant now) {
+            if (throughAt != null && Duration.between(throughAt, now).toMillis() < THROUGH_FOR) {
+                return true;
+            }
             for (Eye e : eyes.values()) {
                 for (Eye.Slot s : e.slots) {
                     if (e.usable && s.moving(now) && FloorPlan.near(room, s.spot) && !FloorPlan.atBed(s.spot)
@@ -637,7 +654,7 @@ public class Presence {
         }
 
         /** Notes who comes into the bedroom through its door: seen well outside it before, and first seen in it beside the door. */
-        private void follow() {
+        private void follow(Instant now) {
             for (People.Person p : persons) {
                 double[] spot = {p.x(), p.z()};
                 if (FloorPlan.gone(room, spot)) {
@@ -645,6 +662,9 @@ public class Presence {
                     through.remove(p.id());
                 } else if (p.room() == room && beyond.remove(p.id()) && FloorPlan.toDoor(spot) < DOOR_LEFT) {
                     through.add(p.id());
+                }
+                if (through.contains(p.id()) && FloorPlan.toDoor(spot) < DOOR_LEFT) {
+                    throughAt = now;
                 }
             }
             Set<Integer> here = persons.stream().map(People.Person::id).collect(Collectors.toSet());
@@ -873,7 +893,7 @@ public class Presence {
                 heldAt = now;
             }
             if (closed()) {
-                follow();
+                follow(now);
             }
             Who before = who;
             double[] at = lastSpot;
@@ -1220,6 +1240,7 @@ public class Presence {
             waived.clear();
             beyond.clear();
             through.clear();
+            throughAt = null;
             front.clear();
             stops.clear();
             if (!here) {
@@ -1262,6 +1283,7 @@ public class Presence {
             replace(outside, o.outside);
             replace(beyond, o.beyond);
             replace(through, o.through);
+            throughAt = o.throughAt;
             front.clear();
             front.putAll(o.front);
             stops.clear();
