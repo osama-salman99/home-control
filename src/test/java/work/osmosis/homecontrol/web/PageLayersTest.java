@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 class PageLayersTest {
 
     /** What may move by transform or opacity: it has a drawing of its own from the moment it is there. */
-    private static final List<String> OWN = List.of(".alloff", "#scrim", "#panel", ".seg-page", ".m-ask", ".m-ask-card", ".hm-dim", ".hm-ring", ".hm-w");
+    private static final List<String> OWN = List.of(".alloff", "#scrim", "#panel", ".segs", ".seg-page", ".m-ask", ".m-ask-card", ".hm-dim", ".hm-ring", ".hm-w");
 
     /** Endless ones, which would have the page paint for hours: the glow behind it, a step under way, the drum, the faint cards. */
     private static final Set<String> ENDLESS = Set.of("drift", "stepnow", "tumble", "ghost");

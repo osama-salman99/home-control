@@ -49,6 +49,7 @@
     --disc-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 4px 14px var(--shadow);
     --card-shadow: none;
     --sheet-shadow: inset 0 1px 0 var(--rim-hi), 0 -8px 24px rgba(0, 0, 0, .35), 0 -24px 64px rgba(0, 0, 0, .4);
+    --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 1px 2px rgba(0, 0, 0, .4), 0 6px 14px rgba(0, 0, 0, .34), 0 16px 36px rgba(0, 0, 0, .3);   /* the floating bar of tabs, as in every app */
 
     /* Corners: a label on a picture, a block inside a card, a card, a sheet; every button, chip, switch and meter is a
        capsule or a circle. Nothing is told from what it lies on by a line: a card, a button and a chip by their fill. */
@@ -99,6 +100,7 @@
         --disc-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), 0 2px 10px rgba(85, 36, 30, .14);
         --card-shadow: 0 1px 2px rgba(85, 36, 30, .05), 0 8px 24px rgba(85, 36, 30, .07);
         --sheet-shadow: inset 0 1px 0 var(--rim-hi), 0 -8px 24px rgba(85, 36, 30, .14), 0 -24px 64px rgba(85, 36, 30, .16);
+        --bar-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 1px 2px rgba(85, 36, 30, .14), 0 6px 14px rgba(85, 36, 30, .13), 0 16px 36px rgba(85, 36, 30, .13);
     }
 }
 
@@ -555,6 +557,9 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 }
 #sheet.up #panel { transform: translateY(0); transition: transform var(--t-panel) var(--ease), height var(--t-panel) var(--ease); }
 #sheet #panel.dragging { transition: none; }
+/* The bar of tabs at a phone sheet's lower edge is held on the screen's edge while the sheet slides (app.js, tabsStay). */
+#sheet.up #panel > .segs { transition: transform var(--t-panel) var(--ease); }
+#sheet #panel.dragging > .segs { transition: none; }
 #panel::before {
     content: '';
     position: absolute;
@@ -681,7 +686,8 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
     transition: background var(--t-press) var(--ease), color var(--t-press) var(--ease);
 }
-.segs button[aria-selected="true"] { background: color-mix(in srgb, var(--tone, var(--key)) 22%, var(--key)); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, .14); }
+/* (--on-tint, --on-mix and --on-base: the lit tab's colour where the bar is not a sunk strip; app.js mixes the same for the highlight on its way.) */
+.segs button[aria-selected="true"] { background: color-mix(in srgb, var(--tone, var(--on-tint, var(--key))) var(--on-mix, 22%), var(--on-base, var(--key))); color: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, .14); }
 .segs button:not([aria-selected="true"]):active { background: rgba(var(--lift), .12); }
 .segs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .segs svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -702,6 +708,38 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .seg-page.long { height: 0; min-height: 100%; }
 .seg-page.shown { visibility: visible; opacity: 1; transition: opacity var(--t-state) var(--ease); }
 .seg-page > .part:first-child { margin-top: 0; }
+/* On a phone a sheet's tabs are the fleet's floating bar at its lower edge, where the thumb is (Cart's is the model: 58
+   tall, 6 inside, tabs 46 with icon over name; as a home-screen app 26 in from the sides and the foot, its lower corners
+   turning with the screen's). ::before is the bar itself, a step above the sheet; ::after is the sheet's own ground
+   under and around it, fading in over the 24px above, so the page ends before the bar and nothing shows behind it. Both
+   are the bar's, so they go with it while a finger slides the sheet between its heights (app.js, tabsStay). A card in the
+   middle of a bigger screen, and the phone held sideways, keep their tabs over the page. */
+:root { --bar-low: max(12px, calc(env(safe-area-inset-bottom) - 13px)); --bar-in: 20px; --bar-round: 29px; --bar-room: calc(var(--bar-low) + 82px); }
+@media (display-mode: standalone) and (orientation: portrait) and (max-width: 719px) { :root { --bar-low: 26px; --bar-in: 26px; --bar-round: 22px 22px 36px 36px; } }
+@media (orientation: portrait) and (max-width: 719px) { html.ios-app { --bar-low: 26px; --bar-in: 26px; --bar-round: 22px 22px 36px 36px; } }
+@media (max-width: 559.98px), (max-width: 719.98px) and (min-height: 480.02px), (max-width: 719.98px) and (orientation: portrait) {
+    :is(#panel, .peek) > .segs {
+        position: absolute; left: var(--bar-in); right: var(--bar-in); bottom: var(--bar-low); margin: 0; padding: 6px; gap: 2px;
+        border-radius: var(--bar-round); background: none; --on-tint: var(--gold); --on-mix: 26%; --on-base: var(--part);
+    }
+    :is(#panel, .peek) > .segs::before { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--part); box-shadow: var(--bar-shadow); }
+    :is(#panel, .peek) > .segs::after {
+        content: ''; position: absolute; z-index: -2; left: calc(0px - var(--bar-in)); right: calc(0px - var(--bar-in)); top: -24px; bottom: calc(0px - var(--bar-low));
+        background: linear-gradient(to bottom, transparent, var(--sheet) 24px);
+    }
+    :is(#panel, .peek) > .segs button, :is(#panel, .peek) > .segs.many button {
+        flex-direction: column; gap: 2px; min-height: 46px; padding: 0 2px; border-radius: 23px; font-size: var(--fs-1); line-height: 12px;
+    }
+    :is(#panel, .peek) > .segs svg { width: 22px; height: 22px; }
+    :is(#panel, .peek) > .segs button[aria-selected="true"], :is(#panel, .peek) > .segs > .tabglide { box-shadow: none; }
+    /* At an end of the bar the highlight's outer corners are the bar's, less the padding. */
+    :is(#panel, .peek) > .segs button[data-end="first"] { border-radius: var(--bar-first, 23px); }
+    :is(#panel, .peek) > .segs button[data-end="last"] { border-radius: var(--bar-last, 23px); }
+    /* The page ends above the bar and the fade over it: its last row is clear. */
+    :is(#panel, .peek):has(> .segs:not([hidden])) > .panel-body > .seg-page { padding-bottom: var(--bar-room); }
+}
+@media (display-mode: standalone) and (orientation: portrait) and (max-width: 719px) { :root { --bar-first: 16px 23px 23px 30px; --bar-last: 23px 16px 30px 23px; } }
+@media (orientation: portrait) and (max-width: 719px) { html.ios-app { --bar-first: 16px 23px 23px 30px; --bar-last: 23px 16px 30px 23px; } }
 
 /* Every part of an open sheet is a drawing of its own for as long as the sheet is there. Left to itself the browser cuts
    them up anew each time something in the sheet starts or stops moving, and on the tablet the part cut anew was gone for a
@@ -783,7 +821,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 @media (prefers-reduced-motion: reduce) {
     .field { animation: none; }
     .mtile::after { --press: 1; }
-    .btn, .btn:active, .tile, .mtile, .mood-bar, .mood-turn, .power, .alloff, .slider .fill, .slider .label, #panel, #scrim, .bri-slot, .bri-slot .slider { transition: none !important; }
+    .btn, .btn:active, .tile, .mtile, .mood-bar, .mood-turn, .power, .alloff, .slider .fill, .slider .label, #panel, #panel > .segs, #scrim, .bri-slot, .bri-slot .slider { transition: none !important; }
     .alloff, .alloff[hidden] { transition: opacity var(--t-state) var(--ease), visibility 0s !important; }
     .alloff[hidden], .alloff.away:not([hidden]) { transform: none; }
 }

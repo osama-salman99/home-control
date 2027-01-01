@@ -5452,6 +5452,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         b.tabIndex = b === on ? 0 : -1;
       });
       if (bar) { bar.hidden = list.length < 2; }
+      // The first and the last in sight: on a phone their highlight takes the bar's own corners (app.css).
+      buttons.forEach(function (b) { var at = list.indexOf(b); if (at === 0) { b.setAttribute('data-end', 'first'); } else if (at >= 0 && at === list.length - 1) { b.setAttribute('data-end', 'last'); } else { b.removeAttribute('data-end'); } });
       pages.forEach(function (p) {
         var id = p.getAttribute('data-page'), is = id === now || atLeft(id);
         p.classList.toggle('shown', is);
@@ -5703,6 +5705,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     panel.style.transitionDuration = '';
     panel.style.height = '';
     panel.classList.remove('half');
+    tabsStay(panel, 0);
     void panel.offsetHeight;
     panel.classList.remove('dragging');
   };
@@ -5748,6 +5751,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       panel.style.transitionTimingFunction = '';
       panel.style.height = low ? low + 'px' : '';
       panel.style.transform = '';
+      var bar = tabsStay(panel, 0);
+      if (bar) { bar.style.transitionTimingFunction = ''; }
       void panel.offsetHeight;
       panel.classList.remove('dragging');
     };
@@ -5759,6 +5764,17 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     clearTimeout(settling.timer);
     $('panel').removeEventListener('transitionend', settling.done);
     settling = null;
+  }
+
+  // On a phone the tabs are a bar at the sheet's lower edge (app.css). A sheet under a finger keeps its full height and
+  // only slides, which would take the bar off the screen: it is held back by as much as the sheet has slid, so it stays on
+  // the screen's edge down to the sheet's lowest height and leaves with it below that. Nothing to hold where the tabs
+  // stand over the page.
+  function tabsStay(panel, by) {
+    var bar = [].filter.call(panel.children, function (el) { return el.matches('.segs'); })[0];
+    if (!bar || !bar.style.transform && getComputedStyle(bar).position !== 'absolute') { return null; }
+    bar.style.transform = by > 0 ? 'translateY(' + -by + 'px)' : '';
+    return bar;
   }
 
   function startLow(panel, whole, tall) {
@@ -5795,12 +5811,14 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       panel.style.height = s.full + 'px';
       panel.style.transform = 'translateY(' + (from - base) + 'px)';
       start = { y: y, id: id, s: s, base: base, from: from, at: from, v: 0, t: t, last: y, rest: s.room - (s.low || s.full) };
+      tabsStay(panel, Math.min(from, start.rest) - base);
     }
     function move(y, t) {
       if (!sheet) { start = null; return; }
       // Where the top of the sheet is: never above its full height.
       var at = Math.max(start.base, start.from + y - start.y);
       panel.style.transform = 'translateY(' + (at - start.base) + 'px)';
+      tabsStay(panel, Math.min(at, start.rest) - start.base);
       var dt = t - start.t;
       if (dt > 0) { start.v = 0.7 * (y - start.last) / dt + 0.3 * start.v; }
       start.t = t;
@@ -5831,7 +5849,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         var far = Math.abs(to - at);
         var steep = far > 1 && v * (to - at) > 0 ? Math.abs(v) * ms / far : 0;
         var x1 = steep > 5 ? 1 / steep : 0.2, y1 = Math.min(1, 0.2 * steep);
-        panel.style.transitionTimingFunction = 'cubic-bezier(' + x1.toFixed(3) + ', ' + y1.toFixed(3) + ', .2, 1), cubic-bezier(.2, .8, .2, 1)';
+        var curve = 'cubic-bezier(' + x1.toFixed(3) + ', ' + y1.toFixed(3) + ', .2, 1)';
+        panel.style.transitionTimingFunction = curve + ', cubic-bezier(.2, .8, .2, 1)';
+        return curve;
       };
       // Pulled away, it leaves no faster than the finger was going: a slow pull closes over up to 400 ms.
       if (to === stops.length) {
@@ -5844,8 +5864,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       panel.classList.toggle('half', toLow);
       var goal = (toLow ? rest : base) - base;
       var moves = Math.abs(at - base - goal) > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-      glide(goal + base, 300);
+      var curve = glide(goal + base, 300);
       panel.style.transform = 'translateY(' + goal + 'px)';
+      // The tabs go with it on the same curve, so they stay on the screen's edge all the way.
+      var bar = tabsStay(panel, goal);
+      if (bar) { bar.style.transitionTimingFunction = curve; }
       settle(toLow ? s.low : 0, moves);
     }
     [head, top].forEach(function (el) {
@@ -6036,7 +6059,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   function lightTabs(p, a, b, share) {
     var bar = p.tabs.bar, fill = function (t) {
       var tone = t.hasAttribute('data-tab') && !t.getAttribute('data-room') ? '' : getComputedStyle(t).getPropertyValue('--tone').trim();
-      return 'color-mix(in srgb, ' + (tone || 'var(--key)') + ' 22%, var(--key))';
+      return 'color-mix(in srgb, ' + (tone || 'var(--on-tint, var(--key))') + ' var(--on-mix, 22%), var(--on-base, var(--key)))';
     };
     // (A row drawn anew loses it.)
     if (p.glide.parentNode !== bar) { bar.insertBefore(p.glide, bar.firstChild); }
