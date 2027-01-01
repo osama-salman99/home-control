@@ -3202,7 +3202,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     if (flatAsked) { return; }
     flatAsked = true;
     var load = function () { return import('/flat.js?v=' + version()); };
-    (early('flat') || load()).catch(load).then(function (m) { flat = m; paintMap(); })
+    (early('flat') || load()).catch(load).then(function (m) { flat = m; paintMap(); if (testWalkOnOpen && sensorCard) { openForTestWalk(); } })
       .catch(function () { flatFailed = true; /* the wide screen's map stays empty; the phone gets the list of rooms */ })
       .then(function () {
         // The phone's two screens wait for the plan (render): they are drawn now, also from the kept picture, which
@@ -4157,6 +4157,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
 
   // The test walk's first step, from a link: nothing is kept until its Start is tapped.
   function openForTestWalk() {
+    // The walk is drawn on the floor plan: with the plan still on its way this is asked again once it is here.
+    if (!flat) { return; }
     testWalkOnOpen = false;
     if (guest()) { return; }
     if (!sensorPanel()) { closeSheet(); openSensorSheet(true); }
