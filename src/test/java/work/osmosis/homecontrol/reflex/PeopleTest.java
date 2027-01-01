@@ -142,6 +142,110 @@ class PeopleTest {
     }
 
     /**
+     * Someone stands in the kitchen over 3 m from its sensor, and its tracker then puts them beyond the bathroom's wall at no
+     * speed, in this many readings; the range radar feels them this strongly where they stood, before that and after, in
+     * their gate and the ones either side of it, as it does.
+     */
+    void slidesAwayFromFurtherOff(int readings, int felt, int after) {
+        sees(1);
+        sees(2);
+        sees(3);
+        pass(6, () -> {
+            sees(3, 3.2 + sway(), 6.8);
+            feelsAbout(3, 3.2, 6.8, felt);
+        });
+        int[] n = {0};
+        pass(8, () -> {
+            double gone = Math.min(1, ++n[0] / (double) readings);
+            double[] t = hangs.get(3).sees(3.2 + 2.2 * gone, 6.8 - 0.2 * gone);
+            says.put(3, new Reading(true, Instant.ofEpochMilli(now), new Reading.Tracker(true, false, true,
+                    List.of(new Reading.Target(1, t[0], t[1], 0, 0.36))), says.get(3).range(), null));
+            feelsAbout(3, 3.2, 6.8, after);
+        });
+    }
+
+    /** A sensor's range radar feels someone still at a spot this strongly, in the gate they are in and its two neighbours. */
+    void feelsAbout(int sensor, double x, double z, int strength) {
+        Placement p = hangs.get(sensor);
+        int at = (int) (Math.hypot(Math.hypot(x - p.x(), z - p.z()), p.drop()) / 0.75);
+        List<Integer> still = java.util.stream.IntStream.range(0, 14).mapToObj(g -> Math.abs(g - at) <= 1 ? strength : 4).toList();
+        Reading before = says.get(sensor);
+        says.put(sensor, new Reading(true, Instant.ofEpochMilli(now), before.tracker(),
+                new Reading.Range(false, false, false, null, null, null, null, 0.75, still, still), null));
+    }
+
+    /**
+     * Measured: someone stood still 3.2 m from the kitchen's sensor; its tracker slid them to 4.9 m, beyond the bathroom's
+     * wall, in 1.3 seconds and kept them there for 14, while the range radar felt them where they stood. The light went off.
+     */
+    @Test
+    void aTargetThatSlidesAwayFromFurtherOffIsStillWhereTheRangeRadarFeelsThem() {
+        slidesAwayFromFurtherOff(7, 100, 100);
+        assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.room()).isEqualTo(KITCHEN));
+    }
+
+    /** The same slide from a sensor that sends its values one by one: two steps of over a metre each. */
+    @Test
+    void aTargetThatJumpsFurtherOffWithoutASpeedIsStillWhereTheRangeRadarFeelsThem() {
+        slidesAwayFromFurtherOff(2, 100, 100);
+        assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.room()).isEqualTo(KITCHEN));
+    }
+
+    /**
+     * Measured: someone who had shuffled into the bathroom, at no speed the tracker told, was felt there by the range radar,
+     * in the gates of the doorway they had come through as well. They are in the bathroom, not back at its door.
+     */
+    @Test
+    void someoneFeltWhereTheTrackerHasThemIsThere() {
+        sees(1);
+        sees(2);
+        sees(3);
+        pass(6, () -> {
+            sees(3, 3.7 + sway(), 6.8);
+            feelsAbout(3, 3.7, 6.8, 100);
+        });
+        int[] n = {0};
+        pass(12, () -> {
+            double gone = Math.min(1, ++n[0] / 20.0);
+            double[] t = hangs.get(3).sees(3.7 + 1.0 * gone + sway(), 6.8);
+            says.put(3, new Reading(true, Instant.ofEpochMilli(now), new Reading.Tracker(true, false, true,
+                    List.of(new Reading.Target(1, t[0], t[1], 0, 0.36))), says.get(3).range(), null));
+            feelsAbout(3, 3.7 + 1.0 * gone, 6.8, 100);
+        });
+        assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.x()).isGreaterThan(4.5));
+    }
+
+    /**
+     * Measured: a target left behind 7 m off was pulled into the next room when its person, followed as another of the
+     * tracker's targets, came to where it once was. The range radar tells no direction: beside another target, far off, a
+     * target is left where the tracker has it.
+     */
+    @Test
+    void aTargetFarOffIsNotHeldBesideAnotherTheRangeRadarMayBeFeeling() {
+        Creep creep = new Creep();
+        List<Integer> still = java.util.stream.IntStream.range(0, 14).mapToObj(g -> g >= 3 && g <= 5 ? 100 : 4).toList();
+        Reading.Range range = new Reading.Range(false, false, true, null, null, null, null, 0.75, still, still);
+        Reading.Target other = new Reading.Target(2, -1.2, 3.0, 0, 0.36);
+        for (int i = 0; i <= 10; i++) {
+            Reading said = new Reading(true, Instant.ofEpochMilli(i * 200L), new Reading.Tracker(true, false, true,
+                    List.of(new Reading.Target(1, 0.4 + 0.12 * i, 3.2 + 0.12 * i, 0, 0.36), other)), range, null);
+            assertThat(creep.of(said, i * 200L)).isSameAs(said);
+        }
+        // Once it is the only target again, what is felt nearer is its person.
+        Reading alone = new Reading(true, Instant.ofEpochMilli(2200), new Reading.Tracker(true, false, true,
+                List.of(new Reading.Target(1, 1.6, 4.4, 0, 0.36))), range, null);
+        Reading.Target held = creep.of(alone, 2200).tracker().targets().getFirst();
+        assertThat(Math.hypot(held.x(), held.y())).isLessThan(3.8);
+    }
+
+    /** Whoever really went there is no longer felt where they stood, and is where the tracker has them. */
+    @Test
+    void someoneWhoJumpedFurtherOffAndIsNoLongerFeltIsWhereTheTrackerHasThem() {
+        slidesAwayFromFurtherOff(2, 100, 4);
+        assertThat(people.now()).singleElement().satisfies(p -> assertThat(p.x()).isGreaterThan(4.5));
+    }
+
+    /**
      * A bed against the wall: one person lying down is read on the wall's other side by the bedroom's sensor, which then loses
      * them, and in the bed by another, for longer. Once both have lost them they are one person, in the bed.
      */

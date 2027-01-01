@@ -78,7 +78,9 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   person twice. One tracker's second target beside somebody it has already is nobody until it has earned being someone: another
   sensor has it in the same spot for a second and a half, or it has walked a metre and a half from where it turned up.
   A tracker slowly puts someone who stands still or lies down further off, through walls even, without giving them a speed: they are held
-  where they were while the range radar beside it feels them there (`Creep`).
+  where they were while the range radar beside it feels them there (`Creep`). Over 3 m from the sensor its gates are too coarse to
+  tell where they stood from where the target went, so there they are held only while it feels a body at least two gates
+  nearer than the target, and the tracker has no other target it could be feeling; in small steps or in jumps of up to 1.5 m.
   A tracker that moves someone to another of its target numbers has nobody new, and what the old number jumped to is an
   echo. A target from beyond its tracker's reach, where a closer sensor sees nothing, does not move anyone away from
   where the closer one had them. A target that parted from someone and stands dead still while they move on was left behind and counts as
