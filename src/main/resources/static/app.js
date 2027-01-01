@@ -2829,9 +2829,11 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     paintMachine();
     showSheet();
     startLow(panel);
-    // Opened low on the presets, it comes up as far as the squares go, so none of them is cut.
+    // Opened low on the presets, it comes up as far as the squares go, so none of them is cut, nor under the bar of tabs
+    // where that stands at the sheet's lower edge.
     if (toPick && panel.classList.contains('half')) {
-      var foot = panel.querySelector('.m-presets').getBoundingClientRect().bottom - panel.getBoundingClientRect().top + 12;
+      var box = panel.getBoundingClientRect(), bar = footBar(panel);
+      var foot = panel.querySelector('.m-presets').getBoundingClientRect().bottom - box.top + (bar ? box.bottom - bar.getBoundingClientRect().top + 24 : 12);
       panel.style.height = Math.round(Math.max(parseFloat(panel.style.height), Math.min(foot, sheetSizes(panel).full))) + 'px';
     }
     // The next frame, so it slides up rather than appearing.
@@ -5794,9 +5796,14 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   // stand over the page.
   function tabsStay(panel, by) {
     var bar = [].filter.call(panel.children, function (el) { return el.matches('.segs'); })[0];
-    if (!bar || !bar.style.transform && getComputedStyle(bar).position !== 'absolute') { return null; }
+    if (!bar || !bar.style.transform && bar !== footBar(panel)) { return null; }
     bar.style.transform = by > 0 ? 'translateY(' + -by + 'px)' : '';
     return bar;
+  }
+  // The bar of tabs where it stands at the sheet's lower edge and is in sight; null where the tabs are over the page.
+  function footBar(panel) {
+    var bar = [].filter.call(panel.children, function (el) { return el.matches('.segs'); })[0];
+    return bar && !bar.hidden && getComputedStyle(bar).position === 'absolute' ? bar : null;
   }
 
   function startLow(panel, whole) {
