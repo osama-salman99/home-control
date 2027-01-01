@@ -11,8 +11,8 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
- * A sheet on a phone is used with one thumb: its tabs are a bar at its lower edge, and the bar stays on the screen's
- * edge while a finger slides the sheet.
+ * A sheet on a phone is used with one thumb: its tabs are a bar at its lower edge, the bar stays on the screen's edge
+ * while a finger slides the sheet, and a tall sheet can stand half open, its head where the thumb is.
  */
 class PageSheetTest {
 
@@ -43,6 +43,20 @@ class PageSheetTest {
         assertTrue(css.contains("#sheet.up #panel > .segs { transition: transform var(--t-panel) var(--ease); }"), "the bar would jump where the sheet slides");
         assertTrue(css.contains("#sheet #panel.dragging > .segs { transition: none; }"), "the bar would lag behind the finger");
         assertFalse(Pattern.compile("#panel > \\.segs[^{]*\\{[^}]*order:").matcher(css).find(), "a bar in the sheet's flow cannot stay while the sheet slides");
+    }
+
+    @Test
+    void aTallSheetCanStandHalfOpenAndOpensAsItWasLeft() throws IOException {
+        String js = read("app.js");
+        Matcher sizes = Pattern.compile("function sheetSizes\\(panel\\) \\{.*?\\n  \\}\\n", Pattern.DOTALL).matcher(js);
+        assertTrue(sizes.find(), "app.js measures no sheet");
+        // Half open is a height of its own under the one a sheet first opens at: a sheet whose first page is tall (a room's)
+        // had only its full height, its head out of a thumb's reach.
+        assertTrue(sizes.group().contains("if (heights[heights.length - 1] > half + 60) { heights.push(half); }"), "a tall sheet can no longer be pulled down to half");
+        assertTrue(js.contains("var stops = s.heights.map(function (h) { return s.room - h; });"), "a sheet let go settles on fewer heights than it has");
+        // The height a kind of sheet was left at is kept on the phone, and is the one it opens at.
+        assertTrue(js.contains("keepHeight(panel, to, stops.length);") && js.contains("localStorage.setItem(SHEET_AT_KEY, JSON.stringify(sheetAt));"), "the height a sheet was left at is forgotten");
+        assertTrue(js.contains("at = s ? opensAt(panel, s) : 0;"), "a sheet no longer opens at the height it was left at");
     }
 
     private static String read(String name) throws IOException {

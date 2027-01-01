@@ -5435,6 +5435,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
   }
 
   function dressSheet(panel, kind, shown) {
+    panel.kind = kind;
     var bar = panel.querySelector('.segs');
     var buttons = bar ? [].slice.call(bar.querySelectorAll('[data-seg]')) : [];
     var pages = [].slice.call(panel.querySelectorAll('.seg-page'));
@@ -5662,6 +5663,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     ['--c', '--c2', '--c3', '--glow', '--theme'].forEach(function (k) { panel.style.removeProperty(k); });
     panel.themeKey = null;
     panel.shell = null;
+    panel.kind = null;
     panel.removeAttribute('data-room');
   }
 
@@ -5684,10 +5686,15 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     }, ms);
   }
 
-  // A sheet opens with its top at 40% of the screen, where a thumb reaches its buttons, and its content scrolls inside.
-  // Pulled up by its top it opens to its full height; let go, it settles on whichever height is nearer (the flick counts),
-  // and pulled well below the low height it closes. A sheet shorter than that opens whole.
+  // A phone's sheet can stand at up to three heights: its own; the one it first opens at, tall enough for the first page of
+  // a sheet with segments to be seen whole; and half open, its top at 40% of the screen, where a thumb reaches its buttons
+  // and the home shows behind it. Its content scrolls inside. Pulled by its top, or by its content, it follows the finger
+  // and settles on whichever height is nearer (the flick counts); pulled well below the lowest it closes. It opens at the
+  // height its kind of sheet was last left at, kept on the phone. A sheet no taller than half the screen opens whole.
   var REACH = 0.4;
+  var SHEET_AT_KEY = 'sheetAt';
+  var sheetAt = {};
+  try { sheetAt = JSON.parse(localStorage.getItem(SHEET_AT_KEY)) || {}; } catch (e) { /* none kept */ }
   // On a screen wide and tall enough (a tablet either way up, a computer) a panel is a card floating in the middle, at its
   // own height, closed by its button, the backdrop or Escape; the low height and the drag are for a phone held in one hand.
   var FLOATING = matchMedia('(min-width: 720px) and (min-height: 600px)');
@@ -5720,25 +5727,35 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     }).observe(document.querySelector('.bar'));
   }
 
+  // heights: those it can stand at, tallest first, each at least 60 px under the one before; opens: which of them a sheet
+  // nobody has moved yet opens at.
   function sheetSizes(panel) {
     var was = panel.style.height;
     panel.style.height = '';
     var full = panel.offsetHeight;
-    panel.style.height = was;
     var room = $('sheet').clientHeight;
-    var low = Math.round(room * (1 - REACH));
+    var half = Math.round(room * (1 - REACH)), first = half;
     // A sheet with segments opens tall enough for its first page to be seen whole, when the screen has the room.
-    var first = panel.querySelector('.panel-body > .seg-page');
-    if (first) {
-      panel.style.height = '';
-      low = Math.max(low, panel.offsetHeight - panel.querySelector('.panel-body').clientHeight + first.scrollHeight);
-      panel.style.height = was;
-    }
-    return { room: room, full: full, low: full > low + 60 ? low : 0 };
+    var page = panel.querySelector('.panel-body > .seg-page');
+    if (page) { first = Math.max(half, full - panel.querySelector('.panel-body').clientHeight + page.scrollHeight); }
+    panel.style.height = was;
+    var heights = [full], opens = 0;
+    if (full > first + 60) { heights.push(first); opens = 1; }
+    if (heights[heights.length - 1] > half + 60) { heights.push(half); }
+    return { room: room, full: full, heights: heights, opens: opens };
+  }
+  // Which of its heights a sheet opens at: the one its kind was last left at (the lowest, the tallest, or between).
+  function opensAt(panel, s) {
+    var n = s.heights.length, kept = sheetAt[panel.kind];
+    return n < 2 ? 0 : kept === 'low' ? n - 1 : kept === 'full' ? 0 : kept === 'between' && n > 2 ? 1 : s.opens;
+  }
+  function keepHeight(panel, at, of) {
+    if (!panel.kind || of < 2) { return; }
+    sheetAt[panel.kind] = at === of - 1 ? 'low' : at === 0 ? 'full' : 'between';
+    try { localStorage.setItem(SHEET_AT_KEY, JSON.stringify(sheetAt)); } catch (e) { /* not kept */ }
   }
 
-  // `whole` keeps a sheet at its own height (the sensor's 3D view needs it all); `tall` starts it low before its charts
-  // have loaded, as they always fill more than that.
+  // `whole` keeps a sheet at its own height (the sensor's 3D view needs it all).
   // Once a released sheet has slid to its height, it swaps its slide for that height in one frame, unseen (same top).
   var settling = null;
   function settle(low, moves) {
@@ -5777,14 +5794,13 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return bar;
   }
 
-  function startLow(panel, whole, tall) {
+  function startLow(panel, whole) {
     unsettle();
     panel.style.transitionDuration = '';
     panel.style.transitionTimingFunction = '';
-    var s = whole || floating() ? { low: 0 } : sheetSizes(panel);
-    if (tall && !floating()) { s.low = Math.round(s.room * (1 - REACH)); }
-    panel.classList.toggle('half', !!s.low);
-    panel.style.height = s.low ? s.low + 'px' : '';
+    var s = whole || floating() ? null : sheetSizes(panel), at = s ? opensAt(panel, s) : 0;
+    panel.classList.toggle('half', at > 0);
+    panel.style.height = at > 0 ? s.heights[at] + 'px' : '';
   }
 
   // Back to its own height once it has finished opening fully, so content that loads later can still grow it.
@@ -5794,23 +5810,23 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     }
   });
 
-  // Drag the top of the panel: up to open it fully, down to the low height, further down to put it away.
+  // Drag the top of the panel: up to open it further, down to a lower height, further down to put it away.
   function swipeToClose(panel) {
     var head = panel.querySelector('.grab');
     var top = panel.querySelector('.head');
     var start = null;
     // While a finger holds it, the sheet keeps its full height and only slides (no new layout per frame, so it follows the
-    // finger smoothly); it takes the low height again once it has settled there.
+    // finger smoothly); it takes the lower height once it has settled there.
     function begin(y, t, id) {
       unsettle();
       var from = Math.round(panel.getBoundingClientRect().top - $('sheet').getBoundingClientRect().top);
       panel.classList.add('dragging');
       var s = sheetSizes(panel);
-      s.full = Math.max(s.full, panel.offsetHeight);
+      s.heights[0] = s.full = Math.max(s.full, panel.offsetHeight);
       var base = s.room - s.full;
       panel.style.height = s.full + 'px';
       panel.style.transform = 'translateY(' + (from - base) + 'px)';
-      start = { y: y, id: id, s: s, base: base, from: from, at: from, v: 0, t: t, last: y, rest: s.room - (s.low || s.full) };
+      start = { y: y, id: id, s: s, base: base, from: from, at: from, v: 0, t: t, last: y, rest: s.room - s.heights[s.heights.length - 1] };
       tabsStay(panel, Math.min(from, start.rest) - base);
     }
     function move(y, t) {
@@ -5835,8 +5851,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
       if (!sheet) { return; }
       panel.classList.remove('dragging');
       // The heights it can settle on, top to bottom, then closed. Where the finger let go picks one; a flick can carry it
-      // one stop past where the drag began and no further, so a hard flick from fully open lands on the low height.
-      var stops = s.low ? [s.room - s.full, rest] : [s.room - s.full];
+      // one stop past where the drag began and no further, so a hard flick from fully open lands on the next height down.
+      var stops = s.heights.map(function (h) { return s.room - h; });
       var pick = function (y) {
         if (y > rest + 90) { return stops.length; }
         return stops.reduce(function (best, k, i) { return Math.abs(y - k) < Math.abs(y - stops[best]) ? i : best; }, 0);
@@ -5860,16 +5876,17 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         closeSheet(away);
         return;
       }
-      var toLow = to === 1;
+      var toLow = to > 0;
       panel.classList.toggle('half', toLow);
-      var goal = (toLow ? rest : base) - base;
+      keepHeight(panel, to, stops.length);
+      var goal = stops[to] - base;
       var moves = Math.abs(at - base - goal) > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
       var curve = glide(goal + base, 300);
       panel.style.transform = 'translateY(' + goal + 'px)';
       // The tabs go with it on the same curve, so they stay on the screen's edge all the way.
       var bar = tabsStay(panel, goal);
       if (bar) { bar.style.transitionTimingFunction = curve; }
-      settle(toLow ? s.low : 0, moves);
+      settle(toLow ? s.heights[to] : 0, moves);
     }
     [head, top].forEach(function (el) {
       el.addEventListener('pointerdown', function (e) {
