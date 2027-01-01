@@ -7,7 +7,7 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
 
 - **Lights.** Every bulb and room your Zigbee2MQTT knows, with power, brightness, warmth, colour and scenes (seven
   whites, a night light and fifteen colour scenes spread over a room's bulbs). A room's sheet shows them by mood
-  (Focus, Cozy, Night, Lively, Fresh): a bar for each, the scenes of the open one under it. A press-and-hold ring offers the
+  (Focus, Cozy, Night, Lively, Fresh): a bar for each, the scenes of the open one under it. The mood of the scene that is on stands open; with no scene on, none does. A press-and-hold ring offers the
   house's five most used scenes, the same in every room, kept up to date live. Changes show at once and are confirmed by the bulbs' own reports, streamed to the page.
 - **Auto lights.** With ESPHome radar sensors (an LD2450 tracker, optionally an LD2412 range radar)
   and a floor plan, a room on Auto switches on when someone walks in and off a few seconds after the last person leaves.

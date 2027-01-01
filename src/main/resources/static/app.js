@@ -458,8 +458,6 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     ['fresh', 'Fresh', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19C5 11 10 5 20 5c0 10-6 15-14 15"/><path d="M5 19c3-5 7-8 11-10"/></svg>']
   ];
   var MOOD_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-  // The mood open in each sheet when it was last seen, for a room that is dark or showing a look of its own.
-  var moodKept = {};
 
   // The app says each scene's mood. A list kept from before it did, or a mood this page has never heard of, falls back
   // on what the scene looks like, so no scene is ever left out.
@@ -557,19 +555,18 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     });
   }
 
-  // A sheet's moods, once it knows what its lights are showing: the mood of the scene that is on stands open, else the
-  // one last looked at here, else the evening's.
-  function startMoods(panel, t) {
+  // A sheet's moods, once it knows what its lights are showing: the mood of the scene that is on (or kept for when the
+  // room comes on) stands open, so that scene is seen. With no scene to show none is open: the page picks no mood for anyone.
+  function startMoods(panel) {
     var root = panel.querySelector('.moods');
     if (!root || !root.firstChild) { return; }
-    var on = root.querySelector('.mtile.picked'), has = function (k) { return k && root.querySelector('.mood[data-mood="' + k + '"]') ? k : null; };
-    turnMood(root, on ? on.closest('.mood').getAttribute('data-mood') : has(moodKept[t.name]) || has('cozy') || root.firstChild.getAttribute('data-mood'), true);
+    var on = root.querySelector('.mtile.picked');
+    turnMood(root, on ? on.closest('.mood').getAttribute('data-mood') : null, true);
     root.addEventListener('click', function (e) {
       var bar = e.target.closest('.mood-bar');
       if (!bar) { return; }
-      var m = bar.parentNode, key = m.classList.contains('open') ? null : m.getAttribute('data-mood');
-      if (key) { moodKept[t.name] = key; }
-      turnMood(root, key);
+      var m = bar.parentNode;
+      turnMood(root, m.classList.contains('open') ? null : m.getAttribute('data-mood'));
     });
   }
 
@@ -5638,7 +5635,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     // The next frame, so it slides up rather than appearing.
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('sheet').classList.add('up'); }); });
     render();
-    startMoods(panel, t);
+    startMoods(panel);
     startLow(panel);
   }
 
