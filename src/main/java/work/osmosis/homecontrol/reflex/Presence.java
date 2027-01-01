@@ -1060,8 +1060,21 @@ public class Presence {
          * away from every way out of the sensors' sight, and nobody has been seen walking about anywhere else since.
          */
         private boolean stayed(Instant now) {
-            return !closed() && lastSpot != null && !brief && FloorPlan.keptIn(lastLively != null ? lastLively : lastSpot) && (elsewhereAt == null || !elsewhereAt.isAfter(leftAt))
+            return !closed() && lastSpot != null && !hardlySeen() && FloorPlan.keptIn(lastLively != null ? lastLively : lastSpot) && (elsewhereAt == null || !elsewhereAt.isAfter(leftAt))
                     && Duration.between(leftAt, now).toSeconds() < STAYS_MAX;
+        }
+
+        /**
+         * Whether whoever was lost here may be a target one tracker made up: lost again within {@link #BRIEF} of coming in,
+         * and nothing but that tracker has spoken for them, then or since. Someone two trackers followed in, or the range
+         * radar felt, is a person however soon they were lost: standing still at the kitchen counter they are lost at once.
+         */
+        private boolean hardlySeen() {
+            if (!brief) {
+                return false;
+            }
+            vouched |= vouches(own(), false);
+            return !vouched;
         }
 
         /**
@@ -1114,12 +1127,9 @@ public class Presence {
             if (at == null) {
                 return null;
             }
-            if (brief && !closed()) {
-                // Hardly seen, and by one tracker only: a faint echo is not them until something else speaks for them.
-                vouched |= vouches(own(), false);
-                if (!vouched) {
-                    return null;
-                }
+            if (!closed() && hardlySeen()) {
+                // A faint echo is not them until something else speaks for them.
+                return null;
             }
             Eye own = own() == null ? eyes.get(living) : own();
             Instant tracked = own == null || own.trackedAt == null ? startedAt : own.trackedAt;

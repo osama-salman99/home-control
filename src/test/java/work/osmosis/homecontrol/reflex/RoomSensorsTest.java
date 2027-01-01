@@ -444,6 +444,37 @@ class RoomSensorsTest {
         assertThat(switched(false)).containsExactly("Kitchen");
     }
 
+    /**
+     * Measured: someone walks in from the living room, is at the counter within three seconds and stands still there. Every
+     * tracker drops them at once and no radar feels them for 17 s. Two trackers followed them in: nothing one of them made up.
+     */
+    @Test
+    void someoneTwoTrackersFollowedInIsKeptHoweverSoonTheyWereLost() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        for (double[] s : new double[][] {STEP_FROM_COUNTER, {2.1, 7.3}, COUNTER}) {
+            sees(LIVING, s);
+            walks(COOKING, s);
+        }
+        radars.get(LIVING).lost();
+        radars.get(COOKING).lost();
+        kitchenUnfelt(300);
+        assertThat(switched(false)).isEmpty();
+        assertThat(kitchen()).isEqualTo(Presence.Is.SOMEONE);
+    }
+
+    /** The same walk, lost as soon, with the kitchen's range radar saying someone is there: no tracker made them up either. */
+    @Test
+    void someoneTheRangeRadarFeltComingInIsKeptHoweverSoonTheyWereLost() {
+        ExampleHome.waysOut(BATHROOM_DOOR, FRONT_DOOR);
+        radars.get(COOKING).range(true);
+        walks(COOKING, STEP_FROM_COUNTER, new double[] {2.1, 7.3}, COUNTER);
+        radars.get(COOKING).range(false);
+        radars.get(COOKING).lost();
+        kitchenUnfelt(300);
+        assertThat(switched(false)).isEmpty();
+        assertThat(kitchen()).isEqualTo(Presence.Is.SOMEONE);
+    }
+
     /** The day a tracker does miss someone walking out, the room is not kept for good. */
     @Test
     void someoneLostIsNotKeptForEver() {

@@ -21,8 +21,10 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   - **Nobody leaves without walking.** Someone standing still, as at a kitchen counter, can be lost by the tracker and
     the range radar both, for minutes. Where the home file names the doors that lead out of the sensors' sight
     (`waysOut`), someone who was seen for a few seconds and lost more than a metre from each of them is still there, felt
-    or not: the room stays lit until somebody is seen walking anywhere else, for two hours at most. When they are
-    seen again where they were lost, that is them and not an arrival to wait and see about.
+    or not: the room stays lit until somebody is seen walking anywhere else, for two hours at most. Seen for less than
+    three seconds they count as well when a second tracker or the range radar had them too: only one tracker's word
+    alone may be a target it made up. When they are seen again where they were lost, that is them and not an arrival
+    to wait and see about.
   - **Passing is not coming in.** Where the living room's far end also counts for the kitchen (`sharedFrom`), people
     cross it on the way between the kitchen, the living room and the bedroom's door. Each room lights once they head
     for its own floor, a second before they are on it, and the other stays dark. Whoever stops at that end for a
