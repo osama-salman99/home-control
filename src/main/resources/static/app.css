@@ -41,6 +41,7 @@
     --strip: rgba(0, 0, 0, .42);
     --key: #5A4B48;
     --rim-hi: rgba(255, 255, 255, .13);   /* the thin bright top edge of what is raised: a sheet, a question, a round button */
+    --rule: rgba(var(--lift), .12);         /* a line where one part of a sheet ends and the next begins: used sparingly */
     --fill: rgba(var(--lift), .12);         /* a button, a chip that sets something: a tint, never a line round it */
     --fill-hi: rgba(var(--lift), .19);      /* the same while pressed or under the pointer */
     --fact: rgba(var(--lift), .08);         /* a state's capsule, a small mark's ground */
@@ -735,6 +736,12 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
     /* At an end of the bar the highlight's outer corners are the bar's, less the padding. */
     :is(#panel, .peek) > .segs button[data-end="first"] { border-radius: var(--bar-first, 23px); }
     :is(#panel, .peek) > .segs button[data-end="last"] { border-radius: var(--bar-last, 23px); }
+    /* With the tabs gone from under it, what is pinned at the top ends in a line, and the page starts clear of it: the
+       sheet reads as three parts (what the room is doing, the page, the tabs). */
+    #panel > .pinned::after { content: ''; display: block; height: 1px; margin-top: 8px; background: var(--rule); }
+    /* (The page begins at the line, not 14px over it: what scrolls up fades out under the line and never shows above it.) */
+    #panel > .pinned ~ .panel-body { margin-top: 0; }
+    #panel > .pinned ~ .panel-body > .seg-page { padding-top: 20px; }
     /* The page ends above the bar and the fade over it: its last row is clear. */
     :is(#panel, .peek):has(> .segs:not([hidden])) > .panel-body > .seg-page { padding-bottom: var(--bar-room); }
 }
@@ -1953,18 +1960,18 @@ html.kept .alloff:not([hidden]) { opacity: .62; pointer-events: none; }
    scenes, two to a row. The page keeps room for the longest mood, so the sheet never changes height. Opening and shutting
    move by transform and opacity alone (turnMood), so every part that moves stands on a layer of its own from the start:
    .mood glides to its new place; .mood-clip is the edge its scenes are uncovered behind, with 7px to spare all round
-   for the ring of the scene that is on. The sizes are for room, not for fitting: on the phone a mood of two rows shows
-   whole with every bar (402 by 874), one of three rows sends the last bar under the edge, a short scroll away; a
-   laptop's 900px shows the longest mood without scrolling. */
+   for the ring of the scene that is on. The sizes are for room, not for fitting: the moods stand 18px apart and an open
+   one keeps its scenes 12px from its bar and from each other, so the scenes read as that mood's (a group is told by
+   standing closer together than the groups do); on the phone the open mood's last row is a short scroll away. */
 .panel-body > .seg-page[data-page="scenes"] { padding-bottom: max(24px, calc(8px + env(safe-area-inset-bottom))); }
+.lights-body, .moods { --bar: 56px; --tile: 72px; --gap: 12px; --apart: 18px; }
 .moods {
-    --bar: 54px; --tile: 68px; --gap: 10px;
-    display: flex; flex-direction: column; gap: var(--gap);
-    min-height: calc(var(--moods) * (var(--bar) + var(--gap)) + var(--rows) * (var(--tile) + var(--gap)) - var(--gap));
+    display: flex; flex-direction: column; gap: var(--apart);
+    min-height: calc(var(--moods) * (var(--bar) + var(--apart)) - var(--apart) + var(--rows) * (var(--tile) + var(--gap)));
 }
 .mood { position: relative; flex: none; will-change: transform; }
 .mood-bar {
-    display: flex; align-items: center; justify-content: space-between; width: 100%; height: var(--bar); padding: 0 10px;
+    display: flex; align-items: center; justify-content: space-between; width: 100%; height: var(--bar); padding: 0 12px;
     border: 0; border-radius: var(--r-l); font: inherit; color: #fff; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
     transition: --press var(--t-state) var(--ease); scale: var(--press);
@@ -1993,18 +2000,28 @@ html.kept .alloff:not([hidden]) { opacity: .62; pointer-events: none; }
     transition: --press var(--t-state) var(--ease); scale: var(--press);
 }
 .mtile:active { --press: .97; transition-duration: var(--t-press); }
-.mtile-name { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); padding: 4px 10px; border-radius: var(--r-pill); font-size: var(--fs-2); line-height: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mtile-name { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); padding: 4px 10px; border-radius: var(--r-pill); font-size: var(--fs-2); line-height: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The scene that is on wears a ring, which grows on rather than appearing. */
 .mtile::after {
-    content: ''; position: absolute; inset: -6px; border: 3px solid var(--text); border-radius: calc(var(--r-l) + 6px); pointer-events: none;
+    content: ''; position: absolute; inset: -5px; border: 3px solid var(--text); border-radius: calc(var(--r-l) + 5px); pointer-events: none;
     --show: 0; --press: .95; opacity: var(--show); scale: var(--press); transition: --show var(--t-state) var(--ease), --press var(--t-state) var(--ease);
 }
 .mtile.picked::after { --show: 1; --press: 1; }
 .mood-bar:focus-visible, .mtile:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 @media (min-width: 720px) and (min-height: 1000px) {
-    .moods { --bar: 64px; --tile: 84px; --gap: 10px; }
-    .mood-bar { padding: 0 14px; }
-    .mtile-name { left: 10px; bottom: 10px; max-width: calc(100% - 20px); }
+    .lights-body, .moods { --bar: 64px; --tile: 84px; }
+    .mood-bar { padding: 0 16px; }
+    .mtile-name { left: 12px; bottom: 12px; max-width: calc(100% - 24px); }
+}
+/* On a phone the sheet is as tall as the screen allows and the page scrolls inside it. Room kept inside the page would be
+   scrolled to and show nothing (all of it with no mood open), so there the sheet keeps it: an unseen part as tall as the
+   page with its longest mood open lies with the pages, and the page itself is only as long as what it shows. */
+@media (max-width: 559.98px), (max-width: 719.98px) and (min-height: 480.02px), (max-width: 719.98px) and (orientation: portrait) {
+    .lights-body::before {
+        content: ''; grid-area: 1 / 1; visibility: hidden; pointer-events: none;
+        height: calc(20px + var(--bar-room) + var(--moods) * (var(--bar) + var(--apart)) - var(--apart) + var(--rows) * (var(--tile) + var(--gap)));
+    }
+    .moods { min-height: 0; }
 }
 
 /* A bulb: its name and signal, its brightness, its switch. */

@@ -476,15 +476,19 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     return 'linear-gradient(100deg, ' + stops.join(', ') + ')';
   }
 
-  // Every mood as a bar, its scenes two to a row under it. One mood is open at a time; the page keeps room for the
-  // longest one (--rows), so the sheet stands at one height whichever is open.
+  // How many moods have scenes and how many rows the longest has: the room kept for them (app.css), so the sheet stands
+  // at one height whichever mood is open. The page of moods carries it, and so does the sheet's body, which keeps that
+  // room on a phone.
+  function moodRoom() {
+    var rows = MOODS.map(function (m) { return Math.ceil(scenes.filter(function (s) { return moodOf(s) === m[0]; }).length / 2); }).filter(Boolean);
+    return '--moods:' + rows.length + ';--rows:' + Math.max.apply(null, rows.concat(0));
+  }
+
+  // Every mood as a bar, its scenes two to a row under it. One mood is open at a time.
   function moodsHtml() {
-    var most = 0, count = 0;
     var html = MOODS.map(function (m) {
       var list = scenes.filter(function (s) { return moodOf(s) === m[0]; }), rows = Math.ceil(list.length / 2);
       if (!list.length) { return ''; }
-      most = Math.max(most, rows);
-      count++;
       return '<section class="mood" data-mood="' + m[0] + '">' +
         '<button class="mood-bar" type="button" aria-expanded="false" aria-controls="mood-' + m[0] + '" style="background:' + moodArt(list) + '">' +
           '<span class="mood-name">' + m[2] + m[1] + '</span><span class="mood-turn">' + MOOD_DOWN + '</span></button>' +
@@ -494,7 +498,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
               '<span class="mtile-name">' + esc(s.name) + '</span></button>';
           }).join('') + '</div></div></section>';
     }).join('');
-    return '<div class="moods" style="--moods:' + count + ';--rows:' + most + '">' + html + '</div>';
+    return '<div class="moods" style="' + moodRoom() + '">' + html + '</div>';
   }
 
   var MOOD_TURN = { duration: 300, easing: 'cubic-bezier(.2, .8, .2, 1)' };   // --t-panel and --ease, as the sheet itself moves
@@ -5607,7 +5611,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
         '<button class="close" type="button" data-close aria-label="Close">' + CLOSE + '</button></div>' +
       '<div class="pinned" data-col="left">' + sliderHtml('bri', 'Brightness', SUN, t.name + ' brightness') + whyNowHtml() + '</div>' +
       segmentsHtml(segs, t.name + ' settings') +
-      '<div class="panel-body lights-body">' + pages + '</div>';
+      '<div class="panel-body lights-body" style="' + moodRoom() + '">' + pages + '</div>';
     wire(panel, t);
     if (guest()) { panel.querySelector('[data-seg="history"]').classList.add('locked'); }
     lock(panel);
@@ -5736,8 +5740,9 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     var room = $('sheet').clientHeight;
     var half = Math.round(room * (1 - REACH)), first = half;
     // A sheet with segments opens tall enough for its first page to be seen whole, when the screen has the room.
-    var page = panel.querySelector('.panel-body > .seg-page');
-    if (page) { first = Math.max(half, full - panel.querySelector('.panel-body').clientHeight + page.scrollHeight); }
+    // (Room the body keeps for what that page can unfold, a room's moods on a phone, is part of it: app.css.)
+    var page = panel.querySelector('.panel-body > .seg-page'), body = page && page.parentNode;
+    if (page) { first = Math.max(half, full - body.clientHeight + Math.max(page.scrollHeight, parseFloat(getComputedStyle(body, '::before').height) || 0)); }
     panel.style.height = was;
     var heights = [full], opens = 0;
     if (full > first + 60) { heights.push(first); opens = 1; }

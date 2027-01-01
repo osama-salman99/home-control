@@ -74,6 +74,28 @@ class PageMoodsTest {
                 "the sheet would change height with the mood that is open");
     }
 
+    @Test
+    void onAPhoneTheSheetKeepsThatRoomAndThePageScrollsNoFurtherThanItsScenes() throws IOException {
+        // Kept inside a page that scrolls, the room is scrolled to and shows nothing: all of it while no mood is open.
+        String css = read("app.css");
+        Matcher phone = Pattern.compile("\\.lights-body::before \\{([^}]*)\\}\\s*\\.moods \\{ min-height: 0; \\}").matcher(css);
+        assertTrue(phone.find(), "on a phone the page of moods scrolls into empty room again");
+        assertTrue(phone.group(1).contains("var(--moods) *") && phone.group(1).contains("var(--rows) *") && phone.group(1).contains("visibility: hidden"),
+                "the sheet would change height with the mood that is open");
+        // The sheet's body knows how many moods and rows there are, as the page of moods does.
+        String js = read("app.js");
+        assertTrue(js.contains("'<div class=\"panel-body lights-body\" style=\"' + moodRoom() + '\">'") && js.contains("'<div class=\"moods\" style=\"' + moodRoom() + '\">'"),
+                "the room kept is no longer that of the moods drawn");
+    }
+
+    @Test
+    void noMoodIsOpenedThatShowsNoScene() throws IOException {
+        Matcher start = Pattern.compile("function startMoods\\(panel\\) \\{.*?\\n  \\}\\n", Pattern.DOTALL).matcher(read("app.js"));
+        assertTrue(start.find(), "app.js starts no moods");
+        assertTrue(start.group().contains("turnMood(root, on ? on.closest('.mood').getAttribute('data-mood') : null, true);"),
+                "a room showing no scene opens a mood nobody chose");
+    }
+
     private static String read(String name) throws IOException {
         try (InputStream in = PageMoodsTest.class.getResourceAsStream("/static/" + name)) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
