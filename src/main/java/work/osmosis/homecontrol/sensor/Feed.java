@@ -20,9 +20,9 @@ public enum Feed {
         return this == VALUES ? READINGS : VALUES;
     }
 
-    /** By its name in the settings, any case; anything else is {@link #VALUES}, the one proven longest. */
+    /** By its name in the settings, any case; anything else is {@link #READINGS}, the one the app goes by unless set. */
     public static Feed named(String name) {
-        return name != null && name.trim().equalsIgnoreCase("readings") ? READINGS : VALUES;
+        return name != null && name.trim().equalsIgnoreCase("values") ? VALUES : READINGS;
     }
 
     /** As the settings, the folders and the log name it. */

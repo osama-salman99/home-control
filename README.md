@@ -201,7 +201,7 @@ the same way (upper case, dots and dashes as underscores).
 | `HOME_SENSOR_TOPIC` | `sensor/` | The radar sensor's ESPHome topic prefix. |
 | `HOME_MORE_SENSOR_TOPICS` | *(empty)* | Further radar sensors' prefixes, comma-separated: sensors 2, 3 and so on. Each switches the lights of the room it hangs in, once it has a place on the plan. Each sensor's room is set in `data/sensor-rooms.json`, read once at start-up: `{"1": "LIVING_ROOM", "2": "BEDROOM", "3": "KITCHEN"}`. |
 | `HOME_LIVING_ROOM_SENSOR` | `1` | The number of the sensor that hangs in the living room. The air warning goes by it, and its recordings are kept in `data/sensor`, whichever number it has. |
-| `HOME_SENSOR_DRIVES` | `values` | Which feed the app goes by: `values` (each radar value in a message of its own, timed by when it came) or `readings` (each radar frame whole, timed by the sensor's clock). The other one runs beside it and switches nothing. |
+| `HOME_SENSOR_DRIVES` | `readings` | Which feed the app goes by: `readings` (each radar frame whole, timed by the sensor's clock) or `values` (each radar value in a message of its own, timed by when it came). The other one runs beside it and switches nothing, so the app can be set back to it. |
 | `HOME_PRICE_PER_KWH` | `0.30` | What a kWh costs, for the energy card. |
 | `HOME_SHARED_WITH` | *(empty)* | One other site (its origin) that may read the sensors and the lights with the visitor's login, such as a floor-plan app. Empty: none. |
 | `HOME_ALERTS_NTFY_URL` | *(empty)* | An ntfy topic's full address, used when the phone has no push sign-up. Empty: no ntfy. Anyone who knows a topic's name can read it, so pick a long random one. |
@@ -295,10 +295,11 @@ ways, from the same radar frames:
 | `values` | each value in a message of its own | when it arrived | every value |
 | `readings` | each radar frame in one message | the sensor's own clock | every frame |
 
-The app goes by one of them (`HOME_SENSOR_DRIVES`, `values` unless set): its people, its rooms, the page and the
+The app goes by one of them (`HOME_SENSOR_DRIVES`, `readings` unless set): its people, its rooms, the page and the
 lights. The other is worked out beside it by the same rules (`SideBySide`: a second `Presence` with people of its
-own) and has no way to the lights. Both are kept, so they can be scored against each other before the app is
-switched over:
+own) and has no way to the lights. Both are kept, so they can be scored against each other and the app set back
+to the other one. The app went by `values` until it was switched to `readings`; a switch changes which folder each
+feed is recorded in from then on, and what the other feed recorded there before is cleared after 30 days:
 
 - `data/sensor*`: the recordings of the feed the app goes by, as always.
 - `data/side-<feed>/sensor*`: the other feed's recordings, the same layout, kept 30 days.

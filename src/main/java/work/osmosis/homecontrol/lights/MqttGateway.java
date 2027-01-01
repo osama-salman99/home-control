@@ -308,7 +308,7 @@ public class MqttGateway implements LightGateway, SpeakerGateway, SensorGateway,
                        @Value("${home.mqtt.sensor-topic:sensor/}") String sensorTopic,
                        @Value("${home.mqtt.more-sensor-topics:}") List<String> moreSensorTopics,
                        @Value("${home.mqtt.living-room-sensor:1}") int livingRoomSensor,
-                       @Value("${home.sensor.drives:values}") String drives, Standby standby) {
+                       @Value("${home.sensor.drives:readings}") String drives, Standby standby) {
         this.url = url.trim();
         this.drives = Feed.named(drives);
         this.sensor = new LivingSensor(this.drives);

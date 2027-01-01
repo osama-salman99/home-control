@@ -118,10 +118,11 @@ home:
     # (a year, about 1 GB, to learn from). The page plays back and charts the last keep-days of it.
     # Only on the VPS, and only shown to someone signed in. Empty to record nothing.
     record-dir: data/sensor
-    # Which of the two feeds the app goes by (HOME_SENSOR_DRIVES): "values", each radar value in a message of its own,
-    # timed by when it came, or "readings", each radar frame whole, timed by the sensor's own clock. The other one is
-    # worked out and recorded beside it (<record-dir's folder>/side-<feed>/) and switches nothing. See README.
-    drives: ${HOME_SENSOR_DRIVES:values}
+    # Which of the two feeds the app goes by (HOME_SENSOR_DRIVES): "readings", each radar frame whole, timed by the
+    # sensor's own clock, or "values", each radar value in a message of its own, timed by when it came. The other one is
+    # worked out and recorded beside it (<record-dir's folder>/side-<feed>/) and switches nothing, so the app can be
+    # set back to it. See README.
+    drives: ${HOME_SENSOR_DRIVES:readings}
     # One line each time what the two feeds say of the rooms changes, to score them by. Empty to keep none.
     side-by-side-file: data/side-by-side.jsonl
     # The room each sensor is in, by number, read at start: {"1": "LIVING_ROOM", "2": "BEDROOM", "3": "KITCHEN"}.

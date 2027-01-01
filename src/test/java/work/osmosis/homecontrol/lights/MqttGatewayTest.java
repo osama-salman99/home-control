@@ -175,19 +175,19 @@ class MqttGatewayTest {
         assertThat(first).as("and the feed the app goes by carries on").hasSize(1);
     }
 
-    /** Nothing set: the app goes by the values one by one, the feed proven longest. */
+    /** Nothing set: the app goes by each radar's whole reading; the values one by one only when the setting names them. */
     @Test
-    void withNothingSetTheValuesDrive() throws Exception {
+    void withNothingSetTheWholeReadingsDrive() throws Exception {
         String yml = new String(getClass().getResourceAsStream("/application.yml").readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(yml).contains("drives: ${HOME_SENSOR_DRIVES:values}");
+        assertThat(yml).contains("drives: ${HOME_SENSOR_DRIVES:readings}");
         var param = java.util.Arrays.stream(MqttGateway.class.getConstructors())
                 .flatMap(c -> java.util.Arrays.stream(c.getParameters()))
                 .map(q -> q.getAnnotation(org.springframework.beans.factory.annotation.Value.class))
                 .filter(v -> v != null && v.value().contains("home.sensor.drives")).findFirst().orElseThrow();
-        assertThat(param.value()).isEqualTo("${home.sensor.drives:values}");
-        assertThat(work.osmosis.homecontrol.sensor.Feed.named("")).isEqualTo(work.osmosis.homecontrol.sensor.Feed.VALUES);
-        assertThat(work.osmosis.homecontrol.sensor.Feed.named("anything else")).isEqualTo(work.osmosis.homecontrol.sensor.Feed.VALUES);
-        assertThat(work.osmosis.homecontrol.sensor.Feed.named(" Readings ")).isEqualTo(work.osmosis.homecontrol.sensor.Feed.READINGS);
+        assertThat(param.value()).isEqualTo("${home.sensor.drives:readings}");
+        assertThat(work.osmosis.homecontrol.sensor.Feed.named("")).isEqualTo(work.osmosis.homecontrol.sensor.Feed.READINGS);
+        assertThat(work.osmosis.homecontrol.sensor.Feed.named("anything else")).isEqualTo(work.osmosis.homecontrol.sensor.Feed.READINGS);
+        assertThat(work.osmosis.homecontrol.sensor.Feed.named(" Values ")).isEqualTo(work.osmosis.homecontrol.sensor.Feed.VALUES);
     }
 
     /**
