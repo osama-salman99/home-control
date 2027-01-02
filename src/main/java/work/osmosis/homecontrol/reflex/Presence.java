@@ -1573,6 +1573,17 @@ public class Presence {
         return sources.placement(living);
     }
 
+    /**
+     * Whether someone not at rest is in a room or at its edge: in its doorway, or at the end of the next room that counts for it
+     * too. Someone only a sensor further off sees is there as well while the room's own range radar feels a body: that is too
+     * little to take them to have come in, but nobody can say on it that they did not.
+     */
+    synchronized boolean at(FloorPlan.Room room) {
+        Instant t = clock.instant();
+        boolean felt = zones.stream().anyMatch(z -> z.room == room && z.felt(z.own(), t));
+        return people.stream().anyMatch(p -> (p.sure() || felt) && !p.held() && FloorPlan.near(room, new double[] {p.x(), p.z()}));
+    }
+
     /** A sensor said something: every room is looked at again, as each can be seen by any of them. */
     private void heard(int number) {
         Reading r = sources.reading(number);

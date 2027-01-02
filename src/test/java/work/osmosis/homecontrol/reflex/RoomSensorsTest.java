@@ -1750,6 +1750,27 @@ class RoomSensorsTest {
         assertThat(switched(false)).as("nobody came in").contains("Bedroom");
     }
 
+    /** Their own tracker misses them as they come in, and one further off alone has them there when the wait is over. */
+    @Test
+    void theBedroomStaysLitForSomeoneInItOnlyAnotherSensorSees() {
+        knownEmpty();
+        bedroomFollows();
+        bothSee(SLEEPING, LIVING, TO_THE_BEDROOM);
+        assertThat(bedroomLit()).isEqualTo(1);
+        radars.get(SLEEPING).lost();
+        walks(LIVING, new double[] {5.1, 2.8}, new double[] {5.3, 2.8}, new double[] {5.5, 2.8});
+        still(SLEEPING);
+        assertThat(room("Bedroom").present()).as("not counted in it yet").isFalse();
+        assertThat(home.now().people()).as("one sensor's word").noneMatch(p -> p.sure());
+        timer.fire();
+        assertThat(switched(false)).doesNotContain("Bedroom");
+        radars.get(LIVING).lost();
+        clock.pass(5);
+        radars.values().forEach(r -> r.sees(false));
+        timer.fire();
+        assertThat(switched(false)).as("nobody there any more").contains("Bedroom");
+    }
+
     @Test
     void theBedroomIsNotLitAheadWithItsLightAheadOff() {
         knownEmpty();

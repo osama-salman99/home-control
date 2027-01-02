@@ -349,8 +349,8 @@ public class Reflex implements Handover {
                     return;
                 }
                 boolean leave = !follows || present() || blind() || lights.handled(name, due.minusSeconds(AHEAD_FOR));
-                if (!leave && atEdge()) {
-                    // Whoever it was lit for has stopped a step short of it.
+                if (!leave && presence.at(area)) {
+                    // Whoever it was lit for has stopped a step short of it, or is in it and not counted yet.
                     due = due.plusSeconds(1);
                     save();
                     off = timer.schedule(this::nobodyCame, 1, TimeUnit.SECONDS);
@@ -364,11 +364,6 @@ public class Reflex implements Handover {
                 act(false, "nobody came in after all");
             }
             tell();
-        }
-
-        /** Whether someone stands at its edge: in its doorway, or at the end of the next room that counts for it too. */
-        private boolean atEdge() {
-            return presence.now().people().stream().anyMatch(p -> p.sure() && !p.held() && FloorPlan.near(area, new double[] {p.x(), p.z()}));
         }
 
         /** Whoever lay in the dark is out of bed: lit for them, even if they put the light out themselves. */
