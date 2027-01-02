@@ -901,10 +901,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .air-body .plot .hit { fill: transparent; cursor: crosshair; }
 .air-body .plot .ref { stroke: rgba(var(--lift), .4); stroke-width: 1; stroke-dasharray: 4 4; }
 .air-body .plot .ref-name { font-weight: 500; }
-.air-body .plot .ref.now { stroke: rgba(var(--lift), .75); }
 .air-body .plot .edge { fill: none; stroke: var(--soft); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-/* The aim is where the lamps are heading: the line's own colour, solid. */
-.air-body .plot .ref.aim { stroke: var(--tone, var(--gold-ink)); stroke-dasharray: none; opacity: .7; }
 .air-body .plot .note { margin: 0; text-align: center; font-size: var(--fs-2); font-weight: 500; line-height: 1.55; color: var(--soft); }
 .energy-body .note { margin: 24px 0 8px; font-size: var(--fs-2); font-weight: 500; line-height: 1.55; color: var(--soft); }
 
@@ -1820,7 +1817,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .set:has(select:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) { .set:hover { background: var(--fill-hi); } }
 
-/* ── The Air and Light sheets ──
+/* ── The Air sheet ──
    The answer beside the name, the chart, three figures, then the settings each with its name. On a wide window the chart
    stands at the left and the rest at the right. */
 .airhead .names { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; column-gap: 12px; }
@@ -1828,9 +1825,6 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .airhead .sub .fig { font-size: var(--fs-3); line-height: 22px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .airhead .whose { margin: 0; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: var(--fs-2); line-height: 20px; font-weight: 500; color: var(--soft); white-space: nowrap; }
 .airhead .whose svg, .figures .fname svg { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--tone, currentColor); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.airhead .lamps { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.airhead .lamps svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.airhead .lamps.there svg { stroke: var(--gold-ink); }
 .verdict { --c: #54C487; }
 .verdict.near { --c: var(--amber); }
 .verdict.bad { --c: var(--ember); }
@@ -1863,7 +1857,6 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .levels .lrow:last-child { margin-bottom: -8px; }
 .levels .lname { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: var(--fs-2); line-height: 18px; font-weight: 600; }
 .levels .lname svg { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--soft); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.levels .lname small { display: block; font-size: var(--fs-1); font-weight: 500; color: var(--soft); }
 .levels .from { font-size: var(--fs-2); color: var(--soft); }
 .levels .set { font-variant-numeric: tabular-nums; }
 /* The part of the day it is now is lit. */
@@ -2299,20 +2292,20 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
 .mnow .ends svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 /* Still to be tapped while it is away, so the page can say why nothing happened. */
 .dev.away .spk { pointer-events: auto; }
-/* Energy, light and CO2: three equal columns of one card. */
-.card.trio { padding: 8px 4px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+/* Energy and CO2: two equal columns of one card. */
+.card.duo { padding: 8px 4px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .tcol { display: flex; min-width: 0; padding: 0 4px; transition: --show var(--t-panel) var(--ease); opacity: var(--show); }
 .tcol.away { --show: .55; }
-.trio .gauge { flex: 1; min-width: 0; padding: 8px 8px 10px; gap: 8px; justify-content: flex-start; background: none; border-radius: calc(var(--r-l) - 8px); }
-.trio .gauge .gval { flex-direction: column; align-items: flex-start; gap: 5px; }
-.trio .gauge .days, .trio .gauge .hint { flex: none; align-self: stretch; height: 19px; box-sizing: border-box; margin-top: auto; }
-.trio .gauge .level { flex: none; margin: auto 0 6.5px; }
-.trio .gauge .hint { display: none; }
-.trio .gauge.bad .hint { display: flex; align-items: center; }
-.trio .gauge.bad .level { display: none; }
-/* A third of the card is too narrow for a chip: the advice is plain words in the warning's own colour. */
-.trio .hint .tag { min-height: 0; padding: 0; background: none; line-height: 17px; font-weight: 700; color: var(--ember-ink); }
-.trio .hint .tag::before { content: none; }
+.duo .gauge { flex: 1; min-width: 0; padding: 8px 8px 10px; gap: 8px; justify-content: flex-start; background: none; border-radius: calc(var(--r-l) - 8px); }
+.duo .gauge .gval { flex-direction: column; align-items: flex-start; gap: 5px; }
+.duo .gauge .days, .duo .gauge .hint { flex: none; align-self: stretch; height: 19px; box-sizing: border-box; margin-top: auto; }
+.duo .gauge .level { flex: none; margin: auto 0 6.5px; }
+.duo .gauge .hint { display: none; }
+.duo .gauge.bad .hint { display: flex; align-items: center; }
+.duo .gauge.bad .level { display: none; }
+/* Half of the card is too narrow for a chip: the advice is plain words in the warning's own colour. */
+.duo .hint .tag { min-height: 0; padding: 0; background: none; line-height: 17px; font-weight: 700; color: var(--ember-ink); }
+.duo .hint .tag::before { content: none; }
 
 /* The faint shapes the two screens start with: the plan and its two round buttons; the two tall cards and the wide one. */
 .pager .plan-box.ghost i { width: 100%; height: 100%; border-radius: var(--r-m); }
@@ -2322,8 +2315,8 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
 .pager .devs .ghost { padding: 12px; }
 .pager .devs .ghost i { flex: 1; border-radius: calc(var(--r-l) - 8px); }
 .pager .devs .ghost + .ghost i { animation-delay: .16s; }
-.pager .card.trio.ghost { display: grid; padding: 12px; gap: 12px; height: 132px; }
-.pager .card.trio.ghost i { border-radius: var(--r-m); }
+.pager .card.duo.ghost { display: grid; padding: 12px; gap: 12px; height: 132px; }
+.pager .card.duo.ghost i { border-radius: var(--r-m); }
 
 /* ── Side by side: a tablet and a computer ──
    From 720px wide nothing is swiped: the plan stands on the left, as tall as the window allows (never so wide that
@@ -2358,7 +2351,7 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
     }
     /* A tap on the laundry square: the washer and the dryer's card lights up for a moment. */
     .washcard.nod, .pscreen.nod { animation: nod var(--t-panel) var(--ease) 400ms both; }
-    .pager .card.trio.ghost { height: auto; min-height: 132px; }
+    .pager .card.duo.ghost { height: auto; min-height: 132px; }
 }
 /* The plan stays in view while the things scroll, on a window tall enough to hold it whole. */
 @media (min-width: 720px) and (min-height: 600px) { .pscreen.plan { position: sticky; top: 0; } }
@@ -2396,7 +2389,7 @@ button.picon[data-room], #homepower { touch-action: none; -webkit-user-select: n
 /* While it opens or folds, the cards show only what is on them; the plates behind them are their fill (glide in app.js). */
 /* Nothing on its way may reach past the page: a page that can suddenly scroll is drawn anew, which the tablet shows as a flash. */
 .pager.folding { position: relative; overflow: clip; overflow-clip-margin: 14px; }
-.pager.folding :is(.devs > .card, .trio), .pager.folding > .feed { background: none !important; box-shadow: none !important; transition: none !important; }
+.pager.folding :is(.devs > .card, .duo), .pager.folding > .feed { background: none !important; box-shadow: none !important; transition: none !important; }
 .plate { position: absolute; pointer-events: none; }
 
 /* The ring is there at once, stands a moment and fades. */
@@ -2657,8 +2650,8 @@ html.ios-app .hm-safe { top: calc(max(env(safe-area-inset-top), var(--safe-top-l
     .dev .spk .dtop { position: absolute; top: 8px; right: 10px; }
     .dev .spk .minfo { flex: 0 1 auto; align-items: flex-start; text-align: left; text-wrap: balance; }
     .dev .minfo, .mach .minfo { gap: 2px 8px; }
-    .pscreen.things > .card.trio { flex: none; padding: 4px; }
-    .trio .gauge { padding: 6px 8px 8px; gap: 5px; }
+    .pscreen.things > .card.duo { flex: none; padding: 4px; }
+    .duo .gauge { padding: 6px 8px 8px; gap: 5px; }
     #rooms .pager > .card.feed { grid-area: feed; display: flex; flex-direction: column; contain: none; min-height: 0; padding: 0; }
     .pager .card.feed .log { overflow: visible; -webkit-mask-image: none; mask-image: none; }
     html .pdots { display: none; }

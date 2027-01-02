@@ -63,7 +63,7 @@ class WhereAskTest {
     }
 
     static MoreSensors.Entry entry(int number, boolean followed, boolean on) {
-        return new MoreSensors.Entry(number, followed, null, new Sensors.Summary(on, false, 0, false, null, null, null, null, null), null);
+        return new MoreSensors.Entry(number, followed, null, new Sensors.Summary(on, false, 0, false, null, null, null, null), null);
     }
 
     WhereAsk ask() {

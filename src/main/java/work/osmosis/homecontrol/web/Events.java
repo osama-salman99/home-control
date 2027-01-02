@@ -74,13 +74,11 @@ public class Events {
     private final SceneUse used;
     /** The summary last sent, so the sensor's many small changes go out only when the card would change. */
     private volatile Sensors.Summary sentSummary;
-    /** The whole home's air and light last sent, likewise. */
+    /** The whole home's air last sent, likewise. */
     private volatile HomeAir.Now sentAir;
     /** The areas last sent, likewise. */
     private volatile List<String> sentWhere = List.of();
     private volatile List<HomePresence.Status> sentSensors = List.of();
-    /** The brightest daytime minute last sent: it moves only when a brighter minute comes along. */
-    private volatile Float sentBrightest;
     private final Set<Stream> streams = ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "house-events");
@@ -200,8 +198,6 @@ public class Events {
         send(stream, SseEmitter.event().name("where").data(where(), MediaType.APPLICATION_JSON));
         send(stream, SseEmitter.event().name("air").data(air.levels(), MediaType.APPLICATION_JSON));
         send(stream, SseEmitter.event().name("lefton").data(leftOn.settings(), MediaType.APPLICATION_JSON));
-        // Before the daylight plan, which ends the opening: the light tile's bar is drawn against it from the start.
-        send(stream, SseEmitter.event().name("brightest").data(new SensorHistory.Brightest(daylight.brightestDay()), MediaType.APPLICATION_JSON));
         send(stream, SseEmitter.event().name("daylight").data(daylight.plan(), MediaType.APPLICATION_JSON));
         return emitter;
     }
@@ -275,9 +271,6 @@ public class Events {
         AirAlert.Levels levels = air.levels();
         LeftOnAlert.Settings left = leftOn.settings();
         Daylight.Plan plan = daylight.plan();
-        Float brightest = daylight.brightestDay();
-        boolean brighter = !Objects.equals(brightest, sentBrightest);
-        sentBrightest = brightest;
         List<String> where = where();
         sentWhere = where;
         List<HomePresence.Status> each = presence.sensors();
@@ -316,9 +309,6 @@ public class Events {
             send(e, SseEmitter.event().name("where").data(where, MediaType.APPLICATION_JSON));
             send(e, SseEmitter.event().name("air").data(levels, MediaType.APPLICATION_JSON));
             send(e, SseEmitter.event().name("lefton").data(left, MediaType.APPLICATION_JSON));
-            if (brighter) {
-                send(e, SseEmitter.event().name("brightest").data(new SensorHistory.Brightest(brightest), MediaType.APPLICATION_JSON));
-            }
             send(e, SseEmitter.event().name("daylight").data(plan, MediaType.APPLICATION_JSON));
         }
     }

@@ -8,21 +8,21 @@ import org.springframework.stereotype.Service;
 import work.osmosis.homecontrol.reflex.FloorPlan;
 
 /**
- * The whole home's air and light, worked out from every sensor. The CO2 is the stuffiest room's: an average would call
- * the home fresh while someone sleeps in a stuffy bedroom, and the stuffiest room is the one to open a window in. The
- * light is the rooms' average. A sensor that is not answering, or has no part to measure it, does not count.
+ * The whole home's air, worked out from every sensor. The CO2 is the stuffiest room's: an average would call
+ * the home fresh while someone sleeps in a stuffy bedroom, and the stuffiest room is the one to open a window in.
+ * A sensor that is not answering, or has no part to measure it, does not count.
  */
 @Service
 public class HomeAir {
 
     /**
-     * Now: the stuffiest room's CO2 and which sensor and room that is, and the average light. Null for what no sensor
+     * Now: the stuffiest room's CO2 and which sensor and room that is. Null for what no sensor
      * measures; the room is null too for a sensor that has been given none.
      */
-    public record Now(Double co2, Integer sensor, FloorPlan.Room room, Double light) {
+    public record Now(Double co2, Integer sensor, FloorPlan.Room room) {
     }
 
-    /** A chart of the whole home, as {@link History.Series}, and for the CO2 which sensor each point is from. */
+    /** A chart of the whole home, as {@link History.Series}, and which sensor each point is from. */
     public record Series(long from, long step, Float[] mean, Float[] low, Float[] high, Integer[] sensor) {
     }
 
@@ -38,8 +38,6 @@ public class HomeAir {
 
     public Now now() {
         MoreSensors.Entry worst = null;
-        double light = 0;
-        int lit = 0;
         for (MoreSensors.Entry e : sensors.all()) {
             Sensors.Summary s = e.now();
             if (s == null || !s.online()) {
@@ -48,13 +46,9 @@ public class HomeAir {
             if (s.co2() != null && (worst == null || s.co2() > worst.now().co2())) {
                 worst = e;
             }
-            if (s.light() != null) {
-                light += s.light();
-                lit++;
-            }
         }
         return new Now(worst == null ? null : worst.now().co2(), worst == null ? null : worst.number(),
-                worst == null ? null : worst.room(), lit == 0 ? null : Math.round(light / lit * 10) / 10.0);
+                worst == null ? null : worst.room());
     }
 
     /** The CO2 of every sensor that answers and measures it, lowest number first. */
@@ -63,7 +57,7 @@ public class HomeAir {
                 .map(e -> new Level(e.number(), e.room(), e.now().co2())).toList();
     }
 
-    /** The whole home over a span: at each step the stuffiest room's CO2, or the average light of the rooms heard. */
+    /** The whole home over a span: at each step the stuffiest room's. */
     public Series series(History.Air what, History.Span span) {
         Map<Integer, History.Series> each = new LinkedHashMap<>();
         for (int n : sensors.numbers()) {
@@ -72,7 +66,7 @@ public class HomeAir {
                 each.put(n, s);
             }
         }
-        return merge(what, each);
+        return merge(each);
     }
 
     /** Called after any sensor's reading changes. */
@@ -80,7 +74,7 @@ public class HomeAir {
         sensors.watch(onReading);
     }
 
-    static Series merge(History.Air what, Map<Integer, History.Series> each) {
+    static Series merge(Map<Integer, History.Series> each) {
         if (each.isEmpty()) {
             return null;
         }
@@ -100,11 +94,7 @@ public class HomeAir {
                 if (j >= count || s.mean()[j] == null) {
                     continue;
                 }
-                if (what == History.Air.LIGHT) {
-                    m += s.mean()[j];
-                    l += s.low()[j];
-                    h += s.high()[j];
-                } else if (heard == 0 || s.mean()[j] > m) {
+                if (heard == 0 || s.mean()[j] > m) {
                     m = s.mean()[j];
                     l = s.low()[j];
                     h = s.high()[j];
@@ -113,10 +103,9 @@ public class HomeAir {
                 heard++;
             }
             if (heard > 0) {
-                int of = what == History.Air.LIGHT ? heard : 1;
-                mean[i] = m / of;
-                low[i] = l / of;
-                high[i] = h / of;
+                mean[i] = m;
+                low[i] = l;
+                high[i] = h;
             }
         }
         return new Series(base.from(), base.step(), mean, low, high, from);

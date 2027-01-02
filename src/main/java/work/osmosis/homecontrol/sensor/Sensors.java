@@ -20,7 +20,7 @@ public class Sensors {
      * hour, says calmly that it is off (unplugged, say, while nobody is home).
      */
     public record Summary(boolean online, boolean present, int people, boolean still, Double co2,
-                          Double temperature, Double humidity, Double light, Instant quietSince) {
+                          Double temperature, Double humidity, Instant quietSince) {
     }
 
     private final SensorGateway gateway;
@@ -74,7 +74,6 @@ public class Sensors {
                 a.co2() == null ? null : (double) Math.round(a.co2()),
                 a.temperature() == null ? null : Math.round(a.temperature() * 10) / 10.0,
                 a.humidity() == null ? null : (double) Math.round(a.humidity()),
-                a.light() == null ? null : Math.round(a.light() * 10) / 10.0,
                 quiet);
     }
 

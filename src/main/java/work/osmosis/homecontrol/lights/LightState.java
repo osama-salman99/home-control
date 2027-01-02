@@ -32,7 +32,7 @@ public class LightState {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /**
-     * What one bulb should be, and when: {@code at} is when its fade ends, so a slow fade (the daylight levels take half
+     * What one bulb should be, and when: {@code at} is when its fade ends, so a slow fade (the evening's level takes half
      * a minute) is never cut short. {@code tries} counts how often it has been told again since, {@code tried} when last.
      * {@code owed}: a message could not reach it, so this goes to it again once it is heard from. {@code left}: owed since
      * before the app last connected to the house, so the bulb may have been heard, and set by someone, while nobody listened.

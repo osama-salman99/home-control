@@ -61,7 +61,7 @@ class LivingSensorTest {
                 new Reading.Tracker(true, false, true, java.util.List.of(new Reading.Target(1, 0.01, 0.19, 0, 0.36))),
                 new Reading.Range(false, false, false, null, null, null, null, 0.75,
                         java.util.Collections.nCopies(LivingSensor.GATES, null), java.util.Collections.nCopies(LivingSensor.GATES, null)),
-                new Reading.Air(null, null, null, null));
+                new Reading.Air(null, null, null));
         Reading back = SensorLog.unflatten(SensorLog.flatten(kept), Instant.EPOCH);
         assertThat(back.tracker().targets()).isEmpty();
         assertThat(back.tracker().presence()).isFalse();
@@ -128,7 +128,7 @@ class LivingSensorTest {
         assertThat(say(s, "sensor/ld2412_g99_move_energy/state", "5")).isFalse();
         assertThat(say(s, "sensor/co2/state", "612")).isTrue();
         assertThat(say(s, "sensor/co2/state", "612")).isFalse();
-        assertThat(s.reading().air()).isEqualTo(new Reading.Air(612.0, null, null, null));
+        assertThat(s.reading().air()).isEqualTo(new Reading.Air(612.0, null, null));
     }
 
     @Test

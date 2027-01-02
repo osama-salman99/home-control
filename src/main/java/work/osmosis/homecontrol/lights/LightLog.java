@@ -30,7 +30,7 @@ import work.osmosis.homecontrol.handover.Standby;
 
 /**
  * The lights' history: one line per change, each saying what made it. A change this app sends is kept with its
- * source (the Home Control page and the device it was on, the sensor rule and why, the daylight rule and why).
+ * source (the Home Control page and the device it was on, the sensor rule and why).
  * A change the bulbs report that nothing here sent is kept as made at the light itself (a remote, a switch, the
  * bulb maker's app), and a bulb that stops or starts answering is kept too, as a switch cutting its power looks
  * like that. Only the copy that has the house writes; a slider dragged on the page becomes one line, not dozens.
@@ -44,7 +44,7 @@ public class LightLog implements Handover {
     private static final Logger log = LoggerFactory.getLogger(LightLog.class);
 
     /**
-     * What made a change: {@code kind} is page, sensor, daylight, outside or light; {@code detail} says more;
+     * What made a change: {@code kind} is page, sensor, outside or light (daylight until 2027, for a rule that is gone); {@code detail} says more;
      * {@code account} is the account id of the guest who made it on the page, and null for the owner and the rules.
      * The id, never the sign-in name: a name is free again once its account is removed.
      */
@@ -75,10 +75,6 @@ public class LightLog implements Handover {
         /** The rule lighting a room in the look picked on the page while it was dark. */
         public static Source sensorRulePicked(String why) {
             return new Source("sensor", why + ", " + Lights.PICKED);
-        }
-
-        public static Source daylight(String why) {
-            return new Source("daylight", why);
         }
 
         /** The device a browser's User-Agent names, in a word. */

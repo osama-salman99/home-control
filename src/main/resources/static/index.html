@@ -19,7 +19,7 @@
     b.scenes = fetch('/api/scenes', { credentials: 'same-origin' });
     b.scenes.catch(function () {});
     var es = b.es = new EventSource('/api/events');
-    ['house', 'used', 'speaker', 'laundry', 'homeair', 'sensor', 'sensors', 'reflex', 'follow', 'air', 'daylight', 'brightest', 'lefton', 'where'].forEach(function (t) {
+    ['house', 'used', 'speaker', 'laundry', 'homeair', 'sensor', 'sensors', 'reflex', 'follow', 'air', 'daylight', 'lefton', 'where'].forEach(function (t) {
       es.addEventListener(t, function (e) { if (b.q) { b.q.push(e); } });
     });
     es.addEventListener('error', function () { b.failed = true; });
@@ -122,7 +122,7 @@ document.write('<script src="' + osmosisRoot + '/osmosis-start.js?2"><\/script>'
     <!-- The two screens, the plan with its two round buttons, then the things. -->
     <div class="pager" aria-hidden="true">
       <div class="pscreen plan"><div class="plan-box ghost"><i></i></div><div class="plan-side ghost"><i></i><i class="g-home"></i><i></i></div></div>
-      <div class="pscreen things"><div class="devs"><section class="card ghost"><i></i></section><section class="card ghost"><i></i></section></div><section class="card trio ghost"><i></i><i></i><i></i></section></div>
+      <div class="pscreen things"><div class="devs"><section class="card ghost"><i></i></section><section class="card ghost"><i></i></section></div><section class="card duo ghost"><i></i><i></i></section></div>
     </div>
   </div></main>
   <!-- The phone's two screens: a dot each, the lit one moving with the finger; a tap goes to that screen. -->

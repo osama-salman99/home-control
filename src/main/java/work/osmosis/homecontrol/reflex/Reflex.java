@@ -180,8 +180,6 @@ public class Reflex implements Handover {
     private final Clock clock;
     /** The level a room comes on at; none (as it was) until {@link Daylight} says. */
     private volatile Function<String, Level> level = room -> null;
-    /** The same level, only looked at, to leave a dark room ready for it ({@link Zone#ready}). */
-    private volatile Function<String, Level> readyLevel = room -> null;
     /**
      * How often a dark room that follows is looked at, in seconds, and how long after it was last sent
      * anything to get ready it is left alone unless it has been switched since. Its bulbs then hold the level and
@@ -714,9 +712,7 @@ public class Reflex implements Handover {
                 return true;
             }
             if (on && allOn()) {
-                // Walking back into a room still lit leaves it as it is: sending the level for now again would jump
-                // the lamps to full by day while the daylight had them dimmed, and the daylight would then take the
-                // jump for a change by hand and stop following.
+                // Walking back into a room still lit leaves it as it is, a level picked by hand included.
                 lastAction = Reflex.this.lastAction = new Action("on", clock.instant());
                 save();
                 log.info("{} on: already lit, left as it is", name);
@@ -870,7 +866,7 @@ public class Reflex implements Handover {
             } else if (picked != null && pickedEmpty != null && Duration.between(pickedEmpty, now).toSeconds() < KEEP_PICK) {
                 look = Lights.white(picked);
             } else {
-                Level at = readyLevel.apply(name);
+                Level at = level.apply(name);
                 look = at == null ? null : new int[] {at.brightness(), at.warmth()};
             }
             if (look == null) {
@@ -980,11 +976,6 @@ public class Reflex implements Handover {
     /** Where the level a room comes on at is asked for, each time one comes on. */
     public void levelBy(Function<String, Level> level) {
         this.level = level;
-    }
-
-    /** Where the level a room would come on at is asked for without it coming on. */
-    public void readyBy(Function<String, Level> level) {
-        this.readyLevel = level;
     }
 
     /** Leaves each dark room that follows the sensor ready to come on, looked at every {@link #READY_EVERY} seconds. */

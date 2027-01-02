@@ -100,7 +100,7 @@ class GuestEventsTest {
     private static final Set<String> GUEST = Set.of(Access.LIGHTS);
     private static final Set<String> OWNER = Set.of(Access.LIGHTS, Access.VIEW, Access.EDIT);
     /** Everything else the whole-house stream carries, none of which a guest may hear. */
-    private static final List<String> PRIVATE = List.of("speaker", "laundry", "sensor", "reflex", "where", "air", "lefton", "brightest", "daylight");
+    private static final List<String> PRIVATE = List.of("speaker", "laundry", "sensor", "reflex", "where", "air", "lefton", "daylight");
     /** The owner's cookie gets every request past the login wall; the pretend seam above decides what each stream holds. */
     private static final Cookie SIGNED_IN = FakeLogin.owner();
     private static final ObjectMapper JSON = new ObjectMapper();

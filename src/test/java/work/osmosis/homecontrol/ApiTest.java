@@ -248,7 +248,7 @@ class ApiTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.mean.length()").value(240));
         mvc.perform(get("/api/sensors/1/air").param("range", "2h").cookie(SIGNED_IN)).andExpect(status().isBadRequest());
         mvc.perform(get("/api/sensors/9/air").cookie(SIGNED_IN)).andExpect(status().isNotFound());
-        mvc.perform(get("/api/sensors/air").param("what", "light").param("range", "1h").cookie(SIGNED_IN))
+        mvc.perform(get("/api/sensors/air").param("what", "co2").param("range", "1h").cookie(SIGNED_IN))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.mean.length()").value(240));
         mvc.perform(get("/api/sensors/air").param("what", "noise").cookie(SIGNED_IN)).andExpect(status().isBadRequest());
         mvc.perform(get("/api/sensors/1/history").cookie(SIGNED_IN))

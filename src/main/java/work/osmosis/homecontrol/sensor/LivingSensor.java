@@ -77,7 +77,7 @@ public final class LivingSensor {
     private double gate = 0.75;
     private final Integer[] move = new Integer[GATES];
     private final Integer[] still = new Integer[GATES];
-    private Double co2, temperature, humidity, light;
+    private Double co2, temperature, humidity;
     /** When the tracker's and the range radar's last whole reading came; null while the sensor sends none. */
     private Instant trackerWholeAt, rangeWholeAt;
     /**
@@ -216,7 +216,6 @@ public final class LivingSensor {
             case "co2" -> { boolean c = !same(co2, v); co2 = v; yield c; }
             case "scd40_temperature" -> { boolean c = !same(temperature, v); temperature = v; yield c; }
             case "scd40_humidity" -> { boolean c = !same(humidity, v); humidity = v; yield c; }
-            case "ltr390_light" -> { boolean c = !same(light, v); light = v; yield c; }
             default -> false;
         };
     }
@@ -438,7 +437,7 @@ public final class LivingSensor {
                 new Reading.Range(live && rangePresence, live && rangeMoving, live && rangeStill,
                         live ? movingDistance : null, live ? stillDistance : null, live ? moveEnergy : null,
                         live ? stillEnergy : null, gate, gates(move, live), gates(still, live)),
-                new Reading.Air(co2, temperature, humidity, light),
+                new Reading.Air(co2, temperature, humidity),
                 live && whole(trackerWholeAt) ? late : null, live && whole(trackerWholeAt) ? measuredAt : heardAt);
     }
 

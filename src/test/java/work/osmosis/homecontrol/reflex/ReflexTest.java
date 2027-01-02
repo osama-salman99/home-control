@@ -600,7 +600,7 @@ class ReflexTest {
         radar.sees(false);
         kept.scene(new Lights.SceneRequest("Living room", "room", "concentrate"), LightLog.Source.page("iPhone"));
         assertThat(bulbs.sent).as("nobody is there: the room stays dark").isEmpty();
-        assertThat(bulbs.readied).as("left ready to come on in it").containsExactly("Living room 254 233");
+        assertThat(bulbs.readied).as("left ready to come on in it").contains("Living room 254 233");
 
         at(SEAT);
         assertThat(ons()).containsExactly("Living room");
@@ -653,7 +653,7 @@ class ReflexTest {
     @Test
     void aDarkRoomThatFollowsIsLeftReadyToComeOn() {
         Reflex r = reflex("");
-        r.readyBy(room -> new Reflex.Level(127, 447, "50% for the evening"));
+        r.levelBy(room -> new Reflex.Level(127, 447, "50% for the evening"));
         radar.sees(false);
         assertThat(bulbs.readied).as("dark from the start").containsExactlyInAnyOrder("Living room 127 447", "Kitchen 127 447");
         bulbs.readied.clear();
@@ -681,7 +681,7 @@ class ReflexTest {
     @Test
     void aRoomThatDoesNotFollowIsNotMadeReady() {
         Reflex r = reflex("");
-        r.readyBy(room -> new Reflex.Level(127, 447, "50% for the evening"));
+        r.levelBy(room -> new Reflex.Level(127, 447, "50% for the evening"));
         r.apply(new Reflex.Request("Kitchen", false, null));
         radar.sees(false);
         clock.pass(Reflex.READY_EVERY);
@@ -695,7 +695,7 @@ class ReflexTest {
         LightLog history = new LightLog(bulbs, dir.resolve("lights-history.jsonl"), clock::instant);
         Lights kept = new Lights(bulbs, history, 30, 10).by(() -> clock.now.toEpochMilli());
         Reflex r = new Reflex(presence(() -> where), kept, new ObjectMapper(), "", timer, clock);
-        r.readyBy(room -> new Reflex.Level(254, 366, "full for the day"));
+        r.levelBy(room -> new Reflex.Level(254, 366, "full for the day"));
         Scenes.Scene relax = Scenes.find("relax");
         bulbs.level = relax.brightness();
         bulbs.warmth = relax.warmth();

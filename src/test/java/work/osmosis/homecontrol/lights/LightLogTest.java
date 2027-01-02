@@ -275,7 +275,7 @@ class LightLogTest {
     /** The evening's dim takes half a minute; across a release its last part read as set by hand, and stopped the rule. */
     @Test
     void aFadeStillRunningAtARestartIsNotTakenForAChangeByHand() {
-        lights.apply(new Lights.Request("Kitchen", "room", true, 200, null, null, 30.0), LightLog.Source.daylight("evening"));
+        lights.apply(new Lights.Request("Kitchen", "room", true, 200, null, null, 30.0), LightLog.Source.sensorRule("evening"));
         later(Duration.ofSeconds(5));
         house.set(0, true, 120, true);
         log.release();
@@ -284,7 +284,7 @@ class LightLogTest {
         now = now.plusSeconds(10);
         house.set(0, true, 180, true);
         next.hear();
-        assertThat(next.between(0, Long.MAX_VALUE)).extracting(LightLog.Event::source).containsExactly("daylight");
+        assertThat(next.between(0, Long.MAX_VALUE)).extracting(LightLog.Event::source).containsExactly("sensor");
         assertThat(new Lights(house, next, 30, 10).setByHand("Kitchen")).isFalse();
 
         // Once it is over, a change is someone's again.

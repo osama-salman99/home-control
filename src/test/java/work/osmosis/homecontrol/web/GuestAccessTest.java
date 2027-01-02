@@ -104,7 +104,7 @@ class GuestAccessTest {
                 "GET /api/planner/lights/live", "GET /api/planner/sensors/live", "GET /api/planner/sensors/frames",
                 "GET /api/planner/sensors/history", "GET /api/push/key", "GET /api/sensor", "GET /api/sensor/footprints",
                 "GET /api/sensor/live", "GET /api/sensor/history", "GET /api/sensor/history/frames",
-                "GET /api/sensors/air", "GET /api/sensor/brightest", "GET /api/sensor/placement", "GET /api/sensors", "GET /api/sensors/{number}/air",
+                "GET /api/sensors/air", "GET /api/sensor/placement", "GET /api/sensors", "GET /api/sensors/{number}/air",
                 "GET /api/sensors/{number}/history", "GET /api/sensors/{number}/history/frames", "GET /api/sensors/history",
                 "GET /api/sensors/history/frames", "GET /api/sensors/footprints", "GET /api/sensors/live", "GET /api/sensors/walk",
                 "GET /api/test-walk", "GET /api/backup-wifi")) {

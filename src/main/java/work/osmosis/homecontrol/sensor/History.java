@@ -50,13 +50,12 @@ public class History {
     /** The air is summed in slots this long; a chart's step is a whole number of them. */
     static final long SLOT = 15_000;
     private static final int SLOTS = (int) (HOUR / SLOT);
-    /** Just after the sensor comes back its first readings are off (the light can read hundreds of lux in the dark for a few seconds). */
+    /** Just after the sensor comes back its first readings are off. */
     static final long SETTLE_MS = 15_000;
 
     /** What a chart can show. */
     public enum Air {
-        CO2(SensorLog.CO2),
-        LIGHT(SensorLog.LIGHT);
+        CO2(SensorLog.CO2);
 
         final int field;
 
@@ -247,46 +246,6 @@ public class History {
             }
         }
         return new Series(from, span.step, mean, lo, hi);
-    }
-
-    /**
-     * The most it held for a whole minute in the days kept: over every four slots in a row that were all heard
-     * throughout, the lowest it fell to; then the highest of those. A passing flash or a lamp switched on for a few
-     * seconds doesn't count. Empty when no minute was heard whole.
-     */
-    public Float heldMax(Air what) {
-        return heldMax(what, at -> true);
-    }
-
-    /** As {@link #heldMax(Air)}, over only the slots whose start {@code when} takes (all daytime, say). */
-    public synchronized Float heldMax(Air what, LongPredicate when) {
-        long now = clock.get().toEpochMilli();
-        int k = what.ordinal();
-        TreeMap<Long, Float> lows = new TreeMap<>();
-        for (Slots s : hours(0, now)) {
-            for (int i = 0; i < SLOTS; i++) {
-                if (s.ms[k][i] >= SLOT && when.test(s.hour + i * SLOT)) {
-                    lows.merge(s.hour + i * SLOT, s.low[k][i], Math::min);
-                }
-            }
-        }
-        int run = (int) (MINUTE / SLOT);
-        Float best = null;
-        ArrayDeque<Map.Entry<Long, Float>> window = new ArrayDeque<>();
-        for (Map.Entry<Long, Float> e : lows.entrySet()) {
-            if (!window.isEmpty() && e.getKey() - window.peekLast().getKey() != SLOT) {
-                window.clear();
-            }
-            window.addLast(e);
-            if (window.size() > run) {
-                window.removeFirst();
-            }
-            if (window.size() == run) {
-                float held = window.stream().map(Map.Entry::getValue).min(Float::compare).orElseThrow();
-                best = best == null ? held : Math.max(best, held);
-            }
-        }
-        return best;
     }
 
     /** Every recorded hour that reaches past {@code from}, summed; finished ones are kept, the one being written is read again. */

@@ -65,8 +65,8 @@ public class Lights implements Handover {
 
     /**
      * Seconds every change fades over, at the least: no light ever jumps from one state to the next, and half a
-     * second is enough to read as a fade without feeling slow. A change may ask for a slower fade, as the daylight
-     * levels do; never a quicker one.
+     * second is enough to read as a fade without feeling slow. A change may ask for a slower fade, as the evening's
+     * level does; never a quicker one.
      */
     public static final double FADE = 0.5;
     /**

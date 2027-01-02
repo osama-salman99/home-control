@@ -111,7 +111,7 @@ and off by themselves. It is a Spring Boot app (Java 25) that installs on a phon
   none, `range` while a sensor is off.
 - **Energy.** Each bulb's draw is estimated from how it is set and its model's figures, added up per day, and
   shown with a cost per kWh. Good to about a quarter either way: nothing measures it.
-- **Light history.** One line per change, with what made it: the page, the sensor rule, the daylight rule, or
+- **Light history.** One line per change, with what made it: the page, the sensor rule, or
   something outside the app (a wall switch, a remote).
 - **Alerts.** A light or the speaker left on in an empty home, CO2 too high, a wash or dry finished, the washer's
   drum clean due. Sent as Web Push to the home-screen app, or to an [ntfy](https://ntfy.sh) topic when one is set.

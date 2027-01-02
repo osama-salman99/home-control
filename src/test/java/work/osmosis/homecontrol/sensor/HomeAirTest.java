@@ -27,23 +27,15 @@ class HomeAirTest {
 
     @Test
     void theAirIsTheStuffiestRooms() {
-        HomeAir.Series s = HomeAir.merge(History.Air.CO2, rooms(series(0, 900f, 500f, null, null), series(0, 600f, 700f, 650f, null)));
+        HomeAir.Series s = HomeAir.merge(rooms(series(0, 900f, 500f, null, null), series(0, 600f, 700f, 650f, null)));
         assertThat(s.mean()).containsExactly(900f, 700f, 650f, null);
         assertThat(s.high()).containsExactly(910f, 710f, 660f, null);
         assertThat(s.sensor()).containsExactly(1, 3, 3, null);
     }
 
     @Test
-    void theLightIsTheAverageOfTheRoomsHeard() {
-        HomeAir.Series s = HomeAir.merge(History.Air.LIGHT, rooms(series(0, 100f, null, null), series(0, 300f, 40f, null)));
-        assertThat(s.mean()).containsExactly(200f, 40f, null);
-        assertThat(s.low()).containsExactly(190f, 30f, null);
-        assertThat(s.sensor()).containsOnlyNulls();
-    }
-
-    @Test
     void roomsReadEitherSideOfAStepAreLinedUpByTime() {
-        HomeAir.Series s = HomeAir.merge(History.Air.CO2, rooms(series(0, 500f, 900f, 500f), series(100, 600f, 600f, 600f)));
+        HomeAir.Series s = HomeAir.merge(rooms(series(0, 500f, 900f, 500f), series(100, 600f, 600f, 600f)));
         assertThat(s.from()).isEqualTo(100);
         assertThat(s.mean()).containsExactly(900f, 600f, 600f);
     }

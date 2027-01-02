@@ -41,8 +41,9 @@ public final class SensorLog {
     public static final int ONLINE = 0, TRACKER_PRESENCE = 1, TRACKER_MOVING = 2, TRACKER_STILL = 3, TARGETS = 4,
             RANGE_PRESENCE = 16, RANGE_MOVING = 17, RANGE_STILL = 18, MOVING_DISTANCE = 19, STILL_DISTANCE = 20,
             MOVE_ENERGY = 21, STILL_ENERGY = 22, GATE = 23, MOVE_GATES = 24, STILL_GATES = MOVE_GATES + LivingSensor.GATES,
-            CO2 = STILL_GATES + LivingSensor.GATES, TEMPERATURE = CO2 + 1, HUMIDITY = CO2 + 2, LIGHT = CO2 + 3,
-            LATE = LIGHT + 1;
+            CO2 = STILL_GATES + LivingSensor.GATES, TEMPERATURE = CO2 + 1, HUMIDITY = CO2 + 2,
+            // CO2 + 3 was how light it was, until 2027: it stays empty, so older files read as they always did.
+            LATE = CO2 + 4;
     public static final int FIELDS = LATE + 1;
 
     private SensorLog() {
@@ -81,7 +82,6 @@ public final class SensorLog {
         v[CO2] = number(a.co2());
         v[TEMPERATURE] = number(a.temperature());
         v[HUMIDITY] = number(a.humidity());
-        v[LIGHT] = number(a.light());
         v[LATE] = number(r.late());
         return v;
     }
@@ -106,7 +106,7 @@ public final class SensorLog {
                 new Reading.Range(on(v[RANGE_PRESENCE]), on(v[RANGE_MOVING]), on(v[RANGE_STILL]),
                         decimal(v[MOVING_DISTANCE]), decimal(v[STILL_DISTANCE]), whole(v[MOVE_ENERGY]), whole(v[STILL_ENERGY]),
                         Float.isNaN(v[GATE]) ? 0.75 : round(v[GATE]), move, still),
-                new Reading.Air(decimal(v[CO2]), decimal(v[TEMPERATURE]), decimal(v[HUMIDITY]), decimal(v[LIGHT])),
+                new Reading.Air(decimal(v[CO2]), decimal(v[TEMPERATURE]), decimal(v[HUMIDITY])),
                 // A file from before whole readings has no such value: its readings count for when they were heard.
                 v.length > LATE ? decimal(v[LATE]) : null);
     }

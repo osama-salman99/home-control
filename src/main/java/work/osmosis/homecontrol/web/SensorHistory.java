@@ -8,7 +8,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
-import work.osmosis.homecontrol.reflex.Daylight;
 import work.osmosis.homecontrol.sensor.History;
 
 /**
@@ -21,12 +20,10 @@ import work.osmosis.homecontrol.sensor.History;
 public class SensorHistory {
 
     private final History history;
-    private final Daylight daylight;
     private final RecordedMoments recorded;
 
-    SensorHistory(History history, Daylight daylight, RecordedMoments recorded) {
+    SensorHistory(History history, RecordedMoments recorded) {
         this.history = history;
-        this.daylight = daylight;
         this.recorded = recorded;
     }
 
@@ -48,8 +45,7 @@ public class SensorHistory {
     static History.Air what(String what) {
         return switch (what) {
             case "co2" -> History.Air.CO2;
-            case "light" -> History.Air.LIGHT;
-            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "what is co2 or light");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "what is co2");
         };
     }
 
@@ -60,19 +56,5 @@ public class SensorHistory {
             case "7d" -> History.Span.WEEK;
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "range is 1h, 1d or 7d");
         };
-    }
-
-    /**
-     * The most light the sensor held for a whole daytime minute (sunrise to sunset) in the days kept, which the lamps
-     * go by in the day; null until a minute of it was heard whole. The page hears it on its live stream; this is for
-     * a page loaded before the stream carried it. The daylight rule's own figure, worked out at most once a minute:
-     * reading the whole week for every ask took up to a second.
-     */
-    @GetMapping("/api/sensor/brightest")
-    public Brightest brightest() {
-        return new Brightest(daylight.brightestDay());
-    }
-
-    public record Brightest(Float day) {
     }
 }

@@ -74,7 +74,7 @@ public record Reading(boolean online, Instant heardAt, Tracker tracker, Range ra
                         Integer moveEnergy, Integer stillEnergy, double gate, List<Integer> moveGates, List<Integer> stillGates) {
     }
 
-    /** CO2 in ppm, temperature in °C, humidity in %, light in lux; null until reported. */
-    public record Air(Double co2, Double temperature, Double humidity, Double light) {
+    /** CO2 in ppm, temperature in °C, humidity in %; null until reported. */
+    public record Air(Double co2, Double temperature, Double humidity) {
     }
 }

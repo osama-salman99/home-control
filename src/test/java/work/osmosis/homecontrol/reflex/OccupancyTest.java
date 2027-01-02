@@ -37,7 +37,7 @@ class OccupancyTest {
         still.set(1, stillNear);
         return new Reading(true, NOW, new Reading.Tracker(!t.isEmpty(), false, !t.isEmpty(), t),
                 new Reading.Range(stillNear > 0, false, stillNear > 0, null, null, 0, stillNear, 0.75,
-                        Collections.nCopies(14, 0), still), new Reading.Air(600.0, 20.0, 40.0, 1.0));
+                        Collections.nCopies(14, 0), still), new Reading.Air(600.0, 20.0, 40.0));
     }
 
     static final double[] SEAT = {2.5, 3.0}, IN_KITCHEN = {2.5, 7.5}, IN_BEDROOM = {7.5, 4.0};

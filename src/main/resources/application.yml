@@ -67,8 +67,8 @@ home:
     # order; the one above is number 1. Empty: only that one.
     more-sensor-topics: ${HOME_MORE_SENSOR_TOPICS:}
     # The number of the sensor that hangs in the living room (HOME_LIVING_ROOM_SENSOR): its recordings and its place on
-    # the floor keep the names from when it was the only one, and the daylight plan reads its light. The lights, the
-    # floor plan and the air warning go by every sensor.
+    # the floor keep the names from when it was the only one. The lights, the floor plan and the air warning go by
+    # every sensor.
     living-room-sensor: ${HOME_LIVING_ROOM_SENSOR:1}
   backup-wifi:
     # The Pi's own Wi-Fi for when the internet is gone (pi/backup-lights), as the owner reads it on the page. Empty: this
@@ -76,10 +76,10 @@ home:
     name: ${HOME_BACKUP_WIFI_NAME:}
     password: ${HOME_BACKUP_WIFI_PASSWORD:}
   daylight:
-    # The share of the brightest daylight the living room is kept at, as picked on the page.
+    # How bright the lamps come on by day, in the evening and at night, and from when, as picked on the page.
     file: data/daylight.json
   lights:
-    # Every change to the lights with what made it (the page, the sensor rule, the daylight rule, or the light
+    # Every change to the lights with what made it (the page, the sensor rule, or the light
     # itself), one line each, kept next to the jar for 400 days. Empty to keep none.
     history-file: data/lights-history.jsonl
     # The look each dark bulb keeps for when it next comes on: picked on the page in a room that follows the sensors,

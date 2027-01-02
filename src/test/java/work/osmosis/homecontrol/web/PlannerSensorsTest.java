@@ -81,7 +81,7 @@ class PlannerSensorsTest {
         return new Reading(online, Instant.EPOCH,
                 new Reading.Tracker(true, true, false, List.of(new Reading.Target(1, at[0], at[1], 0.4, 0.36))),
                 new Reading.Range(true, true, false, 2.0, null, 70, 5, 0.75, List.of(1, 70), List.of(2, 5)),
-                new Reading.Air(null, null, null, null));
+                new Reading.Air(null, null, null));
     }
 
     @Test

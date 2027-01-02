@@ -109,7 +109,7 @@ class LightsTest {
         // Daylight dims the living room over 30 s at the end of the day; a 10 s limit refused it.
         Fake f = new Fake();
         new Lights(f, 30, 10).apply(new Lights.Request("Kitchen", "room", null, 60, null, null, 30.0),
-                LightLog.Source.daylight("Living room lamps to 50% for the evening"));
+                LightLog.Source.sensorRule("Living room lamps to 50% for the evening"));
         assertThat(f.changes).extracting(Change::transition).containsExactly(30.0);
     }
 
@@ -169,7 +169,7 @@ class LightsTest {
         Fake f = new Fake();
         Lights lights = new Lights(f, 3, 0.001);
         lights.apply(off("Kitchen", "room"), PAGE);
-        lights.apply(off("Kitchen", "room"), LightLog.Source.daylight("evening"));
+        lights.apply(off("Kitchen", "room"), LightLog.Source.sensorRule("evening"));
         lights.apply(off("Kitchen", "room"), PAGE);
         assertThatThrownBy(() -> lights.apply(off("Kitchen", "room"), LightLog.Source.sensorRule("nobody seen")))
                 .isInstanceOfSatisfying(Lights.Refused.class, e -> assertThat(e.tooFast()).isTrue());
@@ -309,7 +309,7 @@ class LightsTest {
         SlowKitchen k = new SlowKitchen();
         Lights lights = new Lights(k, 30, 10);
         long t = System.currentTimeMillis();
-        lights.apply(new Lights.Request("Kitchen", "room", null, 60, null, null, 30.0), LightLog.Source.daylight("evening"));
+        lights.apply(new Lights.Request("Kitchen", "room", null, 60, null, null, 30.0), LightLog.Source.sensorRule("evening"));
         k.queue.clear();
         assertThat(lights.settle(t + 15_000)).isEmpty();
         assertThat(lights.settle(t + 34_600)).containsExactlyInAnyOrderElementsOf(SlowKitchen.NAMES);
