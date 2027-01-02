@@ -255,10 +255,11 @@ public class LightLog implements Handover {
 
     /**
      * On or off, or a clear step in brightness, warmth or colour: the bulbs' own small drift is not a change, and
-     * neither is a bulb's first report after a restart, when it was known before its state was.
+     * neither is a bulb's first report after a restart, when it was known before its state was. Nor is the level a dark bulb
+     * keeps for when it comes on: after a restart the hub may say one and the bulb another, with nobody near it.
      */
     static boolean differs(Light a, Light b) {
-        if (a.on() == null) {
+        if (a.on() == null || Boolean.FALSE.equals(a.on()) && Boolean.FALSE.equals(b.on())) {
             return false;
         }
         return !Objects.equals(a.on(), b.on())

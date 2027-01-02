@@ -160,6 +160,22 @@ class LightLogTest {
         assertThat(fresh.between(0, Long.MAX_VALUE)).isEmpty();
     }
 
+    /** After a restart the hub's last word on a dark bulb came first, then the bulb's own: the room counted as set by hand. */
+    @Test
+    void theLevelADarkBulbKeepsIsNoChangeByHand() {
+        house.set(1, false, 25, true);
+        LightLog fresh = new LightLog(house, dir.resolve("fresh.jsonl"), () -> now);
+        fresh.hear();
+        house.set(1, false, 144, true);
+        fresh.hear();
+        assertThat(fresh.between(0, Long.MAX_VALUE)).isEmpty();
+        assertThat(new Lights(house, fresh, 30, 10).setByHand("Kitchen")).isFalse();
+        // Switched on at the wall, it is.
+        house.set(1, true, 144, true);
+        fresh.hear();
+        assertThat(fresh.between(0, Long.MAX_VALUE)).extracting(LightLog.Event::source).containsExactly("outside");
+    }
+
     @Test
     void aBulbThatStopsAnsweringIsKept() {
         house.set(1, false, 100, false);
