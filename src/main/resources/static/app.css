@@ -635,7 +635,8 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .bulb .bname { width: 5.6em; flex: none; font-size: var(--fs-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bulb .bname small { display: block; color: var(--ember-ink); font-size: var(--fs-1); }
 /* How strong a bulb's way to the hub is: four bars like a phone's, the weak one in ember. */
-.bulb .bname small.sig { display: flex; align-items: center; gap: 4px; color: var(--soft); }
+/* As tall as the line of a word, with or without one beside them: the bars alone would stand up against the name. */
+.bulb .bname small.sig { display: flex; align-items: center; gap: 4px; min-height: 18px; color: var(--soft); }
 .bulb .bname small.sig svg { flex: none; width: 14px; height: 10px; }
 .bulb .bname small.sig rect { fill: currentColor; opacity: .3; }
 .bulb .bname small.sig rect.lit { opacity: 1; }
