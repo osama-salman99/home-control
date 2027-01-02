@@ -1650,6 +1650,26 @@ class RoomSensorsTest {
         assertThat(switched(true).stream().filter("Living room"::equals)).hasSize(2);
     }
 
+    /** 2027-01-02: the wait ended as they walked back up to it, and the light went off and on again in the same instant. */
+    @Test
+    void aRoomStillLitDoesNotGoDarkInFrontOfSomeoneComingBack() {
+        knownEmpty();
+        bothSee(COOKING, LIVING, TO_THE_LIVING_ROOM);
+        bothSee(COOKING, LIVING, new double[] {2.0, 6.4}, new double[] {2.0, 6.2}, new double[] {2.0, 5.9}, new double[] {2.0, 5.7}, new double[] {2.0, 5.5});
+        bothSee(COOKING, LIVING, new double[] {2.0, 5.7}, new double[] {2.0, 5.9}, new double[] {2.0, 6.2}, new double[] {2.0, 6.5}, new double[] {2.0, 6.8},
+                new double[] {2.0, 7.1}, new double[] {2.0, 7.35}, new double[] {2.0, 7.4}, new double[] {2.0, 7.4});
+        Instant goesOff = room("Living room").offAt();
+        assertThat(goesOff).as("empty, on its wait").isNotNull();
+        clock.now = goesOff.minusMillis(550);
+        bothSee(COOKING, LIVING, TO_THE_LIVING_ROOM);
+        timer.fireDue();
+        assertThat(room("Living room").present()).isFalse();
+        assertThat(switched(false)).as("they are on their way in").doesNotContain("Living room");
+        clock.pass(Reflex.AHEAD_FOR);
+        timer.fireDue();
+        assertThat(switched(false)).as("nobody came in").contains("Living room");
+    }
+
     @Test
     void eachRoomHasItsOwnLightAhead() {
         assertThat(rule.state().ahead()).as("many only pass the living room").isEqualTo(Map.of("Living room", false, "Kitchen", true, "Bedroom", true));

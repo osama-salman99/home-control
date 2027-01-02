@@ -323,10 +323,18 @@ public class Reflex implements Handover {
         /**
          * Someone is about to come in: lights the dark room for them, as coming in would a moment later, so also when
          * somebody put it out by hand before it emptied. Never the bedroom unless it is surely empty: someone may be asleep in there.
+         * A room still lit from before is not let go dark in front of them: its wait then runs until they had time to come in.
          */
         private void lightAhead(Presence.Coming who, Instant now) {
-            if (sleeps() && (resting || room.is() != Presence.Is.NOBODY) || expected != null || !knownOff()
+            if (sleeps() && (resting || room.is() != Presence.Is.NOBODY) || expected != null
                     || notAhead.containsKey(who.from()) && now.isBefore(notAhead.get(who.from()))) {
+                return;
+            }
+            if (!knownOff()) {
+                if (off != null && due.isBefore(who.due().plusSeconds(1))) {
+                    off.cancel(false);
+                    waits(now.plusSeconds(AHEAD_FOR), now);
+                }
                 return;
             }
             cancelOff();
