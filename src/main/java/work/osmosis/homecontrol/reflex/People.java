@@ -382,7 +382,7 @@ public class People {
 
     /** Goes on from what another one of these knows, that went through the last while's recordings: who rests cannot be seen. */
     synchronized void goOnFrom(People other) {
-        if (other.time == Long.MIN_VALUE || other.time < time - FORGOTTEN) {
+        if (other.time == Long.MIN_VALUE || time != Long.MIN_VALUE && other.time < time - FORGOTTEN) {
             return;
         }
         tracks.clear();

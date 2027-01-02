@@ -1191,6 +1191,49 @@ class PeopleTest {
         });
     }
 
+    /** A new app hears its sensors one after another, each a part at a time: who is not heard yet says nothing. */
+    @Test
+    void someoneAsleepIsNotLostWhileTheSensorsAreYetToBeHeardAfterARestart() {
+        goesToSleep();
+        staysOverARestart();
+    }
+
+    @Test
+    void someoneUpIsNotLostWhileTheSensorsAreYetToBeHeardAfterARestart() {
+        sees(1);
+        sees(3);
+        pass(8, () -> {
+            sees(2, 7.5 + sway(), 2.5);
+            feels(2, 7.5, 2.5, 60);
+        });
+        staysOverARestart();
+    }
+
+    private void staysOverARestart() {
+        feels(3, 7.5, 2.5, 4);
+        int id = people.now().getFirst().id();
+        Map<Integer, Reading> live = new HashMap<>();
+        People next = new People(() -> List.of(1, 2, 3), live::get, hangs::get);
+        next.goOnFrom(people);
+        // For two seconds only another sensor is heard, then the one over them, its range radar last.
+        for (int i = 0; i < 15; i++) {
+            now += 200;
+            live.put(3, new Reading(true, Instant.ofEpochMilli(now), says.get(3).tracker(), says.get(3).range(), null));
+            if (i >= 10) {
+                List<Integer> none = java.util.Collections.nCopies(14, null);
+                live.put(2, new Reading(true, Instant.ofEpochMilli(now), new Reading.Tracker(false, false, false, List.of()),
+                        new Reading.Range(false, false, false, null, null, null, null, 0.75, none, none), null));
+            }
+            assertThat(next.now()).as("look %s", i).singleElement().satisfies(p -> assertThat(p.id()).isEqualTo(id));
+        }
+        for (int i = 0; i < 20; i++) {
+            now += 200;
+            says.replaceAll((n, r) -> new Reading(true, Instant.ofEpochMilli(now), r.tracker(), r.range(), null));
+            live.putAll(says);
+            assertThat(next.now()).as("all heard, look %s", i).singleElement().satisfies(p -> assertThat(p.id()).isEqualTo(id));
+        }
+    }
+
     @Test
     void theSpotSomebodyLeftIsNoSecondPersonForStandingFrozenWhileTheyGoOn() {
         for (int n = 1; n <= 3; n++) {

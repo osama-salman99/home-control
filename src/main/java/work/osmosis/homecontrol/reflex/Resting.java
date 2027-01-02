@@ -68,6 +68,12 @@ final class Resting {
     /** How close (m) even somebody else is taken for them: two trackers' targets this close are one body as a rule. */
     static final double SAME = 0.6;
 
+    /**
+     * How long (ms) someone stays where they rest while no radar that could feel them is heard: after a restart the sensors are
+     * heard one after another, and one that is yet to be heard does not say nobody is there.
+     */
+    static final long AWAY = People.SILENT;
+
     /** Someone the trackers see now: who they are, where, and since when they were seen beside others. */
     record Seen(int id, double x, double z, long since) {
     }
@@ -86,6 +92,8 @@ final class Resting {
         /** When the trackers lost them. */
         final long lost;
         long felt, doubt = -1;
+        /** Since when no radar that could feel them is heard, or -1. */
+        long away = -1;
         /** Since when someone else has been seen who may be them, or -1: a spot nobody feels is theirs until that one has lasted. */
         long strange = -1;
         /** Whether the sensor closest to them, or two, saw them for longer than a target a tracker makes up lasts. */
@@ -115,6 +123,10 @@ final class Resting {
     private final List<Rest> rests = new ArrayList<>();
     private final Map<Integer, double[]> levels = new HashMap<>();
     private final Map<Integer, Reading.Range> last = new HashMap<>();
+    /** When each sensor's range radar was last heard. */
+    private final Map<Integer, Long> spoke = new HashMap<>();
+    /** Where each sensor hangs, or hung when it was last heard. */
+    private final Map<Integer, Placement> places = new HashMap<>();
     private long time;
     /** When fewer than this many were last seen at once, and when there last was company of that many. */
     private final long[] fewer = new long[CROWD + 1], company = new long[CROWD + 1];
@@ -139,11 +151,14 @@ final class Resting {
         Arrays.fill(company, NEVER);
         levels.clear();
         last.clear();
+        spoke.clear();
+        places.clear();
     }
 
     /** Nothing was heard for this long (ms): that nobody was felt meanwhile says nothing. */
     void missed(long gap) {
         rests.forEach(r -> r.felt += gap);
+        spoke.replaceAll((n, at) -> at + gap);
     }
 
     /** Goes on with the numbers after another's. */
@@ -160,8 +175,10 @@ final class Resting {
     void hear(Map<Integer, Reading.Range> ranges, long t) {
         double part = 1 - Math.exp(-Math.max(0, t - time) / OVER);
         time = t;
-        levels.keySet().retainAll(ranges.keySet());
-        last.keySet().retainAll(ranges.keySet());
+        ranges.keySet().forEach(n -> spoke.put(n, t));
+        spoke.values().removeIf(at -> t - at >= AWAY);
+        levels.keySet().retainAll(spoke.keySet());
+        last.keySet().retainAll(spoke.keySet());
         ranges.forEach((n, r) -> {
             Reading.Range before = last.put(n, r);
             double[] level = levels.get(n);
@@ -238,12 +255,21 @@ final class Resting {
             }
         }
         boolean two = company(t) > 1;
+        places.putAll(on);
         for (Rest r : List.copyOf(rests)) {
-            List<Integer> able = speak(on, r);
+            List<Integer> could = speak(r), able = could.stream().filter(on::containsKey).toList();
             if (able.isEmpty()) {
-                // No range radar to tell.
-                rests.remove(r);
+                // No range radar to tell, or none that is heard just now.
+                r.away = r.away < 0 ? t : r.away;
+                if (could.isEmpty() || t - r.away >= AWAY) {
+                    rests.remove(r);
+                }
                 continue;
+            }
+            if (r.away >= 0) {
+                // That nobody was felt meanwhile says nothing.
+                r.felt += t - r.away;
+                r.away = -1;
             }
             List<Integer> by = able.stream().filter(n -> felt(n, on.get(n), r)).toList();
             boolean felt = !by.isEmpty();
@@ -341,9 +367,10 @@ final class Resting {
     }
 
     /** The sensors whose range radars speak for a spot: the closest, and those that saw them there. */
-    private List<Integer> speak(Map<Integer, Placement> on, Rest r) {
-        List<Integer> able = levels.keySet().stream().filter(on::containsKey)
-                .sorted(Comparator.comparingDouble(n -> Math.hypot(on.get(n).x() - r.x, on.get(n).z() - r.z))).toList();
+    private List<Integer> speak(Rest r) {
+        // The closest is still the closest while it is not heard for a moment: one further off does not speak for it.
+        List<Integer> able = levels.keySet().stream().filter(places::containsKey)
+                .sorted(Comparator.comparingDouble(n -> Math.hypot(places.get(n).x() - r.x, places.get(n).z() - r.z))).toList();
         return able.stream().filter(n -> n.equals(able.getFirst()) || r.saw.contains(n)).sorted().toList();
     }
 
