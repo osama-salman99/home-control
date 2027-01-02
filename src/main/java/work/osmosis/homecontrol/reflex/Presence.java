@@ -216,6 +216,8 @@ public class Presence {
      * lies down can slide them on through the wall for a second, at the speed they last had.
      */
     static final double DOOR_LEFT = 1.5;
+    /** Milliseconds two people must be seen in the bedroom at once before it may hold more than one: a tracker takes one for two now and then. */
+    static final long TWO_FOR = 3000;
     /**
      * Seconds a room waits at least for someone its tracker lost without anything saying they left, however short the
      * wait is set: it loses people who stop walking for up to ten seconds before either radar has them again.
@@ -399,6 +401,8 @@ public class Presence {
         Instant abed;
         /** The bedroom: whether more than one person may be in it, so that one seen going leaves nobody certain to have. */
         boolean several = true;
+        /** The bedroom: since when two are seen in it at once; null while they are not. */
+        Instant twoSince;
 
         Zone(FloorPlan.Room room, String name) {
             this.room = room;
@@ -901,10 +905,12 @@ public class Presence {
             mine.retainAll(persons.stream().map(People.Person::id).collect(Collectors.toSet()));
             persons.stream().filter(p -> p.sure() && FloorPlan.counts(room, new double[] {p.x(), p.z()})).forEach(p -> mine.add(p.id()));
             if (closed()) {
-                // Two seen at once, or one walking in on another who was not seen at that moment. Not two at the door: one
-                // person standing in it is often taken for two.
-                several |= two(persons.stream().filter(p -> p.room() == room).toList())
-                                && people.stream().anyMatch(p -> p.room() == room && FloorPlan.toDoor(new double[] {p.x(), p.z()}) > DOOR_LEFT)
+                // Two seen at once for a while, or one walking in on another who was not seen at that moment. Not two at the
+                // door: one person standing in it is often taken for two.
+                boolean both = two(persons.stream().filter(p -> p.room() == room).toList(), own != null && own.usable ? sources.in(room) : null)
+                        && people.stream().anyMatch(p -> p.room() == room && FloorPlan.toDoor(new double[] {p.x(), p.z()}) > DOOR_LEFT);
+                twoSince = !both ? null : twoSince == null ? now : twoSince;
+                several |= both && Duration.between(twoSince, now).toMillis() >= TWO_FOR
                         || before == Who.LOST && who == Who.IN && at != null && FloorPlan.toDoor(at) > DOOR_LEFT && lastSpot != at
                                 && FloorPlan.toDoor(lastSpot) < DOOR_LEFT && fromOutside(own, now);
                 rises(now);
@@ -1259,6 +1265,7 @@ public class Presence {
             open = false;
             gone = !here;
             several &= here;
+            twoSince = null;
             leftAt = sureAt = now;
         }
 
@@ -1307,6 +1314,7 @@ public class Presence {
             replace(up, o.up);
             abed = o.abed;
             several = o.several;
+            twoSince = o.twoSince;
         }
 
         private static void replace(Set<Integer> mine, Set<Integer> theirs) {
@@ -1432,12 +1440,14 @@ public class Presence {
     }
 
     /**
-     * Whether two of these are two people for sure: one sensor sees both, or one of them rests while the other is about. Two that
-     * different sensors see are often one, put over a metre apart: someone lying on the bed above all.
+     * Whether two of these are two people: one sensor sees both, or one of them rests while the other is about. Two that
+     * different sensors see are often one, put over a metre apart: someone lying on the bed above all. And only the room's own
+     * sensor ({@code own}) will do while it answers: through a wall, a tracker keeps an echo beside whoever it follows for
+     * seconds on end. Null for any sensor.
      */
-    static boolean two(List<People.Person> here) {
+    static boolean two(List<People.Person> here, Integer own) {
         return here.stream().anyMatch(a -> here.stream().anyMatch(b -> a.id() != b.id()
-                && (a.held() != b.held() || a.sensors().stream().anyMatch(b.sensors()::contains))));
+                && (a.held() != b.held() || a.sensors().stream().anyMatch(n -> (own == null || own.equals(n)) && b.sensors().contains(n)))));
     }
 
     /** Where everyone is as of this moment: with no new reading, someone lost for long enough is gone. */

@@ -1459,18 +1459,71 @@ class RoomSensorsTest {
 
     /**
      * Someone in bed whom two sensors put well over a metre apart was taken for two people, one of them still asleep once they had
-     * gone out: the bedroom stayed dark when they came back. Two that one sensor sees, or one resting and one about, are two.
+     * gone out: the bedroom stayed dark when they came back. Two that its own sensor sees, or one resting and one about, are two.
      */
     @Test
     void whomTwoSensorsPutApartIsNotTwoPeople() {
-        assertThat(Presence.two(List.of(inBed(1, false, 1), inBed(2, false, 3)))).isFalse();
-        assertThat(Presence.two(List.of(inBed(1, false, 1, 3), inBed(2, false, 3)))).isTrue();
-        assertThat(Presence.two(List.of(inBed(1, true, 1), inBed(2, false, 3)))).isTrue();
-        assertThat(Presence.two(List.of(inBed(1, false, 1, 3)))).isFalse();
+        assertThat(Presence.two(List.of(inBed(1, false, 1), inBed(2, false, 3)), SLEEPING)).isFalse();
+        assertThat(Presence.two(List.of(inBed(1, false, 1, 3), inBed(2, false, 3)), null)).isTrue();
+        assertThat(Presence.two(List.of(inBed(1, false, SLEEPING), inBed(2, false, SLEEPING)), SLEEPING)).isTrue();
+        assertThat(Presence.two(List.of(inBed(1, true, 1), inBed(2, false, 3)), SLEEPING)).isTrue();
+        assertThat(Presence.two(List.of(inBed(1, false, 1, 3)), SLEEPING)).isFalse();
     }
 
     static People.Person inBed(int id, boolean held, Integer... sensors) {
         return new People.Person(IN_BED[0], IN_BED[1], FloorPlan.Room.BEDROOM, List.of(sensors), false, true, held, 9, id, 0, 0, People.Posture.LYING, false);
+    }
+
+    /**
+     * The living room's sensor, through the wall, kept an echo beside whoever it followed about the bedroom: they were taken for two, one of them
+     * asleep in there once they had gone out, and the bedroom stayed dark every time they came back.
+     */
+    @Test
+    void anEchoAnotherSensorKeepsInTheBedroomIsNobodyAsleep() {
+        assertThat(litComingBackAfterTwoSeen(LIVING, 8000)).isEqualTo(2);
+    }
+
+    /** Its own sensor takes one for two as well, for a second or two. */
+    @Test
+    void aMomentOfTwoInTheBedroomIsNobodyAsleep() {
+        assertThat(litComingBackAfterTwoSeen(SLEEPING, 5500)).isEqualTo(2);
+    }
+
+    /** Two its own sensor sees for a while are two: one may be asleep in there. */
+    @Test
+    void twoSeenInTheBedroomForAWhileLeaveOneInIt() {
+        assertThat(litComingBackAfterTwoSeen(SLEEPING, 8000)).isEqualTo(1);
+    }
+
+    /**
+     * Someone walks about the bedroom while one sensor sees another come in and walk about there as well, for some milliseconds; then
+     * they go out and come back.
+     */
+    private long litComingBackAfterTwoSeen(int sensor, long millis) {
+        bedroomFollows();
+        for (int i = 0; i < 50; i++) {
+            sees(LIVING, 2, new double[] {2.6 + Math.sin(i / 8.0), 3.0});
+            clock.now = clock.now.plusMillis(100);
+        }
+        if (sensor != LIVING) {
+            radars.get(LIVING).lost(2);
+        }
+        walksToBed(1);
+        for (int i = 0; i * 100 < millis; i++) {
+            double x = 7.3 + 0.3 * Math.sin(i / 5.0);
+            sees(SLEEPING, 1, new double[] {x, 3.3});
+            sees(LIVING, 1, new double[] {x, 3.2});
+            sees(sensor, 2, i < 30 ? new double[] {2.6 + 0.1 * i, 2.8} : new double[] {5.6 + Math.sin((i - 30) / 8.0), 1.6});
+            clock.now = clock.now.plusMillis(100);
+        }
+        radars.get(sensor).lost(2);
+        radars.get(LIVING).lost();
+        walksOut();
+        clock.pass(Reflex.DEFAULT_OFF_AFTER);
+        timer.fire();
+        assertThat(switched(false)).contains("Bedroom");
+        walksToBed(1);
+        return bedroomLit();
     }
 
     /** One of two goes out and comes back: the other may be asleep in there, felt or not, until it has been empty for a minute. */
