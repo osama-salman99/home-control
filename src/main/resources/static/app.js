@@ -4847,7 +4847,7 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     now.classList.remove('wait');
     setHtml(now.querySelector('.what'), e ? '<b>' + esc(logResult(e, true)) + '</b><span class="t">' + esc(clock(e.at)) + '</span><small>' +
       (t.kind === 'all' ? esc(logRoom(e)) + '<span class="cause">, ' + esc(lower(logCause(e, t))) + '</span>' : esc(logCause(e, t))) + '</small>' : '<small>Nothing changed in the last day</small>');
-    now.setAttribute('aria-label', e ? 'Last change: ' + logResult(e) + ' at ' + clock(e.at) + ', ' + logCause(e, t) + '. Show the history' : 'Nothing changed in the last day');
+    now.setAttribute('aria-label', e ? 'Last change: ' + logResult(e) + ' at ' + clock(e.at) + ', ' + logCause(e, t) + '. History' : 'Nothing changed in the last day');
   }
 
   // The history card folds to one line with the newest change, and stands folded on every open: it takes a third of the
@@ -5617,7 +5617,12 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     wire(panel, t);
     if (guest()) { panel.querySelector('[data-seg="history"]').classList.add('locked'); }
     lock(panel);
-    var shell = dressSheet(panel, 'lights');
+    // The line with the last change opens the history and folds it again, back to the tab it was opened from.
+    var why = panel.querySelector('.why-now'), before = 'scenes';
+    var shell = dressSheet(panel, 'lights', function (id) {
+      if (id !== 'history') { before = id; }
+      if (!guest()) { why.setAttribute('aria-expanded', String(id === 'history')); }
+    });
     panel.querySelector('[data-close]').addEventListener('click', closeSheet);
     // One listener for the Auto page, whose room lines are drawn once the rule has said which rooms it knows.
     var auto = panel.querySelector('.auto');
@@ -5630,7 +5635,8 @@ document.addEventListener('touchstart', function () {}, { passive: true });
     swipeToClose(panel);
     sheet = { el: panel, target: t };
     if (!guest()) {
-      panel.querySelector('.why-now').addEventListener('click', function () { shell.show('history'); });
+      why.setAttribute('aria-controls', 'page-history');
+      why.addEventListener('click', function () { shell.show(shell.now() === 'history' ? before : 'history'); });
       if (auto) { wireSetter(auto.querySelector('[data-set="off"]'), function (v) { return post('/api/reflex', { offAfter: v }); }); }
       if (t.kind === 'all') {
         wireSetter(panel.querySelector('[data-set="lefton"]'), function (v) { return post('/api/left-on', { afterMinutes: v }); });

@@ -1893,7 +1893,7 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 }
 
 /* ── A room's history: what changed its lights, and why ── */
-/* The newest change in one line under the brightness bar; a tap shows the history. */
+/* The newest change in one line under the brightness bar; a tap shows the history, the next one folds it again. */
 .why-now {
     width: 100%; margin-top: 4px; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 4px; font: inherit; font-size: var(--fs-2); text-align: left;
     color: var(--text); background: none; border: 0; border-radius: var(--r-m); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
@@ -1903,7 +1903,8 @@ button.names:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px
 .why-now .t { flex: none; color: var(--soft); font-variant-numeric: tabular-nums; }
 .why-now small { flex: 1; min-width: 0; font-size: var(--fs-2); color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 719px) { .why-now .cause { display: none; } }
-.why-now > svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--soft); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.why-now > svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--soft); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; --turn: 0deg; rotate: var(--turn); transition: --turn var(--t-state) var(--ease); }
+.why-now[aria-expanded="true"] > svg { --turn: 90deg; }
 .why-now:active { color: var(--soft); }
 .why-now:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .log .ic {
